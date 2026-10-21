@@ -1,0 +1,312 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-10-13T12:26:44.720Z",
+  "runs": [
+    {
+      "schemaVersion": 1,
+      "runKey": "jenkins-ui-rhoai-testops--runtime-int.apps.prod-scale-spoke1-aws-us-east-1.itup.redhat.com/components/dashboard/dashboard-e2e-tests#8",
+      "jenkins": {
+        "instance": "jenkins-ui-rhoai-testops--runtime-int.apps.prod-scale-spoke1-aws-us-east-1.itup.redhat.com",
+        "job": "components/dashboard/dashboard-e2e-tests",
+        "buildNumber": 8,
+        "buildUrl": "https://jenkins-ui-rhoai-testops--runtime-int.apps.prod-scale-spoke1-aws-us-east-1.itup.redhat.com/job/components/job/dashboard/job/dashboard-e2e-tests/8/"
+      },
+      "run": {
+        "result": "FAILURE",
+        "displayName": "ODH-Nightly-Org-Pulse-Test2 #8",
+        "startedAt": "2026-10-13T11:16:10.357Z",
+        "completedAt": "2026-10-13T12:26:43.431Z",
+        "durationMs": 4233074
+      },
+      "reporting": {
+        "stream": "odh-nightly"
+      },
+      "release": {
+        "product": "ODH",
+        "version": null,
+        "channel": "odh-stable",
+        "deploymentType": null,
+        "imageRef": "quay.io/opendatahub/opendatahub-operator-catalog@sha256:92a099156cfa4b49b78b96281480ea51a62ee4f4bae4de1036cec009df7d7bfc",
+        "imageDigest": "sha256:92a099156cfa4b49b78b96281480ea51a62ee4f4bae4de1036cec009df7d7bfc",
+        "installedVersion": null,
+        "rawVersion": null
+      },
+      "environment": {
+        "name": "IBM",
+        "clusterName": "dash-e2e-odh",
+        "platform": null,
+        "clusterType": "selfmanaged",
+        "architecture": "amd64"
+      },
+      "trigger": {
+        "causes": [],
+        "repository": null,
+        "branch": null,
+        "commit": null,
+        "pullRequest": null
+      },
+      "stages": [],
+      "tests": {
+        "collectionState": "complete",
+        "suiteCount": 5,
+        "counts": {
+          "passed": 0,
+          "failed": 6,
+          "skipped": 0
+        },
+        "failedCases": [
+          {
+            "suite": "An admin can create, edit and delete External Models and Providers and manage Subscriptions and Policies and inference services for External Models.",
+            "name": "An admin can create, edit and delete External Models and Providers and manage Subscriptions and Policies and inference services for External Models. : Create Secret, ExternalProvider, ExternalModel from Models Page and verify subscription and policy creation and inference endpoint",
+            "status": "failed",
+            "component": null,
+            "ownership": null
+          },
+          {
+            "suite": "A user can view subscriptions and manage API keys on the Keys and Subscriptions page",
+            "name": "A user can view subscriptions and manage API keys on the Keys and Subscriptions page : \"before each\" hook: retryableBeforeEach for \"Verify subscriptions tab, API keys, filtering, and revoke all keys for a user\"",
+            "status": "failed",
+            "filePath": "packages/cypress/cypress/tests/e2e/maas/testApiKeys.cy.ts",
+            "area": "maas",
+            "tags": ["@Smoke", "@SmokeSet5", "@Dashboard", "@MaaS", "@MaaSCI"],
+            "component": null,
+            "ownership": {
+              "teamId": "team_ebe83f",
+              "teamName": "Zaffre",
+              "source": "dashboard-team-ownership",
+              "confidence": "high",
+              "matchedBy": "area",
+              "slackHandle": "@openshift-ai-dashboard-zaffre-scrum",
+              "individuals": [
+                {
+                  "uid": "jhuff",
+                  "name": "Jessie Kaempf",
+                  "email": "jhuff@redhat.com",
+                  "role": "manager"
+                },
+                {
+                  "uid": "dgutride",
+                  "name": "Dana Gutride",
+                  "email": "dgutride@redhat.com",
+                  "role": "manager"
+                },
+                {
+                  "uid": "abellusc",
+                  "name": "Adam Bellusci",
+                  "email": "abellusc@redhat.com",
+                  "role": "product-manager"
+                },
+                {
+                  "uid": "aballant",
+                  "name": "Andrew Ballantyne",
+                  "email": "aballant@redhat.com",
+                  "role": "engineering-lead"
+                }
+              ]
+            }
+          },
+          {
+            "suite": "MaaS Governance Overview tab",
+            "name": "MaaS Governance Overview tab : should render the overview table and support group-chip highlighting within a model row",
+            "status": "failed",
+            "component": null,
+            "ownership": null
+          },
+          {
+            "suite": "An admin can manage MaaS authorization policies and control model access via group membership",
+            "name": "An admin can manage MaaS authorization policies and control model access via group membership :  Verify Authorization Policy Create, View, Edit and  Delete Operations",
+            "status": "failed",
+            "component": null,
+            "ownership": null
+          },
+          {
+            "suite": "An admin can manage MaaS authorization policies and control model access via group membership",
+            "name": "An admin can manage MaaS authorization policies and control model access via group membership : Verify auth policy group removal revokes model access",
+            "status": "failed",
+            "component": null,
+            "ownership": null
+          },
+          {
+            "suite": "A model can be deployed and accessed with a MaaS subscription and API key",
+            "name": "A model can be deployed and accessed with a MaaS subscription and API key : Verify User can deploy a model by selecting a MaaS subscription and API key",
+            "status": "failed",
+            "component": null,
+            "ownership": null
+          }
+        ],
+        "failedCasesTruncated": false
+      },
+      "agentAnalysis": null,
+      "receivedAt": "2026-10-13T12:26:44.719Z"
+    },
+    {
+      "schemaVersion": 1,
+      "runKey": "jenkins-ui-rhoai-testops--runtime-int.apps.prod-scale-spoke1-aws-us-east-1.itup.redhat.com/components/dashboard/dashboard-e2e-tests#10",
+      "jenkins": {
+        "instance": "jenkins-ui-rhoai-testops--runtime-int.apps.prod-scale-spoke1-aws-us-east-1.itup.redhat.com",
+        "job": "components/dashboard/dashboard-e2e-tests",
+        "buildNumber": 10,
+        "buildUrl": "https://jenkins-ui-rhoai-testops--runtime-int.apps.prod-scale-spoke1-aws-us-east-1.itup.redhat.com/job/components/job/dashboard/job/dashboard-e2e-tests/10/"
+      },
+      "run": {
+        "result": "FAILURE",
+        "displayName": "#10",
+        "startedAt": "2026-10-13T11:18:08.707Z",
+        "completedAt": "2026-10-13T11:55:14.386Z",
+        "durationMs": 2225679
+      },
+      "reporting": {
+        "stream": "odh-nightly"
+      },
+      "release": {
+        "product": "ODH",
+        "version": null,
+        "channel": "odh-stable",
+        "deploymentType": null,
+        "imageRef": "odh-nightly",
+        "imageDigest": null,
+        "installedVersion": null,
+        "rawVersion": null
+      },
+      "environment": {
+        "name": "IBM",
+        "clusterName": "dash-e2e-int",
+        "platform": null,
+        "clusterType": "selfmanaged",
+        "architecture": "amd64"
+      },
+      "trigger": {
+        "causes": [],
+        "repository": null,
+        "branch": null,
+        "commit": null,
+        "pullRequest": null
+      },
+      "stages": [],
+      "tests": {
+        "collectionState": "unavailable",
+        "suiteCount": null,
+        "counts": null,
+        "failedCases": []
+      },
+      "agentAnalysis": null,
+      "receivedAt": "2026-10-13T11:55:15.788Z"
+    },
+    {
+      "schemaVersion": 1,
+      "runKey": "jenkins-ui-rhoai-testops--runtime-int.apps.prod-scale-spoke1-aws-us-east-1.itup.redhat.com/components/dashboard/dashboard-e2e-tests#7",
+      "jenkins": {
+        "instance": "jenkins-ui-rhoai-testops--runtime-int.apps.prod-scale-spoke1-aws-us-east-1.itup.redhat.com",
+        "job": "components/dashboard/dashboard-e2e-tests",
+        "buildNumber": 7,
+        "buildUrl": "https://jenkins-ui-rhoai-testops--runtime-int.apps.prod-scale-spoke1-aws-us-east-1.itup.redhat.com/job/components/job/dashboard/job/dashboard-e2e-tests/7/"
+      },
+      "run": {
+        "result": "SUCCESS",
+        "displayName": "ODH-Nightly-Org-Pulse-Test2 #7",
+        "startedAt": "2026-10-13T11:15:41.271Z",
+        "completedAt": "2026-10-13T11:35:05.838Z",
+        "durationMs": 1164567
+      },
+      "reporting": {
+        "stream": "odh-nightly"
+      },
+      "release": {
+        "product": "ODH",
+        "version": null,
+        "channel": "odh-stable",
+        "deploymentType": null,
+        "imageRef": "quay.io/opendatahub/opendatahub-operator-catalog@sha256:92a099156cfa4b49b78b96281480ea51a62ee4f4bae4de1036cec009df7d7bfc",
+        "imageDigest": "sha256:92a099156cfa4b49b78b96281480ea51a62ee4f4bae4de1036cec009df7d7bfc",
+        "installedVersion": null,
+        "rawVersion": null
+      },
+      "environment": {
+        "name": "IBM",
+        "clusterName": "dash-e2e-odh",
+        "platform": null,
+        "clusterType": "selfmanaged",
+        "architecture": "amd64"
+      },
+      "trigger": {
+        "causes": [],
+        "repository": null,
+        "branch": null,
+        "commit": null,
+        "pullRequest": null
+      },
+      "stages": [],
+      "tests": {
+        "collectionState": "complete",
+        "suiteCount": 1,
+        "counts": {
+          "passed": 2,
+          "failed": 0,
+          "skipped": 0
+        },
+        "failedCases": [],
+        "failedCasesTruncated": false
+      },
+      "agentAnalysis": null,
+      "receivedAt": "2026-10-13T11:35:06.525Z"
+    },
+    {
+      "schemaVersion": 1,
+      "runKey": "jenkins-ui-rhoai-testops--runtime-int.apps.prod-scale-spoke1-aws-us-east-1.itup.redhat.com/components/dashboard/dashboard-e2e-tests#5",
+      "jenkins": {
+        "instance": "jenkins-ui-rhoai-testops--runtime-int.apps.prod-scale-spoke1-aws-us-east-1.itup.redhat.com",
+        "job": "components/dashboard/dashboard-e2e-tests",
+        "buildNumber": 5,
+        "buildUrl": "https://jenkins-ui-rhoai-testops--runtime-int.apps.prod-scale-spoke1-aws-us-east-1.itup.redhat.com/job/components/job/dashboard/job/dashboard-e2e-tests/5/"
+      },
+      "run": {
+        "result": "SUCCESS",
+        "displayName": "ODH-Nightly-Org-Pulse-Test2 #5",
+        "startedAt": "2026-10-13T10:13:29.493Z",
+        "completedAt": "2026-10-13T10:32:37.314Z",
+        "durationMs": 1147821
+      },
+      "reporting": {
+        "stream": "odh-nightly"
+      },
+      "release": {
+        "product": "ODH",
+        "version": null,
+        "channel": "odh-stable",
+        "deploymentType": null,
+        "imageRef": "quay.io/opendatahub/opendatahub-operator-catalog@sha256:92a099156cfa4b49b78b96281480ea51a62ee4f4bae4de1036cec009df7d7bfc",
+        "imageDigest": "sha256:92a099156cfa4b49b78b96281480ea51a62ee4f4bae4de1036cec009df7d7bfc",
+        "installedVersion": "3.6.0",
+        "rawVersion": null
+      },
+      "environment": {
+        "name": "IBM",
+        "clusterName": "dash-e2e-odh",
+        "platform": null,
+        "clusterType": "selfmanaged",
+        "architecture": "amd64"
+      },
+      "trigger": {
+        "causes": [],
+        "repository": null,
+        "branch": null,
+        "commit": null,
+        "pullRequest": null
+      },
+      "stages": [],
+      "tests": {
+        "collectionState": "complete",
+        "suiteCount": 1,
+        "counts": {
+          "passed": 2,
+          "failed": 0,
+          "skipped": 0
+        },
+        "failedCases": [],
+        "failedCasesTruncated": false
+      },
+      "agentAnalysis": null,
+      "receivedAt": "2026-10-13T10:32:38.077Z"
+    }
+  ]
+}

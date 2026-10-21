@@ -3,6 +3,10 @@ const { DEFAULT_PAGE_WAIT_TIME } = require('./constants');
 const { setupErrorTracking, logCapturedErrors } = require('./helpers');
 const { unexpectedDemoResourceErrors, dismissHygieneWelcome } = require('./execute-helpers');
 const cveSustainingFixture = require('../../fixtures/releases/cve-sustaining/latest.json');
+const buildHealthFixture = require('../../fixtures/releases/build-health/runs.json');
+const express = require('express');
+const registerBuildHealthRoutes = require('../../modules/releases/server/build-health/routes');
+const { dailyTrendFor, makeReport, rateFor, reportGroup } = require('../../modules/releases/server/build-health/routes')._private;
 
 /**
  * Integration tests for Releases module
@@ -77,6 +81,939 @@ test.describe('Releases Commitment Tracking @releases', () => {
       'RHAII-3.5 EA2',
       'rhelai-3.5 EA2 release'
     ]));
+  });
+});
+
+test.describe('Releases Build Health @releases', () => {
+  test('shows the empty state when no builds are published', async ({ page }) => {
+    await page.route(url => url.pathname.endsWith('/build-health/versions'), route => route.fulfill({
+      json: { versions: [] }
+    }));
+
+    await page.goto('/#/releases/reports?report=build-health');
+
+    await expect(page.getByRole('heading', { name: 'No build history reported yet' })).toBeVisible();
+    await expect(page.getByText('Builds will appear here after Jenkins publishes their results.')).toBeVisible();
+    await expect(page.getByText('Loading build health…')).toHaveCount(0);
+  });
+
+  test('switches between ODH nightly and downstream product versions', async ({ page }) => {
+    const latestRun = {
+      runKey: 'jenkins/dashboard-e2e-tests#3600',
+      jenkins: { buildNumber: 3600, buildUrl: 'https://jenkins.example.com/3600/' },
+      run: { result: 'SUCCESS', completedAt: '2026-10-14T12:00:00.000Z', durationMs: 600000 },
+      environment: { name: 'GCP' }
+    };
+    const reportFor = version => ({
+      version,
+      days: 14,
+      status: 'healthy',
+      label: version === 'stream:odh-nightly' ? 'ODH nightly' : version,
+      latestRun,
+      rolling: { successful: 1, total: 1, rate: 100 },
+      environments: [{ name: 'GCP', latestRun, rolling: { successful: 1, total: 1, rate: 100 }, health: 'healthy' }],
+      recentRuns: [latestRun],
+      runCount: 1
+    });
+
+    await page.route(url => url.pathname.endsWith('/build-health/versions'), route => route.fulfill({
+      json: {
+        versions: [
+          { version: 'stream:odh-nightly', label: 'ODH nightly', runCount: 1 },
+          { version: '3.6', label: '3.6', runCount: 2 },
+          { version: '3.5', label: '3.5', runCount: 1 }
+        ]
+      }
+    }));
+    await page.route(url => url.pathname.endsWith('/build-health/report'), route => {
+      const version = new URL(route.request().url()).searchParams.get('version');
+      return route.fulfill({ json: reportFor(version) });
+    });
+
+    await page.goto('/#/releases/reports?report=build-health');
+    await expect(page.getByRole('button', { name: 'ODH nightly', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('group', { name: 'Downstream product versions' })).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'ODH nightly' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'About ODH nightly' }).click();
+    await expect(page.getByRole('note')).toContainText('catches product integration issues early in the development cycle');
+    await page.getByRole('tab', { name: 'Trend' }).click();
+    await expect(page.getByRole('button', { name: 'About ODH nightly' })).toBeVisible();
+
+    const downstreamRequest = page.waitForRequest(request => new URL(request.url()).searchParams.get('version') === '3.6');
+    await page.getByRole('button', { name: 'Downstream product' }).click();
+    await downstreamRequest;
+    await expect(page.getByRole('region', { name: 'Downstream product' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'About downstream product' }).click();
+    await expect(page.getByRole('note')).toContainText('grouped by canonical RHOAI release version');
+    await expect(page.getByRole('button', { name: 'Downstream product', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('button', { name: '3.6', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('button', { name: '3.5', exact: true })).toHaveAttribute('aria-pressed', 'false');
+
+    const versionRequest = page.waitForRequest(request => new URL(request.url()).searchParams.get('version') === '3.5');
+    await page.getByRole('button', { name: '3.5', exact: true }).click();
+    await versionRequest;
+    await expect(page.getByRole('button', { name: '3.6', exact: true })).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.getByRole('button', { name: '3.5', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('accepts scoped E2E publishing and later unverified agent analysis', async () => {
+    const app = express();
+    const router = express.Router();
+    let stored = null;
+    const storage = {
+      async readFromStorage() { return stored ? structuredClone(stored) : null; },
+      async writeToStorage(_key, data) { stored = structuredClone(data); }
+    };
+    const requireAuth = (req, res, next) => {
+      const token = req.get('authorization');
+      if (token !== 'Bearer tt_e2e' && token !== 'Bearer tt_read') return res.status(401).json({ error: 'Unauthorized' });
+      req.authMethod = 'token';
+      req.tokenScopes = token === 'Bearer tt_e2e' ? ['releases:e2e:write', 'releases:read'] : ['releases:read'];
+      next();
+    };
+    const requireScope = scope => (req, res, next) => req.tokenScopes.includes(scope)
+      ? next()
+      : res.status(403).json({ error: 'Token scope insufficient', requiredScope: scope });
+    registerBuildHealthRoutes(router, { storage, requireAuth, requireScope });
+    app.use('/api/modules/releases', router);
+    const server = await new Promise(resolve => {
+      const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
+    });
+    const base = `http://127.0.0.1:${server.address().port}/api/modules/releases/build-health`;
+    const post = (path, body, token = 'tt_e2e') => fetch(`${base}${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify(body)
+    });
+    const jenkins = { instance: 'jenkins.example.com', job: 'components/dashboard/dashboard-e2e-tests', buildNumber: 3424,
+      buildUrl: 'https://jenkins.example.com/job/components/job/dashboard/job/dashboard-e2e-tests/3424/' };
+    const run = { schemaVersion: 1, jenkins, reporting: { stream: 'release' },
+      run: { result: 'FAILURE', startedAt: '2026-10-05T10:00:00.000Z', completedAt: '2026-10-05T10:20:00.000Z', durationMs: 1200000 },
+      release: { version: '3.6', installedVersion: '3.6.0' }, environment: { name: 'GCP' },
+      trigger: { causes: [{ kind: 'user' }] },
+      tests: {
+        collectionState: 'complete',
+        suiteCount: 1,
+        counts: { passed: 51, failed: 1, skipped: 0 },
+        failedCases: [{
+          suite: 'A user can view subscriptions and manage API keys on the Keys and Subscriptions page',
+          name: 'Verify subscriptions tab, API keys, filtering, and revoke all keys for a user',
+          status: 'FAILED',
+          filePath: 'packages/cypress/cypress/tests/e2e/maas/testApiKeys.cy.ts',
+          area: 'maas',
+          tags: [' @MaaS ', '@Dashboard', '@MaaS']
+        }]
+      } };
+    const analysis = { schemaVersion: 1, jenkins: { instance: jenkins.instance, job: jenkins.job, buildNumber: jenkins.buildNumber },
+      analysis: { producedAt: '2026-10-05T10:30:00.000Z', summary: 'Model serving failed.', reviewStatus: 'verified',
+        findings: [{ id: 'serving', category: 'product-defect', suggestedTeam: 'Model Serving',
+          failedCases: [{ suite: 'models', name: 'deploys a model' }] }] } };
+    try {
+      expect((await post('/runs', run, 'tt_read')).status).toBe(403);
+      expect((await post('/runs/analysis', analysis)).status).toBe(404);
+      const invalid = { ...run, tests: { ...run.tests, failedCases: [{ ...run.tests.failedCases[0], filePath: 123, area: 456, tags: [''] }] } };
+      const invalidResponse = await post('/runs', invalid);
+      expect(invalidResponse.status).toBe(400);
+      expect((await invalidResponse.json()).details).toEqual([
+        'tests.failedCases[0].filePath must be a string or null (up to 512 characters)',
+        'tests.failedCases[0].area must be a string or null (up to 80 characters)',
+        'tests.failedCases[0].tags[0] must be a non-empty string of at most 80 characters'
+      ]);
+      const created = await post('/runs', run);
+      expect(created.status).toBe(200);
+      expect((await created.json()).status).toBe('created');
+      expect(stored.runs[0].reporting.stream).toBe('release');
+      expect(stored.runs[0].release.installedVersion).toBe('3.6.0');
+      expect(stored.runs[0].tests.failedCases[0]).toMatchObject({
+        filePath: 'packages/cypress/cypress/tests/e2e/maas/testApiKeys.cy.ts',
+        area: 'maas',
+        tags: ['@MaaS', '@Dashboard']
+      });
+
+      const updated = await post('/runs/analysis', analysis);
+      expect(updated.status).toBe(200);
+      expect(stored.runs[0].agentAnalysis).toMatchObject({ source: 'agent', reviewStatus: 'unverified',
+        findings: [{ id: 'serving', suggestedTeam: 'Model Serving' }] });
+      expect((await post('/runs', run)).status).toBe(200);
+      expect(stored.runs).toHaveLength(1);
+      expect(stored.runs[0].agentAnalysis.summary).toBe('Model serving failed.');
+
+      const fullReportAnalysis = {
+        ...analysis,
+        analysis: {
+          ...analysis.analysis,
+          summary: 'Model serving failed.\n\n### Root Cause Summary\n\nThe deployment API returned a transient error.'.padEnd(5000, '.')
+        }
+      };
+      expect((await post('/runs/analysis', fullReportAnalysis)).status).toBe(200);
+      expect(stored.runs[0].agentAnalysis.summary).toHaveLength(5000);
+      expect((await post('/runs', run)).status).toBe(200);
+      expect(stored.runs[0].agentAnalysis.summary).toHaveLength(5000);
+
+      const odh = { ...run, jenkins: { ...jenkins, buildNumber: 3425 }, reporting: { stream: 'odh-nightly' },
+        release: { version: null }, trigger: { causes: [{ kind: 'upstream', job: 'odh/odh-tier1' }] } };
+      expect((await post('/runs', odh)).status).toBe(200);
+      expect(stored.runs).toHaveLength(2);
+      const headers = { authorization: 'Bearer tt_e2e' };
+      const versions = await fetch(`${base}/versions`, { headers });
+      expect((await versions.json()).versions).toEqual([
+        expect.objectContaining({ version: 'stream:odh-nightly', label: 'ODH nightly', runCount: 1 }),
+        expect.objectContaining({ version: '3.6', label: '3.6', runCount: 1 })
+      ]);
+      const report = await fetch(`${base}/report?version=3.6&days=14`, { headers });
+      expect((await report.json()).runCount).toBe(1);
+      const odhReport = await fetch(`${base}/report?version=stream%3Aodh-nightly&days=14`, { headers });
+      expect((await odhReport.json())).toMatchObject({ label: 'ODH nightly', runCount: 1,
+        latestRun: { jenkins: { buildNumber: 3425 } } });
+    } finally {
+      await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    }
+  });
+
+  test('enriches failed cases with runtime dashboard ownership and responsible individuals', async () => {
+    const app = express();
+    const router = express.Router();
+    let stored = null;
+    const teamOwnership = {
+      teams: [{
+        name: 'Zaffre',
+        ci_tags: ['MaaSCI'],
+        path_patterns: ['maas/'],
+        slack_handle: '@openshift-ai-dashboard-zaffre-scrum'
+      }]
+    };
+    const teamsData = {
+      teams: {
+        team_123abc: {
+          id: 'team_123abc',
+          name: 'Zaffre',
+          managers: ['jhuff', 'dgutride'],
+          metadata: {
+            field_pm: ['abellusc'],
+            field_lead: ['aballant']
+          }
+        }
+      }
+    };
+    const registryData = {
+      people: {
+        jhuff: { uid: 'jhuff', name: 'Jessie Kaempf', email: 'jhuff@redhat.com' },
+        dgutride: { uid: 'dgutride', name: 'Dana Gutride', email: 'dgutride@redhat.com' },
+        abellusc: { uid: 'abellusc', name: 'Adam Bellusci', email: 'abellusc@redhat.com' },
+        aballant: { uid: 'aballant', name: 'Andrew Ballantyne', email: 'aballant@redhat.com' }
+      }
+    };
+    const fieldDefinitions = {
+      teamFields: [
+        { id: 'field_pm', label: 'Product Manager', deleted: false },
+        { id: 'field_lead', label: 'Engineering Lead', deleted: false }
+      ]
+    };
+    const storage = {
+      async readFromStorage(key) {
+        if (key === 'releases/build-health/runs.json') return stored ? structuredClone(stored) : null;
+        if (key === 'team-data/teams.json') return structuredClone(teamsData);
+        if (key === 'team-data/registry.json') return structuredClone(registryData);
+        if (key === 'team-data/field-definitions.json') return structuredClone(fieldDefinitions);
+        return null;
+      },
+      async writeToStorage(_key, data) { stored = structuredClone(data); }
+    };
+    const requireAuth = (req, res, next) => {
+      const token = req.get('authorization');
+      if (token !== 'Bearer tt_e2e') return res.status(401).json({ error: 'Unauthorized' });
+      req.authMethod = 'token';
+      req.tokenScopes = ['releases:e2e:write', 'releases:read'];
+      next();
+    };
+    const requireScope = scope => (req, res, next) => req.tokenScopes.includes(scope)
+      ? next()
+      : res.status(403).json({ error: 'Token scope insufficient', requiredScope: scope });
+    let fetchCount = 0;
+    const fetchTeamOwnership = async () => {
+      fetchCount++;
+      return structuredClone(teamOwnership);
+    };
+    registerBuildHealthRoutes(router, { storage, requireAuth, requireScope, fetchTeamOwnership });
+    app.use('/api/modules/releases', router);
+    const server = await new Promise(resolve => {
+      const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
+    });
+    const base = `http://127.0.0.1:${server.address().port}/api/modules/releases/build-health`;
+
+    try {
+      const response = await fetch(`${base}/runs`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: 'Bearer tt_e2e' },
+        body: JSON.stringify({
+          schemaVersion: 1,
+          jenkins: {
+            instance: 'jenkins.example.com',
+            job: 'components/dashboard/dashboard-e2e-tests',
+            buildNumber: 3426,
+            buildUrl: 'https://jenkins.example.com/job/components/job/dashboard/job/dashboard-e2e-tests/3426/'
+          },
+          reporting: { stream: 'release' },
+          run: {
+            result: 'FAILURE',
+            startedAt: '2026-10-05T10:00:00.000Z',
+            completedAt: '2026-10-05T10:20:00.000Z',
+            durationMs: 1200000
+          },
+          release: { version: '3.6', installedVersion: '3.6.0' },
+          environment: { name: 'GCP' },
+          tests: {
+            collectionState: 'complete',
+            suiteCount: 1,
+            counts: { passed: 51, failed: 1, skipped: 0 },
+            failedCases: [{
+              suite: 'A user can view subscriptions and manage API keys',
+              name: 'Verify API keys',
+              status: 'FAILED',
+              filePath: 'packages/cypress/cypress/tests/e2e/maas/testApiKeys.cy.ts',
+              area: 'maas',
+              tags: ['@MaaS', '@MaaSCI']
+            }]
+          }
+        })
+      });
+
+      expect(response.status).toBe(200);
+      expect(fetchCount).toBe(1);
+      expect(stored.runs[0].tests.failedCases[0].ownership).toMatchObject({
+        teamId: 'team_123abc',
+        teamName: 'Zaffre',
+        source: 'dashboard-team-ownership',
+        confidence: 'high',
+        matchedBy: 'area',
+        slackHandle: '@openshift-ai-dashboard-zaffre-scrum',
+        individuals: [
+          { uid: 'jhuff', name: 'Jessie Kaempf', email: 'jhuff@redhat.com', role: 'manager' },
+          { uid: 'dgutride', name: 'Dana Gutride', email: 'dgutride@redhat.com', role: 'manager' },
+          { uid: 'abellusc', name: 'Adam Bellusci', email: 'abellusc@redhat.com', role: 'product-manager' },
+          { uid: 'aballant', name: 'Andrew Ballantyne', email: 'aballant@redhat.com', role: 'engineering-lead' }
+        ]
+      });
+    } finally {
+      await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    }
+  });
+
+  test('counts unstable and aborted runs as unsuccessful', () => {
+    const runs = ['SUCCESS', 'UNSTABLE', 'FAILURE', 'ABORTED'].map((result, index) => ({
+      run: { result, completedAt: new Date(Date.now() - index * 1000).toISOString() }
+    }));
+
+    expect(rateFor(runs, Date.now() - 14 * 24 * 60 * 60 * 1000)).toEqual({ successful: 1, total: 4, rate: 25 });
+  });
+
+  test('groups every published build by stream or version regardless of trigger', () => {
+    expect(reportGroup({ reporting: { stream: 'odh-nightly' }, release: { version: null } })).toBe('stream:odh-nightly');
+    expect(reportGroup({ reporting: { stream: 'release' }, release: { version: '3.6' }, trigger: { causes: [{ kind: 'user' }] } })).toBe('3.6');
+    expect(reportGroup({ release: { version: '3.6' }, environment: { clusterName: 'dashboard-dev' } })).toBe('3.6');
+    expect(reportGroup({ release: { version: null }, trigger: { causes: [{ kind: 'rebuild' }] } })).toBe('unversioned');
+  });
+
+  test('marks an old passing run stale when the selected window has no builds', () => {
+    const realNow = Date.now;
+    const now = Date.parse('2026-10-01T12:00:00.000Z');
+    Date.now = () => now;
+    try {
+      const report = makeReport([{
+        runKey: 'jenkins/dashboard-e2e-tests#1',
+        jenkins: { buildNumber: 1, buildUrl: 'https://jenkins.example.com/1/' },
+        run: { result: 'SUCCESS', completedAt: '2026-09-01T12:00:00.000Z' },
+        release: { version: '3.6' },
+        environment: { name: 'ROSA' },
+        trigger: { causes: [{ kind: 'upstream', job: 'rhoai/rhoai-nightly/managed/rosa/rhoai-sanity' }] }
+      }], '3.6', 14);
+
+      expect(report.status).toBe('stale');
+      expect(report.latestRun.run.result).toBe('SUCCESS');
+      expect(report.rolling).toEqual({ successful: 0, total: 0, rate: null });
+    } finally {
+      Date.now = realNow;
+    }
+  });
+
+  test('marks health incomplete when one environment is current and another is stale', () => {
+    const realNow = Date.now;
+    const now = Date.parse('2026-10-01T12:00:00.000Z');
+    Date.now = () => now;
+    try {
+      const officialRun = (number, environment, completedAt, result = 'SUCCESS') => ({
+        runKey: `jenkins/dashboard-e2e-tests#${number}`,
+        jenkins: { buildNumber: number, buildUrl: `https://jenkins.example.com/${number}/` },
+        run: { result, completedAt },
+        release: { version: '3.6' },
+        environment: { name: environment },
+        trigger: { causes: [{ kind: 'upstream', job: 'rhoai/rhoai-nightly/managed/rosa/rhoai-sanity' }] }
+      });
+      const report = makeReport([
+        officialRun(1, 'ROSA', '2026-09-30T12:00:00.000Z'),
+        officialRun(2, 'AWS', '2026-09-01T12:00:00.000Z')
+      ], '3.6', 14);
+
+      expect(report.status).toBe('incomplete');
+      expect(report.rolling).toMatchObject({ successful: 1, total: 1, rate: 100 });
+      expect(report.environments.find(environment => environment.name === 'AWS').rolling.total).toBe(0);
+
+      const staleFailure = makeReport([
+        officialRun(3, 'ROSA', '2026-09-30T12:00:00.000Z'),
+        officialRun(4, 'AWS', '2026-09-01T12:00:00.000Z', 'FAILURE')
+      ], '3.6', 14);
+      expect(staleFailure.status).toBe('failing');
+
+      const unknownEnvironment = makeReport([
+        officialRun(5, null, '2026-09-30T12:00:00.000Z')
+      ], '3.6', 14);
+      expect(unknownEnvironment.status).toBe('incomplete');
+    } finally {
+      Date.now = realNow;
+    }
+  });
+
+  test('bins the exact rolling window across partial UTC dates', () => {
+    const now = Date.parse('2026-10-01T12:00:00.000Z');
+    const since = now - 14 * 24 * 60 * 60 * 1000;
+    const runs = [
+      { run: { result: 'SUCCESS', completedAt: new Date(since - 1).toISOString() } },
+      { run: { result: 'SUCCESS', completedAt: new Date(since).toISOString() } },
+      { run: { result: 'ABORTED', completedAt: '2026-09-18T08:00:00.000Z' } },
+      { run: { result: 'FAILURE', completedAt: new Date(now + 1).toISOString() } }
+    ];
+    const bins = dailyTrendFor(runs, since, now);
+
+    expect(bins).toHaveLength(15);
+    expect(bins[0]).toMatchObject({ date: '2026-09-17', partial: true, successful: 1, total: 1 });
+    expect(bins[1]).toMatchObject({ date: '2026-09-18', aborted: 1, total: 1 });
+    expect(bins.at(-1)).toMatchObject({ date: '2026-10-01', partial: true, total: 0 });
+  });
+
+  test('shows every published ODH nightly build in the report', async ({ page }) => {
+    const now = Date.now();
+    const runs = buildHealthFixture.runs.map((run, index) => ({
+      ...run,
+      run: { ...run.run, completedAt: new Date(now - (index + 1) * 60000).toISOString() }
+    }));
+    const report = makeReport(runs, 'stream:odh-nightly', 14);
+    await page.route(url => url.pathname.endsWith('/build-health/versions'), route => route.fulfill({
+      json: { versions: [{ version: 'stream:odh-nightly', label: 'ODH nightly', runCount: 4 }] }
+    }));
+    await page.route(url => url.pathname.endsWith('/build-health/report'), route => route.fulfill({ json: report }));
+    await page.goto('/#/releases/reports');
+    await page.getByRole('button', { name: 'Build Health' }).click();
+
+    await expect(page.getByRole('heading', { name: 'Build health' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'How build health is measured' })).toBeVisible();
+    await page.getByRole('button', { name: 'How build health is measured' }).click();
+    await expect(page.getByRole('note')).toContainText('Health summarizes published builds');
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('button', { name: 'ODH nightly', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('button', { name: 'Downstream product' })).toBeDisabled();
+    await expect(page.getByRole('group', { name: 'Downstream product versions' })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'At least one environment is failing' })).toBeVisible();
+    await expect(page.getByText('Build #8')).toBeVisible();
+    await expect(page.getByText('50%', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Open details for build #8' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Open details for build #10' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Open details for build #7' })).toBeVisible();
+    await page.getByText('Show all 4 builds').click();
+    await expect(page.getByRole('button', { name: 'Open details for build #5' })).toBeVisible();
+    await expect(page.getByRole('tab', { name: 'Investigate' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Open details for build #8' }).click();
+    await expect(page.getByRole('dialog', { name: 'Build #8' })).toBeVisible();
+    await page.getByRole('button', { name: 'Close build details' }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await page.getByRole('tab', { name: 'Trend' }).click();
+    await expect(page.getByRole('group', { name: /ODH nightly · build history/ })).toBeVisible();
+  });
+
+  test('keeps release history compact and explains it in an info bubble', async ({ page }) => {
+    const makeTrend = days => {
+      const end = Date.UTC(2026, 9, 1);
+      const start = end - days * 24 * 60 * 60 * 1000;
+      const trend = Array.from({ length: days + 1 }, (_, index) => ({
+        date: new Date(start + index * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
+        partial: index === 0 || index === days,
+        successful: 0, unstable: 0, failing: 0, aborted: 0, total: 0
+      }));
+      trend[days] = { ...trend[days], successful: 2, failing: 1, total: 3 };
+      return trend;
+    };
+    const dayRuns = [
+      {
+        runKey: 'jenkins/dashboard-e2e-tests#3400',
+        jenkins: { buildNumber: 3400, buildUrl: 'https://jenkins.example.com/3400/' },
+        run: { result: 'FAILURE', completedAt: '2026-10-01T12:00:00.000Z' },
+        environment: { name: 'AWS' }, tests: { counts: { failed: 1 }, failedCases: [] }, stages: []
+      },
+      {
+        runKey: 'jenkins/dashboard-e2e-tests#3401',
+        jenkins: { buildNumber: 3401, buildUrl: 'https://jenkins.example.com/3401/' },
+        run: { result: 'SUCCESS', completedAt: '2026-10-01T13:00:00.000Z' },
+        environment: { name: 'ROSA' }, tests: { counts: { failed: 0 }, failedCases: [] }, stages: []
+      },
+      {
+        runKey: 'jenkins/dashboard-e2e-tests#3402',
+        jenkins: { buildNumber: 3402, buildUrl: 'https://jenkins.example.com/3402/' },
+        run: { result: 'SUCCESS', completedAt: '2026-10-01T14:00:00.000Z' },
+        environment: { name: 'GCP' }, tests: { counts: { failed: 0 }, failedCases: [] }, stages: []
+      }
+    ];
+    const report = {
+      version: '3.6', days: 30, status: 'failing', latestRun: {
+        runKey: 'jenkins/dashboard-e2e-tests#3400',
+        jenkins: { buildNumber: 3400, buildUrl: 'https://jenkins.example.com/3400/' },
+        run: { result: 'FAILURE', completedAt: '2026-10-01T12:00:00.000Z' },
+        environment: { name: 'AWS' }, tests: { counts: { failed: 1 }, failedCases: [] }, stages: []
+      },
+      rolling: { successful: 2, total: 3, rate: 67 }, environments: [{
+        name: 'AWS', latestRun: {
+          runKey: 'jenkins/dashboard-e2e-tests#3400',
+          jenkins: { buildNumber: 3400, buildUrl: 'https://jenkins.example.com/3400/' },
+          run: { result: 'FAILURE', completedAt: '2026-10-01T12:00:00.000Z' },
+          environment: { name: 'AWS' }, tests: { counts: { failed: 1 }, failedCases: [] }, stages: []
+        }, rolling: { successful: 2, total: 3, rate: 67 }, health: 'failing'
+      }],
+      recentRuns: dayRuns,
+      runCount: 3,
+      dailyTrend: makeTrend(14)
+    }
+    await page.setViewportSize({ width: 800, height: 900 });
+    await page.route(url => url.pathname.endsWith('/build-health/versions'), route => route.fulfill({
+      json: { versions: [{ version: '3.6', label: '3.6', runCount: 3 }] }
+    }))
+    await page.route(url => url.pathname.endsWith('/build-health/report'), route => {
+      const days = Number(new URL(route.request().url()).searchParams.get('days') || 14);
+      return route.fulfill({ json: { ...report, days, dailyTrend: makeTrend(days) } });
+    })
+
+    await page.goto('/#/releases/reports');
+    await page.getByRole('button', { name: 'Build Health' }).click();
+    await page.getByRole('tab', { name: 'Trend' }).click();
+    await expect(page.getByRole('heading', { name: 'Daily history' })).toBeVisible();
+    await expect(page.getByRole('group', { name: 'History color legend' })).toBeVisible();
+    const linkedHistory = page.getByRole('group', { name: /3\.6 · build history/ });
+    await expect(linkedHistory.getByRole('button')).toHaveCount(15);
+    const mixedDay = linkedHistory.getByRole('button', { name: /3 runs, 2 passed · 1 failed/ });
+    await mixedDay.focus();
+    await expect(mixedDay).toHaveAttribute('aria-pressed', 'true');
+    await mixedDay.click();
+    await expect(page.getByRole('heading', { name: 'Runs on Oct 1' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Open details for build #3400' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Open details for build #3401' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Open details for build #3402' })).toBeVisible();
+    await page.getByRole('button', { name: 'Open details for build #3401' }).click();
+    await expect(page.getByRole('dialog', { name: 'Build #3401' })).toBeVisible();
+    await page.getByRole('button', { name: 'Close build details' }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.getByText('14d · UTC · * partial edge day · scroll for more →')).toBeVisible();
+    await expect(page.getByRole('group', { name: 'History color legend' }).getByText('Unstable / aborted')).toBeVisible();
+    await linkedHistory.focus();
+    await linkedHistory.press('ArrowRight');
+    await expect.poll(() => linkedHistory.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
+
+    await page.getByRole('combobox', { name: 'Window' }).selectOption('30');
+    await expect(page.getByRole('heading', { name: 'Runs on Oct 1' })).toHaveCount(0);
+    await expect(linkedHistory.getByRole('button')).toHaveCount(31);
+    await expect(linkedHistory.getByRole('button').first()).toHaveAccessibleName(/partial UTC day/);
+    await expect(linkedHistory.getByRole('button').last()).toHaveAccessibleName(/partial UTC day/);
+    await expect(page.getByText('30d · UTC · * partial edge day · scroll for more →')).toBeVisible();
+    await linkedHistory.focus();
+    await expect(linkedHistory).toBeFocused();
+    await linkedHistory.evaluate(element => { element.scrollLeft = 0; });
+    await linkedHistory.press('ArrowRight');
+    await expect.poll(() => linkedHistory.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
+    const historyInfo = page.getByRole('button', { name: 'About the daily history' });
+    await historyInfo.click();
+    await expect(page.getByRole('note').getByText(/Each square is a UTC date/)).toBeVisible();
+    await expect(historyInfo).toHaveAttribute('aria-expanded', 'true');
+    await page.keyboard.press('Escape');
+    await expect(historyInfo).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  test('shows pass and fail trends by product area', async ({ page }) => {
+    const areaRun = (buildNumber, completedAt, result, tests) => ({
+      runKey: `jenkins/dashboard-e2e-tests#${buildNumber}`,
+      jenkins: { buildNumber, buildUrl: `https://jenkins.example.com/${buildNumber}/` },
+      run: { result, completedAt },
+      environment: { name: 'ROSA' },
+      stages: [],
+      tests
+    });
+    const runs = [
+      areaRun(3501, '2026-10-01T14:00:00.000Z', 'FAILURE', {
+        collectionState: 'complete',
+        counts: { passed: 3, failed: 3, skipped: 0 },
+        passedCases: [
+          { suite: 'Data Science Projects', name: 'creates a project', status: 'PASSED', area: 'dataScienceProjects' },
+          { suite: 'Model Registry', name: 'registers a model', status: 'PASSED', area: 'modelRegistry' },
+          { suite: 'Model Registry', name: 'lists models', status: 'PASSED', area: 'modelRegistry' }
+        ],
+        failedCases: [
+          { suite: 'Data Science Projects', name: 'deletes a project', status: 'FAILED', area: 'dataScienceProjects' },
+          { suite: 'Feature Store', name: 'shows feature sets', status: 'FAILED', area: 'featureStore' },
+          { suite: 'Feature Store', name: 'creates a feature set', status: 'FAILED', area: 'featureStore' }
+        ]
+      }),
+      areaRun(3500, '2026-09-30T14:00:00.000Z', 'SUCCESS', {
+        collectionState: 'complete',
+        counts: { passed: 3, failed: 0, skipped: 0 },
+        passedCases: [
+          { suite: 'Data Science Projects', name: 'creates a project', status: 'PASSED', area: 'dataScienceProjects' },
+          { suite: 'Data Science Projects', name: 'opens a project', status: 'PASSED', area: 'dataScienceProjects' },
+          { suite: 'Model Registry', name: 'registers a model', status: 'PASSED', area: 'modelRegistry' }
+        ],
+        failedCases: []
+      })
+    ];
+    const dailyTrend = Array.from({ length: 15 }, (_, index) => ({
+      date: new Date(Date.UTC(2026, 8, 17 + index)).toISOString().slice(0, 10),
+      partial: index === 0 || index === 14,
+      successful: index === 13 ? 1 : index === 14 ? 0 : 0,
+      unstable: 0,
+      failing: index === 14 ? 1 : 0,
+      aborted: 0,
+      total: index >= 13 ? 1 : 0
+    }));
+
+    await page.route(url => url.pathname.endsWith('/build-health/versions'), route => route.fulfill({
+      json: { versions: [{ version: '3.6', label: '3.6', runCount: 2 }] }
+    }));
+    await page.route(url => url.pathname.endsWith('/build-health/report'), route => route.fulfill({
+      json: {
+        version: '3.6',
+        days: 14,
+        status: 'failing',
+        latestRun: runs[0],
+        rolling: { successful: 1, total: 2, rate: 50 },
+        recentRuns: runs,
+        recentRunCount: 2,
+        environments: [{ name: 'ROSA', latestRun: runs[0], rolling: { successful: 1, total: 2, rate: 50 }, health: 'failing' }],
+        runCount: 2,
+        dailyTrend
+      }
+    }));
+
+    await page.goto('/#/releases/reports?report=build-health');
+    await page.getByRole('tab', { name: 'Trend' }).click();
+    await expect(page.getByRole('heading', { name: 'Product area trends' })).toBeVisible();
+    const areaTrend = page.getByRole('table', { name: 'Product area pass/fail trend' });
+    await expect(areaTrend.getByRole('row', { name: /Feature Store/ })).toBeVisible();
+    const failedAreaBlock = areaTrend.getByRole('img', { name: 'Feature Store, Oct 1: 0 passed, 2 failed' });
+    const passedAreaBlock = areaTrend.getByRole('img', { name: 'Data Science Projects, Sep 30: 2 passed, 0 failed' });
+    await expect(failedAreaBlock).toBeVisible();
+    await expect(passedAreaBlock).toBeVisible();
+    await expect(failedAreaBlock).toHaveClass(/bg-red-500/);
+    await expect(passedAreaBlock).toHaveClass(/bg-emerald-500/);
+    await expect(areaTrend.getByRole('img', { name: 'Data Science Projects, Oct 1: 1 passed, 1 failed' })).toBeVisible();
+    await expect(areaTrend.getByRole('img', { name: 'Model Registry, Oct 1: 2 passed, 0 failed' })).toBeVisible();
+    await expect(areaTrend.getByRole('img', { name: 'Feature Store, Sep 30: no area details' })).toBeVisible();
+  });
+
+  test('does not call an old successful build clean for the current window', async ({ page }) => {
+    const oldRun = {
+      runKey: 'jenkins/dashboard-e2e-tests#3300',
+      jenkins: { buildNumber: 3300, buildUrl: 'https://jenkins.example.com/3300/' },
+      run: { result: 'SUCCESS', completedAt: '2026-09-01T12:00:00.000Z' }
+    };
+    await page.route(url => url.pathname.endsWith('/build-health/versions'), route => route.fulfill({
+      json: { versions: [{ version: '3.6', label: '3.6', runCount: 1 }] }
+    }));
+    await page.route(url => url.pathname.endsWith('/build-health/report'), route => route.fulfill({ json: {
+      version: '3.6', days: 14, status: 'stale', latestRun: oldRun,
+      rolling: { successful: 0, total: 0, rate: null }, environments: [{
+        name: 'ROSA', latestRun: oldRun, rolling: { successful: 0, total: 0, rate: null }, health: 'healthy'
+      }], runCount: 1,
+      dailyTrend: []
+    } }));
+
+    await page.goto('/#/releases/reports');
+    await page.getByRole('button', { name: 'Build Health' }).click();
+
+    await expect(page.getByRole('heading', { name: 'No recent build for 3.6' })).toBeVisible();
+    await expect(page.getByLabel('No recent build for 3.6').getByText('No recent run')).toBeVisible();
+    await expect(page.getByText('Build health · Stale')).toBeVisible();
+    await expect(page.getByText('No builds for 3.6 in the last 14 days.')).toBeVisible();
+    await page.getByTestId('environment-breakdown').locator('summary').first().click();
+    await expect(page.getByText('Outside 14-day window')).toBeVisible();
+  });
+
+  test('marks mixed fresh and stale environments incomplete', async ({ page }) => {
+    const recentRun = {
+      runKey: 'jenkins/dashboard-e2e-tests#3401',
+      jenkins: { buildNumber: 3401, buildUrl: 'https://jenkins.example.com/3401/' },
+      run: { result: 'SUCCESS', completedAt: '2026-09-30T12:00:00.000Z' }
+    };
+    const oldRun = {
+      runKey: 'jenkins/dashboard-e2e-tests#3300',
+      jenkins: { buildNumber: 3300, buildUrl: 'https://jenkins.example.com/3300/' },
+      run: { result: 'SUCCESS', completedAt: '2026-09-01T12:00:00.000Z' }
+    };
+    await page.route(url => url.pathname.endsWith('/build-health/versions'), route => route.fulfill({
+      json: { versions: [{ version: '3.6', label: '3.6', runCount: 2 }] }
+    }));
+    await page.route(url => url.pathname.endsWith('/build-health/report'), route => route.fulfill({ json: {
+      version: '3.6', days: 14, status: 'incomplete', latestRun: recentRun,
+      rolling: { successful: 1, total: 1, rate: 100 }, environments: [
+        { name: 'ROSA', latestRun: recentRun, rolling: { successful: 1, total: 1, rate: 100 }, health: 'healthy' },
+        { name: 'AWS', latestRun: oldRun, rolling: { successful: 0, total: 0, rate: null }, health: 'healthy' }
+      ], runCount: 2,
+      dailyTrend: []
+    } }));
+
+    await page.goto('/#/releases/reports');
+    await page.getByRole('button', { name: 'Build Health' }).click();
+
+    await expect(page.getByRole('heading', { name: 'Health is incomplete' })).toBeVisible();
+    await expect(page.getByText('Build health · Incomplete')).toBeVisible();
+    await expect(page.getByText(/No recent run for AWS · last SUCCESS/)).toBeVisible();
+    await page.getByTestId('environment-breakdown').locator('summary').first().click();
+    await expect(page.getByText('Outside 14-day window')).toBeVisible();
+  });
+
+  test('labels an aborted latest build as needing attention', async ({ page }) => {
+    const abortedRun = {
+      jenkins: { buildNumber: 3341, buildUrl: 'https://jenkins.example.com/job/dashboard-e2e-tests/3341/' },
+      run: { result: 'ABORTED', completedAt: '2026-09-30T11:00:00.000Z' },
+      tests: { counts: { failed: 0 }, failedCases: [] },
+      stages: []
+    }
+    await page.route(url => url.pathname.endsWith('/build-health/versions'), route => route.fulfill({
+      json: { versions: [{ version: '3.6', label: '3.6', runCount: 1 }] }
+    }))
+    await page.route(url => url.pathname.endsWith('/build-health/report'), route => route.fulfill({ json: {
+      version: '3.6', status: 'needs-attention', latestRun: abortedRun,
+      rolling: { successful: 0, total: 1, rate: 0 },
+      environments: [{ name: 'ROSA', latestRun: abortedRun, rolling: { successful: 0, total: 1, rate: 0 }, health: 'aborted' }],
+      runCount: 1
+    } }))
+
+    await page.goto('/#/releases/reports');
+    await page.getByRole('button', { name: 'Build Health' }).click();
+
+    await expect(page.getByRole('heading', { name: 'At least one environment needs attention' })).toBeVisible();
+    await expect(page.getByText('Build health · Needs attention')).toBeVisible();
+    await expect(page.getByTestId('environment-breakdown').locator('summary svg')).toBeVisible();
+    await page.getByTestId('environment-breakdown').locator('summary').first().click();
+    const abortedStatus = page.getByTestId('environment-breakdown').getByText('ABORTED', { exact: true });
+    await expect(abortedStatus).toBeVisible();
+    await expect(abortedStatus).toHaveClass(/bg-amber-100/);
+  });
+
+  test('explains when a build has unavailable test results', async ({ page }) => {
+    const unavailableRun = {
+      runKey: 'jenkins/components/dashboard/dashboard-e2e-tests#3693',
+      jenkins: {
+        buildNumber: 3693,
+        buildUrl: 'https://jenkins.example.com/job/dashboard-e2e-tests/3693/'
+      },
+      run: {
+        result: 'FAILURE',
+        completedAt: '2026-10-20T02:27:10.712Z',
+        durationMs: 3550643
+      },
+      environment: { name: 'IBM' },
+      stages: [],
+      tests: {
+        collectionState: 'unavailable',
+        counts: null,
+        failedCases: [],
+        passedCases: []
+      }
+    };
+    const report = {
+      version: 'stream:odh-nightly',
+      days: 14,
+      status: 'failing',
+      latestRun: unavailableRun,
+      recentRuns: [unavailableRun],
+      recentRunCount: 1,
+      environments: [{ name: 'IBM', latestRun: unavailableRun, health: 'failing' }],
+      runCount: 1
+    };
+
+    await page.route(url => url.pathname.endsWith('/build-health/versions'), route => route.fulfill({
+      json: { versions: [{ version: 'stream:odh-nightly', label: 'ODH nightly', runCount: 1 }] }
+    }));
+    await page.route(url => url.pathname.endsWith('/build-health/report'), route => route.fulfill({ json: report }));
+
+    await page.goto('/#/releases/reports?report=build-health');
+    const latestProductAreas = page.getByRole('region', { name: 'Latest product areas' });
+    await expect(latestProductAreas.getByText('Test results unavailable')).toBeVisible();
+    await expect(latestProductAreas.getByText('Build #3693 did not publish passed or failed test cases, so product areas cannot be shown. This can happen when cluster or operator setup fails before the E2E tests start.')).toBeVisible();
+    await latestProductAreas.getByRole('button', { name: 'Investigate build #3693' }).click();
+
+    const dialog = page.getByRole('dialog', { name: 'Build #3693' });
+    await expect(dialog.getByRole('link', { name: 'Open in Jenkins' })).toBeVisible();
+    await expect(dialog.getByRole('tab', { name: 'Agent analysis' })).toHaveAttribute('aria-selected', 'false');
+    await expect(dialog.getByRole('tab', { name: 'Product areas' })).toHaveAttribute('aria-selected', 'true');
+    await expect(dialog.getByRole('heading', { name: 'Product area results' })).toBeVisible();
+    await expect(dialog.getByText('Test results were not collected for this build.')).toBeVisible();
+    await expect(dialog.getByText('This build did not publish passed or failed test cases. Check whether setup completed before the E2E tests started.')).toBeVisible();
+    await expect(dialog.getByText('Failing case and test owner were not reported.')).toHaveCount(0);
+    await expect(dialog.getByRole('progressbar')).toHaveCount(0);
+    await dialog.getByRole('tab', { name: 'Agent analysis' }).click();
+    await expect(dialog.getByText('Agent analysis was not reported for this build.')).toBeVisible();
+  });
+
+  test('opens build details from recent builds and environment breakdown', async ({ page }) => {
+    const failedRun = {
+      schemaVersion: 1,
+      runKey: 'jenkins/components/dashboard/dashboard-e2e-tests#3340',
+      jenkins: {
+        instance: 'jenkins.example.com',
+        job: 'components/dashboard/dashboard-e2e-tests',
+        buildNumber: 3340,
+        buildUrl: 'https://jenkins.example.com/job/dashboard-e2e-tests/3340/'
+      },
+      run: { result: 'FAILURE', startedAt: '2026-09-30T10:00:00.000Z', completedAt: '2026-09-30T10:20:00.000Z', durationMs: 1200000 },
+      release: { product: 'RHOAI', version: '3.6' },
+      environment: { name: 'ROSA' },
+      trigger: { causes: [{ kind: 'upstream', job: 'rhoai/rhoai-nightly/managed/rosa/rhoai-sanity' }] },
+      stages: [{ name: 'Run UI tests', status: 'FAILURE', durationMs: 600000 }, { name: 'Publish results', status: 'UNKNOWN', durationMs: null }],
+      agentAnalysis: {
+        source: 'agent',
+        reviewStatus: 'unverified',
+        producedAt: '2026-09-30T10:21:00.000Z',
+        summary: '**Likely deployment issue**\n\n- Verify image rollout\n\n<script>alert(1)</script>',
+        url: null,
+        findings: [{ id: 'finding-1', category: 'deployment', suggestedTeam: null, jiraIssue: null, explanation: 'The failure occurred before test setup completed.', failedCases: [] }]
+      },
+      tests: {
+        collectionState: 'complete',
+        counts: { passed: 5, failed: 4, skipped: 0 },
+        failedCases: [
+          {
+            suite: 'Dashboard search',
+            name: 'search filters return matching projects',
+            status: 'FAILED',
+            area: 'dataScienceProjects',
+            component: 'dashboard',
+            ownership: {
+              teamId: 'dashboard-experience',
+              teamName: 'Dashboard Experience',
+              source: 'CODEOWNERS',
+              confidence: 'high',
+              individuals: [
+                { uid: 'jdoe', name: 'Jane Doe', email: 'jdoe@redhat.com', role: 'manager' },
+                { uid: 'jsmith', name: 'John Smith', email: 'jsmith@redhat.com', role: 'engineering-lead' }
+              ]
+            }
+          },
+          { suite: 'Dashboard search', name: 'keyboard navigation preserves focus', status: 'FAILED', area: 'dataScienceProjects', component: 'dashboard', ownership: null },
+          { suite: 'Feature Store Page Validation', name: 'feature store count is not displayed', status: 'FAILED', area: 'featureStore', component: null, ownership: null }
+        ],
+        passedCases: [
+          { suite: 'Data Science Projects', name: 'creates a data science project', status: 'PASSED', area: 'dataScienceProjects' },
+          { suite: 'Data Science Projects', name: 'deletes a data science project', status: 'PASSED', area: 'dataScienceProjects' },
+          { suite: 'Model Registry', name: 'registers a model', status: 'PASSED', area: 'modelRegistry' },
+          { suite: 'Model Registry', name: 'lists registered models', status: 'PASSED', area: 'modelRegistry' },
+          { suite: 'Settings', name: 'loads settings', status: 'PASSED', area: 'settings' }
+        ]
+      }
+    }
+    const report = {
+      version: '3.6',
+      days: 14,
+      status: 'failing',
+      latestRun: failedRun,
+      rolling: { successful: 5, total: 6, rate: 83.3 },
+      recentRuns: [failedRun], recentRunCount: 1,
+      environments: [{ name: 'ROSA', latestRun: failedRun, rolling: { successful: 5, total: 6, rate: 83.3 }, health: 'failing' }],
+      runCount: 6
+    }
+
+    await page.route(url => url.pathname.endsWith('/build-health/versions'), route => route.fulfill({
+      json: { versions: [{ version: '3.6', label: '3.6', products: ['RHOAI'], runCount: 6 }] }
+    }))
+    await page.route(url => url.pathname.endsWith('/build-health/report'), route => route.fulfill({ json: report }))
+
+    await page.goto('/#/releases/reports');
+    await page.getByRole('button', { name: 'Build Health' }).click();
+
+    await expect(page.getByRole('heading', { name: 'At least one environment is failing' })).toBeVisible();
+    await expect(page.getByText('ROSA · 4 failed tests · Dashboard Experience mapped to 1/4')).toBeVisible();
+    await expect(page.getByRole('tab', { name: 'Investigate' })).toHaveCount(0);
+    const latestProductAreas = page.getByRole('region', { name: 'Latest product areas' });
+    await expect(latestProductAreas).toBeVisible();
+    const latestBuild = page.locator('section[aria-labelledby="release-health-title"]');
+    const recentBuilds = page.getByRole('region', { name: 'Recent builds' });
+    await expect(recentBuilds).toBeVisible();
+    const latestBuildBox = await latestBuild.boundingBox();
+    const recentBuildsBox = await recentBuilds.boundingBox();
+    const latestProductAreasBox = await latestProductAreas.boundingBox();
+    expect(recentBuildsBox.y).toBeGreaterThan(latestBuildBox.y + latestBuildBox.height);
+    expect(recentBuildsBox.x).toBe(latestBuildBox.x);
+    expect(latestProductAreasBox.x).toBeGreaterThan(recentBuildsBox.x + recentBuildsBox.width);
+    expect(recentBuildsBox.width).toBeLessThan(latestProductAreasBox.width);
+    await expect(page.getByText('failed tests in build #3340 · Failed')).toBeVisible();
+    await expect(latestProductAreas.getByText('Data Science Projects', { exact: true })).toBeVisible();
+    await expect(latestProductAreas.locator('li').filter({ hasText: 'Data Science Projects' })).toHaveClass(/bg-red-100\/80/);
+    await expect(latestProductAreas.locator('li').filter({ hasText: 'Model Registry' })).toHaveClass(/bg-slate-50/);
+    await expect(latestProductAreas.locator('li').filter({ hasText: 'Data Science Projects' })).toHaveClass(/hover:bg-red-200\/80/);
+    await expect(latestProductAreas.locator('li').filter({ hasText: 'Model Registry' })).toHaveClass(/hover:bg-blue-50/);
+    await expect(latestProductAreas.getByText('2 passed · 2 failed')).toBeVisible();
+    await expect(latestProductAreas.getByText('Team owner: Dashboard Experience')).toBeVisible();
+    await expect(latestProductAreas.getByText('Responsible: Jane Doe (manager), John Smith (engineering lead)')).toBeVisible();
+    await expect(latestProductAreas.locator('li').filter({ hasText: 'Feature Store' }).getByText('Team owner not mapped')).toBeVisible();
+    await expect(latestProductAreas.locator('li').filter({ hasText: 'Model Registry' }).getByText(/Team owner:/)).toHaveCount(0);
+    await expect(latestProductAreas.locator('li').filter({ hasText: 'Model Registry' }).getByText(/Responsible:/)).toHaveCount(0);
+    await expect(latestProductAreas.getByText('Feature Store', { exact: true })).toBeVisible();
+    await expect(latestProductAreas.getByText('Model Registry', { exact: true })).toBeVisible();
+    await expect(latestProductAreas.getByText('2 passed', { exact: true })).toBeVisible();
+    await expect(latestProductAreas.getByRole('progressbar', { name: 'Data Science Projects: 2 failed' }).locator('.bg-red-500')).toBeVisible();
+    await expect(latestProductAreas.getByRole('progressbar', { name: 'Model Registry: 2 passed' }).locator('.bg-emerald-500')).toBeVisible();
+    await expect(page.getByText('1 failure has no case details, so component and owner could not be determined.')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Rolling success rate' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'View details for build #3340' }).click();
+    const latestBuildDialog = page.getByRole('dialog', { name: 'Build #3340' });
+    await expect(latestBuildDialog).toBeVisible();
+    await expect(latestBuildDialog.getByRole('tab', { name: 'Agent analysis' })).toHaveAttribute('aria-selected', 'true');
+    await latestBuildDialog.getByRole('button', { name: 'Close build details' }).click();
+    await expect(latestBuildDialog).toBeHidden();
+    await latestProductAreas.getByRole('button', { name: /Investigate Data Science Projects in build #3340/ }).click();
+    const areaDialog = page.getByRole('dialog', { name: 'Build #3340' });
+    await expect(areaDialog).toBeVisible();
+    await expect(areaDialog.getByRole('tab', { name: 'Product areas' })).toHaveAttribute('aria-selected', 'true');
+    await expect(areaDialog.getByText('search filters return matching projects')).toBeVisible();
+    await expect(areaDialog.getByText('feature store count is not displayed')).toBeHidden();
+    await areaDialog.getByRole('button', { name: 'Close build details' }).click();
+    await expect(areaDialog).toBeHidden();
+    await page.getByRole('button', { name: 'Investigate build #3340' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Build #3340' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('tab', { name: 'Agent analysis' })).toHaveAttribute('aria-selected', 'true');
+    await expect(dialog.locator('strong', { hasText: 'Likely deployment issue' })).toBeVisible();
+    await expect(dialog.locator('li', { hasText: 'Verify image rollout' })).toBeVisible();
+    await expect(dialog.locator('script')).toHaveCount(0);
+    await expect(dialog).toContainText('The failure occurred before test setup completed.');
+
+    await dialog.getByRole('tab', { name: 'Product areas' }).click();
+    const ownerInfo = dialog.getByRole('button', { name: 'How to interpret test ownership' });
+    await ownerInfo.click();
+    await expect(page.getByRole('note').getByText(/not proof that the team caused the build failure/)).toBeVisible();
+    await expect(dialog).toContainText('5 passed · 4 failed · 0 skipped');
+    await expect(dialog.getByRole('heading', { name: 'Product area results' })).toBeVisible();
+    await expect(dialog.getByText('Data Science Projects', { exact: true }).first()).toBeVisible();
+    await expect(dialog).toContainText('2 failed test cases · Dashboard Experience mapped to 1/2');
+    await expect(dialog).toContainText('Test owner not reported');
+    await expect(dialog).toContainText('4 failed tests were reported, with details for 3; owner mappings may not cover every failure.');
+    await expect(dialog).toContainText('Test owner: Dashboard Experience · mapped from CODEOWNERS · high confidence');
+    await expect(dialog.getByText('search filters return matching projects')).toBeHidden();
+    await dialog.locator('summary', { hasText: 'Failed test cases' }).first().click();
+    await expect(dialog.getByText('search filters return matching projects')).toBeVisible();
+    await expect(dialog.getByText('Dashboard search')).toBeVisible();
+
+    await expect(dialog.getByRole('tab', { name: 'Stages' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+
+    await page.getByTestId('environment-breakdown').locator('summary').first().click();
+    await expect(page.getByTestId('environment-breakdown').getByText('Mapped test owner on 1 of 4 failed test cases: Dashboard Experience (area to investigate)', { exact: true })).toBeVisible();
+    await page.getByTestId('environment-breakdown').getByRole('button', { name: '#3340' }).click();
+    await expect(dialog).toBeVisible();
   });
 });
 
