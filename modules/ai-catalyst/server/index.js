@@ -626,17 +626,30 @@ module.exports = function registerRoutes(router, context) {
    *         required: true
    *         schema:
    *           type: string
-    *         description: Candidate unique_id, or source link for legacy rows without an ID
+   *         description: Candidate unique_id, or source link for legacy rows without an ID
+   *       - name: month
+   *         in: query
+   *         schema:
+   *           type: string
+   *         description: Optional board month (YYYY-MM) to scope lookup when a candidate appears on multiple boards
    *     responses:
    *       200:
    *         description: Candidate details (with feasible boolean/null and feasibilityReason string) and resolved strategy pillar metadata
+   *       400:
+   *         description: Invalid month format
    *       404:
    *         description: Candidate not found
    */
   router.get('/candidates/:id', requireAuth, requireScope('ai-catalyst:read'), async function(req, res) {
     const { id } = req.params;
-    const index = DEMO_MODE ? getDemoIndex() : await readIndex();
-    const months = (index && index.boards) ? index.boards.map(b => b.month) : [];
+    const requestedMonth = req.query && req.query.month;
+    if (requestedMonth && !/^\d{4}-\d{2}$/.test(requestedMonth)) {
+      return res.status(400).json({ error: 'Month must be in YYYY-MM format' });
+    }
+    const index = requestedMonth ? null : (DEMO_MODE ? getDemoIndex() : await readIndex());
+    const months = requestedMonth
+      ? [requestedMonth]
+      : ((index && index.boards) ? index.boards.map(b => b.month) : []);
 
     for (const month of months) {
       const candidates = DEMO_MODE ? getDemoBoard(month) : await readBoard(month);

@@ -1774,6 +1774,52 @@ describe('ai-catalyst board sync via POC Explorer feed', () => {
       expect(cachedRows[0]).not.toHaveProperty('feasible')
     })
 
+    it('scopes /candidates/:id to the requested month when provided and keeps newest-first fallback without it', async () => {
+      const { handlers } = makeContext({
+        storage: makeStorage({
+          'ai-catalyst/index.json': { boards: [{ month: '2026-09' }, { month: '2026-06' }] },
+          'ai-catalyst/boards/2026-09.json': [
+            { uniqueId: 'org/shared', title: 'Shared Repo', impactScore: 8.5, feasible: false, feasibilityReason: 'September failure' },
+          ],
+          'ai-catalyst/boards/2026-06.json': [
+            { uniqueId: 'org/shared', title: 'Shared Repo', impactScore: 8.0 },
+          ],
+          'ai-catalyst/showcase/showcase-data.json': { entries: [], pillars: [] },
+        }),
+      })
+
+      const juneRes = { json: vi.fn(), status: vi.fn().mockReturnThis() }
+      await handlers['/candidates/:id']({ params: { id: 'org/shared' }, query: { month: '2026-06' } }, juneRes)
+      expect(juneRes.status).not.toHaveBeenCalled()
+      expect(juneRes.json).toHaveBeenCalledWith(expect.objectContaining({
+        uniqueId: 'org/shared',
+        boardMonth: '2026-06',
+        feasible: null,
+        feasibilityReason: '',
+      }))
+
+      const septRes = { json: vi.fn(), status: vi.fn().mockReturnThis() }
+      await handlers['/candidates/:id']({ params: { id: 'org/shared' }, query: { month: '2026-09' } }, septRes)
+      expect(septRes.json).toHaveBeenCalledWith(expect.objectContaining({
+        uniqueId: 'org/shared',
+        boardMonth: '2026-09',
+        feasible: false,
+        feasibilityReason: 'September failure',
+      }))
+
+      const defaultRes = { json: vi.fn(), status: vi.fn().mockReturnThis() }
+      await handlers['/candidates/:id']({ params: { id: 'org/shared' }, query: {} }, defaultRes)
+      expect(defaultRes.json).toHaveBeenCalledWith(expect.objectContaining({
+        uniqueId: 'org/shared',
+        boardMonth: '2026-09',
+        feasible: false,
+      }))
+
+      const badMonthRes = { json: vi.fn(), status: vi.fn().mockReturnThis() }
+      await handlers['/candidates/:id']({ params: { id: 'org/shared' }, query: { month: 'bad-month' } }, badMonthRes)
+      expect(badMonthRes.status).toHaveBeenCalledWith(400)
+    })
+
     it.each([
       ['non-string feasible boolean', { feasible: true }, 'strings'],
       ['non-string feasibility_reason object', { feasibility_reason: { text: 'ok' } }, 'strings'],

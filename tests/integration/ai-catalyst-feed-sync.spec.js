@@ -472,8 +472,8 @@ test.describe('AI Catalyst feed sync (local stub) @ai-catalyst', () => {
       ['board-2026-05', {
         kind: 'board',
         name: 'board-2026-05',
-        count: 1,
-        columns: ['title', 'unique_id', 'link', 'source', 'category', 'impact_score', 'feasibility_score', 'board_passes_gate'],
+        count: 2,
+        columns: ['title', 'unique_id', 'link', 'source', 'category', 'impact_score', 'feasibility_score', 'board_passes_gate', 'board_gate_reason'],
         rows: [
           {
             title: 'Legacy Link Candidate',
@@ -484,6 +484,18 @@ test.describe('AI Catalyst feed sync (local stub) @ai-catalyst', () => {
             impact_score: '8.2',
             feasibility_score: '8.9',
             board_passes_gate: 'yes',
+            board_gate_reason: 'Repo feasibility 8.90 meets the >= 7 monthly board gate.',
+          },
+          {
+            title: 'Top Impact Not Feasible',
+            unique_id: 'org/top-not-feasible',
+            link: 'https://github.com/org/top-not-feasible',
+            source: 'github',
+            category: 'model-inference',
+            impact_score: '7.0',
+            feasibility_score: '8.2',
+            board_passes_gate: 'yes',
+            board_gate_reason: 'Repo feasibility 8.20 meets the >= 7 monthly board gate.',
           },
         ],
       }],
@@ -606,12 +618,22 @@ test.describe('AI Catalyst feed sync (local stub) @ai-catalyst', () => {
     await page.locator('select').first().selectOption('2026-06');
     await expect(page.locator('main .grid h3')).toHaveText(['Flag Only Runnable', 'Flag Only Unassessed']);
 
-    // Switch to legacy board and open blank-ID candidate via source link.
+    // Switch to legacy board: open a candidate shared with 2026-07 to verify
+    // detail stays scoped to 2026-05 (Unassessed) and omits numeric gate prose.
     await page.locator('select').first().selectOption('2026-05');
-    await expect(page.locator('main .grid h3')).toHaveText(['Legacy Link Candidate']);
-    await page.locator('main .grid h3').first().click();
+    await expect(page.locator('main .grid h3')).toHaveText(['Legacy Link Candidate', 'Top Impact Not Feasible']);
+    await page.locator('main .grid h3').filter({ hasText: 'Top Impact Not Feasible' }).click();
+    await expect(page.locator('main h1')).toHaveText('Top Impact Not Feasible');
+    await expect(page.locator('[data-testid="feasibility-verdict"]')).toHaveText('Unassessed');
+    await expect(page.locator('main')).not.toContainText('Repo feasibility 8.20');
+
+    await page.locator('button').filter({ hasText: 'Back to Board' }).click();
+    await expect(page.locator('select').first()).toHaveValue('2026-07');
+    await page.locator('select').first().selectOption('2026-05');
+    await page.locator('main .grid h3').filter({ hasText: 'Legacy Link Candidate' }).click();
     await expect(page.locator('main h1')).toHaveText('Legacy Link Candidate');
     await expect(page.locator('[data-testid="feasibility-verdict"]')).toHaveText('Unassessed');
+    await expect(page.locator('main')).not.toContainText('Repo feasibility 8.90');
 
     const appErrors = page.errors.filter(e => !/status of (429|404)/.test(e.message));
     expect(appErrors).toHaveLength(0);

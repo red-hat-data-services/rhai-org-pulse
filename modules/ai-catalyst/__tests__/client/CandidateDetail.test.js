@@ -101,7 +101,7 @@ describe('CandidateDetail feed-field rendering', () => {
       feasible,
       feasibilityReason: reason,
       boardPassesGate,
-      boardGateReason: 'Passed impact threshold',
+      boardGateReason: 'Repo feasibility 8.20 meets the >= 7 monthly board gate.',
     })
     await flushPromises()
 
@@ -115,11 +115,35 @@ describe('CandidateDetail feed-field rendering', () => {
     expect(reasonEl.classes()).not.toContain('line-clamp-2')
 
     expect(wrapper.text()).toContain(boardPassesGate ? 'Gate: Pass' : 'Gate: Fail')
-    expect(wrapper.text()).toContain('Passed impact threshold')
+    expect(wrapper.text()).not.toContain('Repo feasibility 8.20')
     expect(wrapper.text()).toContain('Audience Value')
     expect(wrapper.text()).not.toContain('Container Readiness')
     expect(wrapper.text()).not.toContain('Dependency Profile')
     expect(wrapper.text()).not.toContain('Reproduction Confidence')
     expect(wrapper.text()).not.toContain('Complexity Sweet Spot')
+  })
+
+  it('passes the selected board month when fetching candidate detail', async () => {
+    apiRequest.mockResolvedValue({
+      title: 'June Snapshot',
+      category: 'agentic-ai',
+      source: 'github',
+      feasible: null,
+      feasibilityReason: '',
+    })
+    mount(CandidateDetail, {
+      global: {
+        provide: {
+          moduleNav: {
+            navigateTo: vi.fn(),
+            goBack: vi.fn(),
+            params: { value: { id: 'org/shared', month: '2026-06' } },
+          },
+        },
+      },
+    })
+    await flushPromises()
+
+    expect(apiRequest).toHaveBeenCalledWith('/modules/ai-catalyst/candidates/org%2Fshared?month=2026-06')
   })
 })

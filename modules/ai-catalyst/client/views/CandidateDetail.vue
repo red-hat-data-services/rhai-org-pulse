@@ -16,13 +16,15 @@ const loading = ref(true)
 const error = ref(null)
 
 const candidateId = computed(() => nav.params.value.id)
+const candidateMonth = computed(() => nav.params.value.month)
 
 async function load() {
   if (!candidateId.value) return
   loading.value = true
   error.value = null
   try {
-    candidate.value = await apiRequest(`${MODULE_API}/candidates/${encodeURIComponent(candidateId.value)}`)
+    const qs = candidateMonth.value ? `?month=${encodeURIComponent(candidateMonth.value)}` : ''
+    candidate.value = await apiRequest(`${MODULE_API}/candidates/${encodeURIComponent(candidateId.value)}${qs}`)
   } catch (err) {
     error.value = err.message || 'Failed to load candidate'
   } finally {
@@ -183,7 +185,6 @@ function goBack() {
           </div>
         </div>
         <ScoreBreakdown :candidate="candidate" />
-        <p v-if="candidate.boardGateReason" class="text-xs text-gray-500 dark:text-gray-400 mt-3">{{ candidate.boardGateReason }}</p>
       </div>
 
       <!-- Generated content -->
