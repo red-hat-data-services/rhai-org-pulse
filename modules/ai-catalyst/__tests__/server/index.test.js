@@ -1534,6 +1534,294 @@ describe('ai-catalyst board sync via POC Explorer feed', () => {
     expect(res.status).toHaveBeenCalledWith(400)
     expect(res.json).toHaveBeenCalledWith({ error: 'feedUrl must be a string' })
   })
+
+  describe('feasibility verdict contract', () => {
+    it.each([
+      [
+        'legacy board without verdict keys',
+        '2026-08',
+        [
+          {
+            title: 'Legacy High Score',
+            unique_id: 'org/legacy-high',
+            link: 'https://github.com/org/legacy-high',
+            impact_score: '8.5',
+            feasibility_score: '8.8',
+            board_feasibility_score: '8.8',
+            board_passes_gate: 'yes',
+            pm_review_history: JSON.stringify([{ reviewer: 'pm', decision: 'Approve' }]),
+          },
+          {
+            title: 'Legacy No ID',
+            unique_id: '',
+            link: 'https://github.com/org/legacy-no-id',
+            impact_score: '7.0',
+            feasibility_score: '9.1',
+            board_passes_gate: 'yes',
+          },
+        ],
+        [
+          { uniqueId: 'org/legacy-high', feasible: null, feasibilityReason: '', feasibilityScore: 8.8, boardPassesGate: true, pmReviewHistory: [{ reviewer: 'pm', decision: 'Approve' }] },
+          { uniqueId: '', link: 'https://github.com/org/legacy-no-id', feasible: null, feasibilityReason: '', feasibilityScore: 9.1, boardPassesGate: true },
+        ],
+        8.95,
+      ],
+      [
+        'flag-only board with blank legacy score cells',
+        '2026-10',
+        [
+          {
+            title: 'Runnable POC',
+            unique_id: 'org/runnable',
+            link: 'https://github.com/org/runnable',
+            impact_score: '9.0',
+            feasibility_score: '',
+            board_feasibility_score: '',
+            feasible: ' yes ',
+            feasibility_reason: '  Dockerfile and quickstart run locally  ',
+          },
+          {
+            title: 'Not Runnable POC',
+            unique_id: 'org/not-runnable',
+            link: 'https://github.com/org/not-runnable',
+            impact_score: '8.0',
+            feasibility_score: '',
+            feasible: ' no ',
+            feasibility_reason: 'Requires proprietary weights',
+          },
+          {
+            title: 'Unassessed With Note',
+            unique_id: 'org/unassessed-note',
+            link: 'https://github.com/org/unassessed-note',
+            impact_score: '7.0',
+            feasibility_score: '',
+            feasible: '   ',
+            feasibility_reason: '  Waiting on GPU verification  ',
+          },
+          {
+            title: 'Unassessed Null Cells',
+            unique_id: 'org/unassessed-null',
+            link: 'https://github.com/org/unassessed-null',
+            impact_score: '6.0',
+            feasibility_score: '',
+            feasible: null,
+            feasibility_reason: null,
+          },
+        ],
+        [
+          { uniqueId: 'org/runnable', feasible: true, feasibilityReason: 'Dockerfile and quickstart run locally', feasibilityScore: null, boardFeasibilityScore: null },
+          { uniqueId: 'org/not-runnable', feasible: false, feasibilityReason: 'Requires proprietary weights', feasibilityScore: null },
+          { uniqueId: 'org/unassessed-note', feasible: null, feasibilityReason: 'Waiting on GPU verification', feasibilityScore: null },
+          { uniqueId: 'org/unassessed-null', feasible: null, feasibilityReason: '', feasibilityScore: null },
+        ],
+        null,
+      ],
+      [
+        'mixed board with conflicting score, gate, and verdict',
+        '2026-11',
+        [
+          {
+            title: 'High Score But Not Feasible',
+            unique_id: 'org/conflict-no',
+            link: 'https://github.com/org/conflict-no',
+            impact_score: '9.5',
+            feasibility_score: '9.2',
+            board_feasibility_score: '9.2',
+            board_passes_gate: 'yes',
+            feasible: 'no',
+            feasibility_reason: 'Build fails against current CUDA runtime',
+            pm_review_history: JSON.stringify([{ reviewer: 'alice', decision: 'Revisit' }]),
+          },
+          {
+            title: 'Legacy Gate Pass Unassessed',
+            unique_id: 'org/legacy-pass',
+            link: 'https://github.com/org/legacy-pass',
+            impact_score: '7.5',
+            feasibility_score: '6.0',
+            board_passes_gate: 'yes',
+          },
+          {
+            title: 'Lower Impact Feasible',
+            unique_id: 'org/feasible-low-impact',
+            link: 'https://github.com/org/feasible-low-impact',
+            impact_score: '6.5',
+            feasibility_score: '',
+            board_passes_gate: 'no',
+            feasible: 'yes',
+            feasibility_reason: 'Clean single-container demo',
+          },
+        ],
+        [
+          { uniqueId: 'org/conflict-no', feasible: false, feasibilityReason: 'Build fails against current CUDA runtime', feasibilityScore: 9.2, boardPassesGate: true, pmReviewHistory: [{ reviewer: 'alice', decision: 'Revisit' }] },
+          { uniqueId: 'org/legacy-pass', feasible: null, feasibilityReason: '', feasibilityScore: 6, boardPassesGate: true },
+          { uniqueId: 'org/feasible-low-impact', feasible: true, feasibilityReason: 'Clean single-container demo', feasibilityScore: null, boardPassesGate: false },
+        ],
+        7.6,
+      ],
+    ])('syncs and serves %s', async (_label, month, rows, expectedRows, expectedAvgFeasibility) => {
+      stubFeedFeed({
+        '/feed/boards.json': { boards: [`board-${month}`] },
+        [`/feed/board.json?board=board-${month}`]: { kind: 'board', name: `board-${month}`, count: rows.length, columns: [], rows },
+      })
+      const { handlers, storage } = makeContext({
+        storage: makeStorage({
+          'ai-catalyst/showcase/showcase-data.json': { entries: [], pillars: [] },
+        }),
+      })
+
+      const syncRes = { json: vi.fn(), status: vi.fn().mockReturnThis() }
+      await handlers['/sync']({}, syncRes)
+      expect(syncRes.json).toHaveBeenCalledWith(expect.objectContaining({ status: 'ok', synced: 1, failed: [] }))
+
+      const persisted = storage.map.get(`ai-catalyst/boards/${month}.json`)
+      expect(persisted).toHaveLength(expectedRows.length)
+      for (const expected of expectedRows) {
+        const match = persisted.find(c => (expected.uniqueId ? c.uniqueId === expected.uniqueId : c.link === expected.link))
+        expect(match).toMatchObject(expected)
+      }
+
+      const boardRes = { json: vi.fn(), status: vi.fn().mockReturnThis() }
+      await handlers['/boards/:month']({ params: { month }, query: {} }, boardRes)
+      const boardBody = boardRes.json.mock.calls[0][0]
+      expect(boardBody.candidates.map(c => c.uniqueId || c.link)).toEqual(expectedRows.map(e => e.uniqueId || e.link))
+      for (const expected of expectedRows) {
+        const match = boardBody.candidates.find(c => (expected.uniqueId ? c.uniqueId === expected.uniqueId : c.link === expected.link))
+        expect(match).toMatchObject(expected)
+      }
+
+      for (const expected of expectedRows) {
+        const lookupId = expected.uniqueId || expected.link
+        const detailRes = { json: vi.fn(), status: vi.fn().mockReturnThis() }
+        await handlers['/candidates/:id']({ params: { id: lookupId } }, detailRes)
+        expect(detailRes.status).not.toHaveBeenCalled()
+        expect(detailRes.json).toHaveBeenCalledWith(expect.objectContaining(expected))
+      }
+
+      const statsRes = { json: vi.fn(), status: vi.fn().mockReturnThis() }
+      await handlers['/stats']({ query: { month } }, statsRes)
+      expect(statsRes.json).toHaveBeenCalledWith(expect.objectContaining({
+        avgFeasibilityScore: expectedAvgFeasibility,
+      }))
+    })
+
+    it('keeps default order by Impact and legacy sort=feasibility by recorded scores', async () => {
+      const { handlers } = makeContext({
+        storage: makeStorage({
+          'ai-catalyst/index.json': { boards: [{ month: '2026-11' }] },
+          'ai-catalyst/boards/2026-11.json': [
+            { uniqueId: 'org/a', title: 'High Impact Not Feasible', impactScore: 9.5, feasibilityScore: 4.0, feasible: false, feasibilityReason: 'No runnable repo' },
+            { uniqueId: 'org/b', title: 'Low Impact High Legacy Score', impactScore: 5.0, feasibilityScore: 9.5, feasible: null, feasibilityReason: '' },
+            { uniqueId: 'org/c', title: 'Mid Impact Feasible', impactScore: 7.5, feasibilityScore: null, feasible: true, feasibilityReason: 'Runs out of the box' },
+          ],
+          'ai-catalyst/showcase/showcase-data.json': { entries: [], pillars: [] },
+        }),
+      })
+
+      const defaultRes = { json: vi.fn(), status: vi.fn().mockReturnThis() }
+      await handlers['/boards/:month']({ params: { month: '2026-11' }, query: {} }, defaultRes)
+      expect(defaultRes.json.mock.calls[0][0].candidates.map(c => c.uniqueId)).toEqual(['org/a', 'org/c', 'org/b'])
+
+      const feasRes = { json: vi.fn(), status: vi.fn().mockReturnThis() }
+      await handlers['/boards/:month']({ params: { month: '2026-11' }, query: { sort: 'feasibility' } }, feasRes)
+      expect(feasRes.json.mock.calls[0][0].candidates.map(c => c.uniqueId)).toEqual(['org/b', 'org/a', 'org/c'])
+    })
+
+    it('applies read-time defaults on old cached rows without writing to storage', async () => {
+      const cachedRows = [
+        {
+          uniqueId: 'org/old-cached',
+          title: 'Old Cached',
+          link: 'https://github.com/org/old-cached',
+          impactScore: 8.0,
+          feasibilityScore: 7.5,
+          pmReviewHistory: [{ reviewer: 'pm', decision: 'Approve' }],
+        },
+        {
+          uniqueId: '',
+          title: 'Old Legacy Link Only',
+          link: 'https://github.com/org/old-link-only',
+          impactScore: 7.0,
+        },
+      ]
+      const storage = makeStorage({
+        'ai-catalyst/index.json': { boards: [{ month: '2026-07' }] },
+        'ai-catalyst/boards/2026-07.json': cachedRows,
+        'ai-catalyst/showcase/showcase-data.json': { entries: [], pillars: [] },
+      })
+      const { handlers } = makeContext({ storage })
+
+      const boardRes = { json: vi.fn(), status: vi.fn().mockReturnThis() }
+      await handlers['/boards/:month']({ params: { month: '2026-07' }, query: {} }, boardRes)
+      expect(boardRes.json.mock.calls[0][0].candidates).toEqual([
+        expect.objectContaining({ uniqueId: 'org/old-cached', feasible: null, feasibilityReason: '', pmReviewHistory: [{ reviewer: 'pm', decision: 'Approve' }] }),
+        expect.objectContaining({ uniqueId: '', link: 'https://github.com/org/old-link-only', feasible: null, feasibilityReason: '' }),
+      ])
+
+      const byIdRes = { json: vi.fn(), status: vi.fn().mockReturnThis() }
+      await handlers['/candidates/:id']({ params: { id: 'org/old-cached' } }, byIdRes)
+      expect(byIdRes.json).toHaveBeenCalledWith(expect.objectContaining({ uniqueId: 'org/old-cached', feasible: null, feasibilityReason: '' }))
+
+      const byLinkRes = { json: vi.fn(), status: vi.fn().mockReturnThis() }
+      await handlers['/candidates/:id']({ params: { id: 'https://github.com/org/old-link-only' } }, byLinkRes)
+      expect(byLinkRes.json).toHaveBeenCalledWith(expect.objectContaining({ uniqueId: '', link: 'https://github.com/org/old-link-only', feasible: null, feasibilityReason: '' }))
+
+      // Lookup by source URL must still 404 when uniqueId is non-blank.
+      const wrongLookupRes = { json: vi.fn(), status: vi.fn().mockReturnThis() }
+      await handlers['/candidates/:id']({ params: { id: 'https://github.com/org/old-cached' } }, wrongLookupRes)
+      expect(wrongLookupRes.status).toHaveBeenCalledWith(404)
+
+      expect(storage.writeToStorage).not.toHaveBeenCalled()
+      expect(cachedRows[0]).not.toHaveProperty('feasible')
+    })
+
+    it.each([
+      ['non-string feasible boolean', { feasible: true }, 'strings'],
+      ['non-string feasibility_reason object', { feasibility_reason: { text: 'ok' } }, 'strings'],
+      ['uppercase Yes', { feasible: 'Yes' }, 'feasible'],
+      ['uppercase NO', { feasible: 'NO' }, 'feasible'],
+      ['string true', { feasible: 'true' }, 'feasible'],
+      ['string false', { feasible: 'false' }, 'feasible'],
+      ['string 1', { feasible: '1' }, 'feasible'],
+      ['string 0', { feasible: '0' }, 'feasible'],
+      ['string unknown', { feasible: 'unknown' }, 'feasible'],
+    ])('rejects %s on the affected board and preserves the cache', async (_label, badCell, expectedError) => {
+      stubFeedFeed({
+        '/feed/boards.json': { boards: ['board-2026-11'] },
+        '/feed/board.json?board=board-2026-11': {
+          kind: 'board',
+          name: 'board-2026-11',
+          count: 1,
+          columns: ['title', 'unique_id', 'feasible', 'feasibility_reason'],
+          rows: [{ title: 'Bad Verdict Row', unique_id: 'org/bad', ...badCell }],
+        },
+      })
+      const cachedBoard = [{ title: 'Cached Good', uniqueId: 'org/good', feasible: true, feasibilityReason: 'ok' }]
+      const storage = makeStorage({
+        'ai-catalyst/index.json': {
+          boards: [{ month: '2026-11', candidateCount: 1, lastSynced: '2026-11-01T00:00:00Z' }],
+          lastSynced: '2026-11-01T00:00:00Z',
+        },
+        'ai-catalyst/boards/2026-11.json': cachedBoard,
+      })
+      const { handlers, context } = makeContext({ storage })
+
+      const res = { json: vi.fn(), status: vi.fn().mockReturnThis() }
+      await handlers['/sync']({}, res)
+
+      expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+        status: 'failed',
+        synced: 0,
+        total: 1,
+        failed: [{ board: 'board-2026-11', error: expect.stringContaining(expectedError) }],
+      }))
+      expect(storage.writeToStorage).not.toHaveBeenCalledWith('ai-catalyst/boards/2026-11.json', expect.anything())
+      expect(storage.map.get('ai-catalyst/boards/2026-11.json')).toBe(cachedBoard)
+      expect(storage.map.get('ai-catalyst/index.json').boards[0].lastSynced).toBe('2026-11-01T00:00:00Z')
+
+      const refresh = context.registerRefresh.mock.calls.find(c => c[0] === 'sync-boards')[1]
+      await expect(refresh.handler()).rejects.toThrow(expectedError)
+    })
+  })
 })
 
 describe('ai-catalyst showcase feed URL resolution', () => {

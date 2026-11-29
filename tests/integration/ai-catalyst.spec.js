@@ -293,11 +293,20 @@ test.describe('AI Catalyst Report @ai-catalyst', () => {
     expect(pageHasFinishedLoading).toBe(true);
 
     const scatterChart = page.locator('[data-testid="scatter-chart"]');
-    await expect(scatterChart).toBeVisible();
+    await expect(scatterChart).toHaveCount(0);
 
     const highlightCards = page.locator('[data-testid="highlight-card"]');
     const cardCount = await highlightCards.count();
-    expect(cardCount).toBe(4);
+    expect(cardCount).toBe(3);
+    await expect(page.locator('main')).not.toContainText('Sweet Spot');
+
+    // Open the Highest Impact candidate from the report highlight card.
+    const highestImpactCard = highlightCards.filter({ hasText: 'Highest Impact' }).first();
+    await expect(highestImpactCard).toBeVisible();
+    await highestImpactCard.click();
+    await page.waitForLoadState('networkidle');
+    await expect(page.locator('button').filter({ hasText: 'Back to Board' })).toBeVisible();
+    await expect(page.locator('[data-testid="feasibility-verdict"]')).toBeVisible();
 
     const appErrors = page.errors.filter(e => !/status of (429|404)/.test(e.message));
     expect(appErrors).toHaveLength(0);

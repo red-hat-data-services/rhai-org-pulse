@@ -1,7 +1,6 @@
 <script setup>
 import { ref, computed, onMounted, watch, inject } from 'vue'
 import { apiRequest } from '@shared/client/services/api'
-import ImpactFeasibilityChart from '../components/ImpactFeasibilityChart.vue'
 import ReportHighlightCards from '../components/ReportHighlightCards.vue'
 import CategoryDonutChart from '../components/CategoryDonutChart.vue'
 import SourceBarChart from '../components/SourceBarChart.vue'
@@ -99,11 +98,8 @@ const _monthLabel = computed(() => {
     </div>
 
     <!-- Loading -->
-    <div v-if="loading" class="space-y-4">
-      <div class="bg-gray-100 dark:bg-gray-800 rounded-lg h-96 animate-pulse"></div>
-      <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <div v-for="i in 4" :key="i" class="bg-gray-100 dark:bg-gray-800 rounded-lg h-24 animate-pulse"></div>
-      </div>
+    <div v-if="loading" class="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div v-for="i in 3" :key="i" class="bg-gray-100 dark:bg-gray-800 rounded-lg h-24 animate-pulse"></div>
     </div>
 
     <!-- Error -->
@@ -118,12 +114,6 @@ const _monthLabel = computed(() => {
 
     <!-- Report content -->
     <template v-else>
-      <ImpactFeasibilityChart
-        :candidates="candidates"
-        :pillars="pillars"
-        @select="onSelectCandidate"
-      />
-
       <ReportHighlightCards
         :candidates="candidates"
         :pillars="pillars"

@@ -50,13 +50,25 @@ function snakeToCamel(str) {
  * semantics: "yes"/"no" booleans, decimal-string numbers, ", "-joined lists.
  */
 function parseFeedRow(row) {
-  const obj = {};
+  const obj = { feasible: null, feasibilityReason: '' };
   for (const [key, raw] of Object.entries(row || {})) {
     if (!key) continue;
     const camel = snakeToCamel(key);
     const val = typeof raw === 'string' ? raw.trim() : raw;
 
-    if (LIST_FIELDS.has(key)) {
+    if (key === 'feasible') {
+      if (val === '' || val === null || val === undefined) {
+        obj.feasible = null;
+      } else if (val === 'yes') {
+        obj.feasible = true;
+      } else if (val === 'no') {
+        obj.feasible = false;
+      } else {
+        throw new Error(`malformed feasible on feed row "${row.title || row.unique_id || 'unknown'}" — expected "yes", "no", or blank`);
+      }
+    } else if (key === 'feasibility_reason') {
+      obj.feasibilityReason = typeof val === 'string' ? val : '';
+    } else if (LIST_FIELDS.has(key)) {
       obj[camel] = parseArrayField(raw);
     } else if (NUMERIC_FIELDS.has(key)) {
       const n = Number(val);
@@ -119,6 +131,14 @@ function extractDecisionStatus(candidate) {
   if (dec.includes('revisit')) return 'revisit';
   if (/\bapprov/.test(dec)) return 'approved';
   return 'pending';
+}
+
+function withFeasibilityDefaults(candidate) {
+  return {
+    ...candidate,
+    feasible: candidate.feasible ?? null,
+    feasibilityReason: candidate.feasibilityReason ?? '',
+  };
 }
 
 /** Apply the board's category/source/status filters and its sort order. */
@@ -563,10 +583,10 @@ module.exports = function registerRoutes(router, context) {
    *         schema:
    *           type: string
    *           enum: [impact, feasibility, stars, newest]
-   *         description: Sort order (default impact)
+   *         description: Sort order (default impact; feasibility kept for legacy API compatibility)
    *     responses:
    *       200:
-   *         description: Filtered and sorted candidates with the pillar metadata referenced by the board
+   *         description: Filtered and sorted candidates (with feasible boolean/null and feasibilityReason string) plus pillar metadata referenced by the board
    *       400:
    *         description: Invalid month format
    *       404:
@@ -583,7 +603,7 @@ module.exports = function registerRoutes(router, context) {
       return res.status(404).json({ error: `Board not found for ${month}` });
     }
 
-    const filtered = filterCandidates(candidates, req.query);
+    const filtered = filterCandidates(candidates, req.query).map(withFeasibilityDefaults);
     const showcaseData = await loadPillarData();
     res.json({
       month,
@@ -609,7 +629,7 @@ module.exports = function registerRoutes(router, context) {
     *         description: Candidate unique_id, or source link for legacy rows without an ID
    *     responses:
    *       200:
-   *         description: Candidate details with the resolved strategy pillar metadata
+   *         description: Candidate details (with feasible boolean/null and feasibilityReason string) and resolved strategy pillar metadata
    *       404:
    *         description: Candidate not found
    */
@@ -626,7 +646,7 @@ module.exports = function registerRoutes(router, context) {
         const showcaseData = await loadPillarData();
         const pillar = getBoardPillars([found], showcaseData)
           .find(p => p.pillarKey === found.category) || null;
-        return res.json({ ...found, boardMonth: month, pillar });
+        return res.json({ ...withFeasibilityDefaults(found), boardMonth: month, pillar });
       }
     }
     res.status(404).json({ error: `Candidate not found: ${id}` });

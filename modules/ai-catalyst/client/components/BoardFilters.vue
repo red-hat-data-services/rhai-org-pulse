@@ -18,7 +18,6 @@ const categoryOptions = computed(() => getPillarRegistry(props.pillars))
 
 const sortOptions = [
   { value: 'impact', label: 'Impact Score' },
-  { value: 'feasibility', label: 'Feasibility' },
   { value: 'stars', label: 'Stars' },
   { value: 'newest', label: 'Newest' }
 ]

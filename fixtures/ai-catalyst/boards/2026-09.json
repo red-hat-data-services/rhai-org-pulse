@@ -14,6 +14,8 @@
       "demo-data"
     ],
     "impactScore": 8.5,
+    "feasible": true,
+    "feasibilityReason": "Ships a working container build and reproducible quickstart on CPU.",
     "feasibilityScore": 7.9,
     "boardFeasibilityScore": 7.9,
     "boardFeasibilityEstimated": false,
@@ -48,6 +50,8 @@
       "demo-data"
     ],
     "impactScore": 8.25,
+    "feasible": false,
+    "feasibilityReason": "Requires proprietary hosted APIs with no self-hosted reproduction path.",
     "feasibilityScore": 7.6,
     "boardFeasibilityScore": 7.6,
     "boardFeasibilityEstimated": false,
@@ -82,6 +86,8 @@
       "demo-data"
     ],
     "impactScore": 8,
+    "feasible": null,
+    "feasibilityReason": "Awaiting manual container build verification.",
     "feasibilityScore": 7.3,
     "boardFeasibilityScore": 7.3,
     "boardFeasibilityEstimated": false,
@@ -354,6 +360,8 @@
       "demo-data"
     ],
     "impactScore": 8.5,
+    "feasible": false,
+    "feasibilityReason": "Requires proprietary hosted APIs and closed model weights with no self-hosted reproduction path, so it cannot be packaged as a standalone Red Hat AI demo.",
     "feasibilityScore": 7.6,
     "boardFeasibilityScore": 7.6,
     "boardFeasibilityEstimated": false,
@@ -694,6 +702,8 @@
       "demo-data"
     ],
     "impactScore": 8.5,
+    "feasible": null,
+    "feasibilityReason": "Queued for manual container build and quickstart verification.",
     "feasibilityScore": 7.3,
     "boardFeasibilityScore": 7.3,
     "boardFeasibilityEstimated": false,

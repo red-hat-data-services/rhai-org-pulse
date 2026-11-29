@@ -80,4 +80,46 @@ describe('CandidateDetail feed-field rendering', () => {
     const badge = wrapper.findAll('span').find(s => s.text() === 'Approve')
     expect(badge.classes().join(' ')).toContain('bg-green-100')
   })
+
+  it.each([
+    [true, 'Feasible', 'Builds cleanly with podman.', true],
+    [false, 'Not feasible', 'Depends on closed vendor SDK.', true],
+    [null, 'Unassessed', 'Queued for manual verification.', false],
+  ])('renders feasibility verdict %s as %s with full reason and separate gate label', async (feasible, expectedLabel, reason, boardPassesGate) => {
+    const wrapper = mountWith({
+      title: 'Candidate With Verdict',
+      category: 'agentic-ai',
+      source: 'github',
+      link: 'https://github.com/org/project',
+      impactScore: 8.6,
+      audienceValue: 9,
+      feasibilityScore: 9.1,
+      containerReadiness: 8,
+      dependencyProfile: 7,
+      reproductionConfidence: 8,
+      complexitySweetSpot: 7,
+      feasible,
+      feasibilityReason: reason,
+      boardPassesGate,
+      boardGateReason: 'Passed impact threshold',
+    })
+    await flushPromises()
+
+    const verdict = wrapper.find('[data-testid="feasibility-verdict"]')
+    expect(verdict.exists()).toBe(true)
+    expect(verdict.text()).toBe(expectedLabel)
+
+    const reasonEl = wrapper.find('[data-testid="feasibility-reason"]')
+    expect(reasonEl.exists()).toBe(true)
+    expect(reasonEl.text()).toBe(reason)
+    expect(reasonEl.classes()).not.toContain('line-clamp-2')
+
+    expect(wrapper.text()).toContain(boardPassesGate ? 'Gate: Pass' : 'Gate: Fail')
+    expect(wrapper.text()).toContain('Passed impact threshold')
+    expect(wrapper.text()).toContain('Audience Value')
+    expect(wrapper.text()).not.toContain('Container Readiness')
+    expect(wrapper.text()).not.toContain('Dependency Profile')
+    expect(wrapper.text()).not.toContain('Reproduction Confidence')
+    expect(wrapper.text()).not.toContain('Complexity Sweet Spot')
+  })
 })

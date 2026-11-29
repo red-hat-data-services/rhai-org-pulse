@@ -183,4 +183,86 @@ describe('Board', () => {
     expect(wrapper.text()).not.toContain('Stale project')
     expect(wrapper.text()).toContain('Data Science')
   })
+
+  it('renders feasibility verdicts, clamped reasons, distinct gate labels, and remaining sort options', async () => {
+    const navigateTo = vi.fn()
+    apiRequest
+      .mockResolvedValueOnce({ boards: [{ month: '2026-09', candidateCount: 3 }] })
+      .mockResolvedValueOnce({
+        candidates: [
+          {
+            uniqueId: 'org/runnable',
+            title: 'Runnable POC',
+            link: 'https://github.com/org/runnable',
+            category: 'model-inference',
+            source: 'github',
+            impactScore: 9.0,
+            feasibilityScore: 4.0,
+            feasible: true,
+            feasibilityReason: 'Runs locally via containerfile and demo script.',
+            boardPassesGate: false,
+          },
+          {
+            uniqueId: 'org/conflict',
+            title: 'Conflicting Verdict',
+            link: 'https://github.com/org/conflict',
+            category: 'agentic-ai',
+            source: 'github',
+            impactScore: 8.5,
+            feasibilityScore: 9.2,
+            feasible: false,
+            feasibilityReason: 'Needs proprietary weights that cannot be packaged.',
+            boardPassesGate: true,
+          },
+          {
+            uniqueId: '',
+            title: 'Legacy Unassessed',
+            link: 'https://github.com/org/legacy-unassessed',
+            category: 'agentic-ai',
+            source: 'hn',
+            impactScore: 7.0,
+            feasibilityScore: 8.0,
+            feasible: null,
+            feasibilityReason: 'Pending manual build check.',
+            boardPassesGate: true,
+          },
+        ],
+        pillars: [],
+        total: 3,
+      })
+
+    const wrapper = mount(Board, {
+      global: {
+        provide: {
+          moduleNav: { navigateTo, goBack: vi.fn(), params: { value: {} } },
+        },
+      },
+    })
+
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Feasible')
+    expect(wrapper.text()).toContain('Not feasible')
+    expect(wrapper.text()).toContain('Unassessed')
+    expect(wrapper.text()).toContain('Gate: Pass')
+    expect(wrapper.text()).toContain('Gate: Fail')
+    expect(wrapper.text()).not.toContain('Feasibility')
+
+    const reasonEls = wrapper.findAll('[data-testid="feasibility-reason"]')
+    expect(reasonEls.map(el => el.text())).toEqual([
+      'Runs locally via containerfile and demo script.',
+      'Needs proprietary weights that cannot be packaged.',
+      'Pending manual build check.',
+    ])
+    expect(reasonEls.every(el => el.classes().includes('line-clamp-2'))).toBe(true)
+
+    const sortOptions = wrapper.findAll('select').at(-1).findAll('option').map(o => o.element.value)
+    expect(sortOptions).toEqual(['impact', 'stars', 'newest'])
+
+    await wrapper.findAll('h3')[0].trigger('click')
+    expect(navigateTo).toHaveBeenCalledWith('candidate-detail', { id: 'org/runnable', month: '2026-09' })
+
+    await wrapper.findAll('h3')[2].trigger('click')
+    expect(navigateTo).toHaveBeenCalledWith('candidate-detail', { id: 'https://github.com/org/legacy-unassessed', month: '2026-09' })
+  })
 })

@@ -126,11 +126,18 @@ function loadFixtureShowcaseData() {
 
 function startFeedStub() {
   const fixtureShowcase = loadFixtureShowcaseData();
+  const defaultBoardName = `board-${STUB_BOARD_MONTH}`;
   const stub = {
     requests: [],
     malformedBoards: new Set(),
     showcasePayload: null,
-    boardPayload: structuredClone(STUB_BOARD_PAYLOAD),
+    boards: new Map([[defaultBoardName, structuredClone(STUB_BOARD_PAYLOAD)]]),
+    get boardPayload() {
+      return this.boards.get(defaultBoardName);
+    },
+    set boardPayload(value) {
+      this.boards.set(defaultBoardName, value);
+    },
     baseUrl: null,
     server: null,
   };
@@ -147,12 +154,13 @@ function startFeedStub() {
       return send(401, { error: 'unauthorized' });
     }
     if (url.pathname === '/feed/boards.json') {
-      return send(200, { boards: [`board-${STUB_BOARD_MONTH}`] });
+      return send(200, { boards: [...stub.boards.keys()] });
     }
     if (url.pathname === '/feed/board.json') {
       const board = url.searchParams.get('board');
       if (stub.malformedBoards.has(board)) return send(200, {});
-      return send(200, stub.boardPayload);
+      if (stub.boards.has(board)) return send(200, stub.boards.get(board));
+      return send(404, { error: 'unknown board', known: [...stub.boards.keys()] });
     }
     if (url.pathname === '/feed/showcase.json') {
       if (stub.showcasePayload) return send(200, stub.showcasePayload);
@@ -456,5 +464,224 @@ test.describe('AI Catalyst feed sync (local stub) @ai-catalyst', () => {
     const configRes = await request.get('/api/modules/ai-catalyst/board-config');
     expect(await configRes.json()).toEqual({ feedUrl: '' });
     expect(stub.requests).toHaveLength(0);
+  });
+
+  test('should sync legacy, flag-only, and mixed boards and render verdicts across board and detail', async ({ page, request }) => {
+    test.setTimeout(120000);
+    stub.boards = new Map([
+      ['board-2026-05', {
+        kind: 'board',
+        name: 'board-2026-05',
+        count: 1,
+        columns: ['title', 'unique_id', 'link', 'source', 'category', 'impact_score', 'feasibility_score', 'board_passes_gate'],
+        rows: [
+          {
+            title: 'Legacy Link Candidate',
+            unique_id: '',
+            link: 'https://github.com/org/legacy-link-candidate',
+            source: 'github',
+            category: 'model-inference',
+            impact_score: '8.2',
+            feasibility_score: '8.9',
+            board_passes_gate: 'yes',
+          },
+        ],
+      }],
+      ['board-2026-06', {
+        kind: 'board',
+        name: 'board-2026-06',
+        count: 2,
+        columns: ['title', 'unique_id', 'link', 'source', 'category', 'impact_score', 'feasibility_score', 'feasible', 'feasibility_reason'],
+        rows: [
+          {
+            title: 'Flag Only Runnable',
+            unique_id: 'org/flag-runnable',
+            link: 'https://github.com/org/flag-runnable',
+            source: 'github',
+            category: 'agentic-ai',
+            impact_score: '8.8',
+            feasibility_score: '',
+            feasible: 'yes',
+            feasibility_reason: 'Clean container build with reproducible demo.',
+          },
+          {
+            title: 'Flag Only Unassessed',
+            unique_id: 'org/flag-unassessed',
+            link: 'https://github.com/org/flag-unassessed',
+            source: 'hn',
+            category: 'agentic-ai',
+            impact_score: '7.1',
+            feasibility_score: '',
+            feasible: '',
+            feasibility_reason: 'Queued for lab verification.',
+          },
+        ],
+      }],
+      ['board-2026-07', {
+        kind: 'board',
+        name: 'board-2026-07',
+        count: 3,
+        columns: ['title', 'unique_id', 'link', 'source', 'category', 'impact_score', 'feasibility_score', 'board_passes_gate', 'feasible', 'feasibility_reason'],
+        rows: [
+          {
+            title: 'Low Impact High Legacy',
+            unique_id: 'org/low-impact',
+            link: 'https://github.com/org/low-impact',
+            source: 'github',
+            category: 'model-inference',
+            impact_score: '6.0',
+            feasibility_score: '9.8',
+            board_passes_gate: 'yes',
+            feasible: '',
+            feasibility_reason: 'Still waiting on test run.',
+          },
+          {
+            title: 'Mid Impact Feasible',
+            unique_id: 'org/mid-feasible',
+            link: 'https://github.com/org/mid-feasible',
+            source: 'github',
+            category: 'agentic-ai',
+            impact_score: '7.5',
+            feasibility_score: '',
+            board_passes_gate: 'no',
+            feasible: 'yes',
+            feasibility_reason: 'Single-command demo verified on CPU.',
+          },
+          {
+            title: 'Top Impact Not Feasible',
+            unique_id: 'org/top-not-feasible',
+            link: 'https://github.com/org/top-not-feasible',
+            source: 'github',
+            category: 'model-inference',
+            impact_score: '9.4',
+            feasibility_score: '9.2',
+            board_passes_gate: 'yes',
+            feasible: 'no',
+            feasibility_reason: 'Requires proprietary weights that cannot be packaged for deployment.',
+          },
+        ],
+      }],
+    ]);
+
+    expect((await request.post('/api/modules/ai-catalyst/board-config', { data: { feedUrl: stub.baseUrl } })).ok()).toBe(true);
+    expect((await request.post('/api/modules/ai-catalyst/showcase/config', { data: { feedUrl: stub.baseUrl } })).ok()).toBe(true);
+    const syncRes = await request.post('/api/modules/ai-catalyst/sync');
+    expect(syncRes.ok()).toBe(true);
+    expect(await syncRes.json()).toMatchObject({ status: 'ok', synced: 3, total: 3, failed: [] });
+
+    const flagStats = await (await request.get('/api/modules/ai-catalyst/stats?month=2026-06')).json();
+    expect(flagStats.avgFeasibilityScore).toBeNull();
+
+    setupErrorTracking(page);
+    await page.goto('/#/ai-catalyst/board');
+    await page.waitForLoadState('networkidle');
+
+    const monthSelect = page.locator('select').first();
+    await expect(monthSelect).toHaveValue('2026-07', { timeout: 30000 });
+
+    const cardTitles = page.locator('main .grid h3');
+    await expect(cardTitles).toHaveText([
+      'Top Impact Not Feasible',
+      'Mid Impact Feasible',
+      'Low Impact High Legacy',
+    ]);
+    await expect(page.locator('main')).toContainText('Not feasible');
+    await expect(page.locator('main')).toContainText('Feasible');
+    await expect(page.locator('main')).toContainText('Unassessed');
+    await expect(page.locator('main')).toContainText('Gate: Pass');
+    await expect(page.locator('main')).toContainText('Gate: Fail');
+
+    // Open normal producer-ID candidate and return via Back to Board.
+    await cardTitles.first().click();
+    await expect(page.locator('main h1')).toHaveText('Top Impact Not Feasible');
+    await expect(page.locator('[data-testid="feasibility-verdict"]')).toHaveText('Not feasible');
+    await expect(page.locator('[data-testid="feasibility-reason"]')).toContainText('Requires proprietary weights');
+    await expect(page.locator('main')).toContainText('Gate: Pass');
+    await expect(page.locator('main')).not.toContainText('Container Readiness');
+
+    await page.locator('button').filter({ hasText: 'Back to Board' }).click();
+    await expect(page.locator('h1').filter({ hasText: 'Monthly Board' })).toBeVisible();
+
+    // Switch to flag-only board.
+    await page.locator('select').first().selectOption('2026-06');
+    await expect(page.locator('main .grid h3')).toHaveText(['Flag Only Runnable', 'Flag Only Unassessed']);
+
+    // Switch to legacy board and open blank-ID candidate via source link.
+    await page.locator('select').first().selectOption('2026-05');
+    await expect(page.locator('main .grid h3')).toHaveText(['Legacy Link Candidate']);
+    await page.locator('main .grid h3').first().click();
+    await expect(page.locator('main h1')).toHaveText('Legacy Link Candidate');
+    await expect(page.locator('[data-testid="feasibility-verdict"]')).toHaveText('Unassessed');
+
+    const appErrors = page.errors.filter(e => !/status of (429|404)/.test(e.message));
+    expect(appErrors).toHaveLength(0);
+    logCapturedErrors(page, { title: 'multi-shape board verdicts and navigation' });
+  });
+
+  test('should preserve board file bytes and lastSynced when a malformed verdict arrives', async ({ request, backend }) => {
+    stub.boards = new Map([
+      ['board-2026-07', {
+        kind: 'board',
+        name: 'board-2026-07',
+        count: 1,
+        columns: ['title', 'unique_id', 'impact_score', 'feasible', 'feasibility_reason'],
+        rows: [
+          {
+            title: 'Good Mixed Candidate',
+            unique_id: 'org/good-mixed',
+            impact_score: '8.5',
+            feasible: 'yes',
+            feasibility_reason: 'Verified runnable locally.',
+          },
+        ],
+      }],
+    ]);
+    expect((await request.post('/api/modules/ai-catalyst/board-config', { data: { feedUrl: stub.baseUrl } })).ok()).toBe(true);
+    expect((await request.post('/api/modules/ai-catalyst/showcase/config', { data: { feedUrl: stub.baseUrl } })).ok()).toBe(true);
+    const firstSync = await (await request.post('/api/modules/ai-catalyst/sync')).json();
+    expect(firstSync).toMatchObject({ status: 'ok', synced: 1, total: 1, failed: [] });
+
+    const boardFile = path.join(backend.dataDir, 'ai-catalyst/boards/2026-07.json');
+    const bytesBefore = fs.readFileSync(boardFile);
+    const entryBefore = (await (await request.get('/api/modules/ai-catalyst/boards')).json()).boards
+      .find(b => b.month === '2026-07');
+    const configBefore = await (await request.get('/api/modules/ai-catalyst/config')).json();
+
+    await new Promise(resolve => setTimeout(resolve, 25));
+
+    stub.boards.set('board-2026-07', {
+      kind: 'board',
+      name: 'board-2026-07',
+      count: 1,
+      columns: ['title', 'unique_id', 'impact_score', 'feasible', 'feasibility_reason'],
+      rows: [
+        {
+          title: 'Bad Verdict Candidate',
+          unique_id: 'org/bad-verdict',
+          impact_score: '8.5',
+          feasible: 'unknown',
+          feasibility_reason: 'Should fail validation.',
+        },
+      ],
+    });
+
+    const failedSync = await (await request.post('/api/modules/ai-catalyst/sync')).json();
+    expect(failedSync).toMatchObject({
+      status: 'failed',
+      synced: 0,
+      total: 1,
+      failed: [{ board: 'board-2026-07', error: expect.stringContaining('feasible') }],
+    });
+    expect(fs.readFileSync(boardFile)).toEqual(bytesBefore);
+
+    const entryAfter = (await (await request.get('/api/modules/ai-catalyst/boards')).json()).boards
+      .find(b => b.month === '2026-07');
+    expect(entryAfter.candidateCount).toBe(entryBefore.candidateCount);
+    expect(entryAfter.lastSynced).toBe(entryBefore.lastSynced);
+
+    const configAfter = await (await request.get('/api/modules/ai-catalyst/config')).json();
+    expect(configAfter.lastSyncAttemptTime).not.toBe(configBefore.lastSyncAttemptTime);
+    expect(configAfter.lastSyncError).toContain('board-2026-07');
+    expect(configAfter.lastSyncError).toContain('feasible');
   });
 });

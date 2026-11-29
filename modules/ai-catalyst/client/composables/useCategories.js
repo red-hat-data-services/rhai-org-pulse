@@ -148,6 +148,28 @@ export function useCategories() {
     return DECISION_STATUSES[status] || DECISION_STATUSES.pending
   }
 
+  function getFeasibilityMeta(feasible) {
+    if (feasible === true) {
+      return {
+        label: 'Feasible',
+        bgClass: 'bg-green-100 dark:bg-green-900/30',
+        textClass: 'text-green-700 dark:text-green-300'
+      }
+    }
+    if (feasible === false) {
+      return {
+        label: 'Not feasible',
+        bgClass: 'bg-red-100 dark:bg-red-900/30',
+        textClass: 'text-red-700 dark:text-red-300'
+      }
+    }
+    return {
+      label: 'Unassessed',
+      bgClass: 'bg-gray-100 dark:bg-gray-700',
+      textClass: 'text-gray-600 dark:text-gray-400'
+    }
+  }
+
   /** Map a feed source value to its display label, normalising "hackernews". */
   function getSourceLabel(source) {
     // The feed emits "hackernews"; the legacy key stays "hn" for cached data
@@ -184,6 +206,7 @@ export function useCategories() {
     getCategoryMeta,
     getDecisionStatus,
     getDecisionMeta,
+    getFeasibilityMeta,
     getSourceLabel,
     getScoreColor,
     getScoreClasses
