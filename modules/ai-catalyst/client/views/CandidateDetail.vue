@@ -38,6 +38,11 @@ const decisionStatus = computed(() => candidate.value ? getDecisionStatus(candid
 const decisionMeta = computed(() => getDecisionMeta(decisionStatus.value))
 const feasibilityMeta = computed(() => getFeasibilityMeta(candidate.value?.feasible))
 const feasibilityReason = computed(() => String(candidate.value?.feasibilityReason || '').trim())
+const gateNote = computed(() => {
+  const text = String(candidate.value?.boardGateReason || '').trim()
+  if (!text || candidate.value?.boardGateBasis === 'repo-feasibility' || /\bfeasibility\s+\d/i.test(text)) return ''
+  return text
+})
 
 const starsDisplay = computed(() => {
   const s = candidate.value?.stars
@@ -185,6 +190,7 @@ function goBack() {
           </div>
         </div>
         <ScoreBreakdown :candidate="candidate" />
+        <p v-if="gateNote" class="text-xs text-gray-500 dark:text-gray-400 mt-3">{{ gateNote }}</p>
       </div>
 
       <!-- Generated content -->

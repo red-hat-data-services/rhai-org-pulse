@@ -123,6 +123,24 @@ describe('CandidateDetail feed-field rendering', () => {
     expect(wrapper.text()).not.toContain('Complexity Sweet Spot')
   })
 
+  it('keeps non-numeric gate explanations while omitting numeric feasibility gate prose', async () => {
+    const wrapper = mountWith({
+      title: 'GPU Operator Autoscaler',
+      category: 'model-inference',
+      source: 'github',
+      feasible: null,
+      feasibilityReason: '',
+      boardPassesGate: false,
+      boardGateBasis: 'investigated',
+      boardGateReason: 'Below feasibility threshold — complex NVIDIA driver dependencies',
+    })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="feasibility-verdict"]').text()).toBe('Unassessed')
+    expect(wrapper.text()).toContain('Gate: Fail')
+    expect(wrapper.text()).toContain('Below feasibility threshold — complex NVIDIA driver dependencies')
+  })
+
   it('passes the selected board month when fetching candidate detail', async () => {
     apiRequest.mockResolvedValue({
       title: 'June Snapshot',
