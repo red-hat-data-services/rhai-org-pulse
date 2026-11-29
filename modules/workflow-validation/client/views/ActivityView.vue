@@ -8,6 +8,7 @@
     </div>
 
     <JiraFilterBar @change="reload" @ready="reload" />
+    <OpenPriorityBugsPanel :summary="openPriority" :loading="priorityLoading" @refresh="loadPriority(true)" />
 
     <div v-if="unreachable" class="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-xl p-10 text-center">
       <ServerCrashIcon :size="28" class="mx-auto mb-3 text-amber-500" />
@@ -59,14 +60,15 @@
 </template>
 
 <script setup>
-import { computed, inject, reactive, ref } from 'vue'
+import { computed, inject, onBeforeUnmount, reactive, ref } from 'vue'
 import { ServerCrash as ServerCrashIcon } from 'lucide-vue-next'
 import JiraFilterBar from '../components/JiraFilterBar.vue'
 import MetricCard from '../components/MetricCard.vue'
 import BugRow from '../components/BugRow.vue'
+import OpenPriorityBugsPanel from '../components/OpenPriorityBugsPanel.vue'
 import { filterQueryValues, filters, hydrateFilters, syncQueryParams, useWorkflowValidation } from '../composables/useWorkflowValidation'
 
-const { getBugs } = useWorkflowValidation()
+const { getBugs, getOpenPriorityBugs } = useWorkflowValidation()
 const nav = inject('moduleNav')
 const FILTER_KEYS = ['jiraScope', 'jiraSuiteMode', 'version', 'testSuite', 'invocationId', 'workflow', 'q', 'datePreset', 'dateFrom', 'dateTo']
 const initialParams = nav?.params?.value || {}
@@ -89,19 +91,27 @@ const loading = ref(false)
 const unreachable = ref('')
 const kpis = reactive({ total: 0, opened: 0, distinctJira: 0 })
 const byAction = ref([])
+const openPriority = ref(null)
+const priorityLoading = ref(true)
+let priorityRequest
+let issueRequest
 
 const existingCount = computed(() => byAction.value
   .filter((item) => ['EXISTING', 'MATCH'].includes(item.action))
   .reduce((total, item) => total + item.count, 0))
 
 async function load() {
+  issueRequest?.abort()
+  const request = new AbortController()
+  issueRequest = request
   filters.category = ''
   filters.action = ''
   filters.verdict = ''
   loading.value = true
   unreachable.value = ''
   try {
-    const data = await getBugs(cursor.value, size.value, distinct.value)
+    const data = await getBugs(cursor.value, size.value, distinct.value, { signal: request.signal })
+    if (request.signal.aborted) return
     bugs.value = data.bugs
     total.value = data.total
     nextCursor.value = data.nextCursor
@@ -109,18 +119,36 @@ async function load() {
     byAction.value = data.byAction
     syncQueryParams(nav, { ...filterQueryValues(FILTER_KEYS), distinct: distinct.value ? '' : 'false' })
   } catch (err) {
+    if (request.signal.aborted) return
     if (err.status === 503 || err.data?.code === 'OS_UNREACHABLE') {
       unreachable.value = err.data?.error || err.message
     } else {
       unreachable.value = err.message || 'Failed to load Jira issues'
     }
   } finally {
-    loading.value = false
+    if (!request.signal.aborted) loading.value = false
   }
 }
 
-function reload() { cursor.value = ''; cursorHistory.value = []; load() }
+async function loadPriority(refresh = false) {
+  priorityRequest?.abort()
+  const request = new AbortController()
+  priorityRequest = request
+  priorityLoading.value = true
+  openPriority.value = null
+  try {
+    const data = await getOpenPriorityBugs(refresh, { signal: request.signal })
+    if (!request.signal.aborted) openPriority.value = data
+  } catch {
+    // The panel reports an unavailable count while the activity feed stays visible.
+  } finally {
+    if (!request.signal.aborted) priorityLoading.value = false
+  }
+}
+
+function reload() { cursor.value = ''; cursorHistory.value = []; load(); loadPriority() }
 function openTest(executionId) { nav.navigateTo('run-detail', { runKey: executionId }) }
 function next() { cursorHistory.value.push(cursor.value); cursor.value = nextCursor.value; load() }
 function previous() { cursor.value = cursorHistory.value.pop() || ''; load() }
+onBeforeUnmount(() => { priorityRequest?.abort(); issueRequest?.abort() })
 </script>

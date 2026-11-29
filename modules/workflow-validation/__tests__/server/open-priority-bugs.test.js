@@ -1,0 +1,68 @@
+import { describe, expect, it, vi } from 'vitest'
+
+const { createBugTickets } = require('../../server/bug-tickets')
+const { readOpenPriorityBugs } = require('../../server/open-priority-bugs')
+const { BUGS_INDEX, RUNS_INDEX } = require('../../server/opensearch')
+
+const jiraHost = 'https://jira.example.test'
+const finding = (bug_key, run_id, workflow, impacted_workflows = []) => ({ bug_key, run_id, workflow, impacted_workflows })
+const jiraIssue = (key, fields = {}) => ({ key, fields: {
+  issuetype: { name: 'Bug' }, status: { statusCategory: { key: 'new' } }, priority: { name: 'Blocker' }, labels: [], ...fields
+} })
+const setup = ({ findings = [], pages = [{ issues: [], isLast: true }], failedSearch = false } = {}) => {
+  const jiraRequest = vi.fn()
+  for (const page of pages) jiraRequest.mockResolvedValueOnce(page)
+  const lookup = createBugTickets({ getJiraClient: () => ({ JIRA_HOST: jiraHost, jiraRequest }) }).lookupPriorityIssues
+  const search = vi.fn(async index => {
+    if (index === BUGS_INDEX && failedSearch) return { timed_out: true, hits: { hits: [] } }
+    const rows = index === BUGS_INDEX ? findings : [
+      { invocation_id: 'run-a', workflow: 'workflow-a', workflow_label: 'Deploy a model' },
+      { invocation_id: 'run-b', workflow: 'workflow-b', workflow_label: 'Upgrade a model' }
+    ]
+    return { hits: { hits: rows.map(_source => ({ _source })) } }
+  })
+  const executionQuery = { term: { telemetry_suite: 'release_gate' } }
+  const get = () => readOpenPriorityBugs(search, { findingQuery: { match_all: {} }, executionQuery, lookup, isClosed: () => false })
+  return { get, jiraRequest, search, executionQuery }
+}
+
+describe('Open Blocker and Critical bugs', () => {
+  it('joins matching workflows exactly and deduplicates Jira aliases across runs', async () => {
+    const { get, jiraRequest, search, executionQuery } = setup({
+      findings: [finding('RHOAIENG-100723', 'run-a', 'workflow-a'), finding('RHAI-10253', 'run-b', 'other', ['workflow-b']),
+        finding('RHAI-2', 'run-b', 'workflow-a'), finding('RHAI-3', 'run-a', 'workflow-a'),
+        finding('RHAI-4', 'run-b', 'workflow-b'), finding('RHAI-5', 'run-b', 'workflow-b')],
+      pages: [{ issues: [jiraIssue('RHAI-10253', { created: '2026-11-17T12:00:00.000+0000' })], nextPageToken: 'next' },
+        { issues: [jiraIssue('RHAI-3', { priority: { name: 'Critical' }, assignee: null }),
+          jiraIssue('RHAI-4', { status: { statusCategory: { key: 'done' } } }),
+          jiraIssue('RHAI-5', { labels: ['rca-scope-internal'] })], isLast: true }]
+    })
+    expect(await get()).toEqual({ total: 2, blocker: 1, critical: 1, incomplete: false, issues: [
+      { key: 'RHAI-10253', priority: 'Blocker', workflows: ['Deploy a model', 'Upgrade a model'], assignee: 'Unavailable',
+        createdAt: '2026-11-17T12:00:00.000Z', url: `${jiraHost}/browse/RHAI-10253` },
+      { key: 'RHAI-3', priority: 'Critical', workflows: ['Deploy a model'], assignee: 'Unassigned',
+        createdAt: null, url: `${jiraHost}/browse/RHAI-3` }
+    ] })
+    expect(jiraRequest.mock.calls[0][1].body.jql).toBe('key IN (RHAI-10253, RHAI-3, RHAI-4, RHAI-5)')
+    expect(jiraRequest.mock.calls[1][1].body).toMatchObject({ nextPageToken: 'next', fields: expect.arrayContaining(['created']) })
+    expect(search.mock.calls[1]).toMatchObject([RUNS_INDEX, { query: { bool: { filter: [executionQuery,
+      { terms: { invocation_id: ['run-a', 'run-b'] } }] } } }])
+  })
+
+  it('separates verified zero from unavailable and partial counts', async () => {
+    const left = finding('RHAI-1', 'run-a', 'workflow-a')
+    const right = finding('RHAI-2', 'run-a', 'workflow-a')
+    expect(await setup().get()).toMatchObject({ total: 0, incomplete: false, issues: [] })
+    expect(await setup({ findings: [left] }).get()).toMatchObject({ total: null, incomplete: true, issues: [] })
+    expect(await setup({ findings: [left, right], pages: [{ issues: [jiraIssue('RHAI-1')], isLast: true }] }).get())
+      .toMatchObject({ total: 1, blocker: 1, incomplete: true, issues: [{ key: 'RHAI-1' }] })
+    expect(await setup({ findings: [left], pages: [{ issues: [jiraIssue('RHAI-1', { status: {} })], isLast: true }] }).get())
+      .toMatchObject({ total: null, incomplete: true, issues: [] })
+  })
+
+  it('stops before verifying Jira when OpenSearch returns an incomplete result', async () => {
+    const { get, jiraRequest } = setup({ failedSearch: true })
+    await expect(get()).rejects.toThrow('Incomplete search')
+    expect(jiraRequest).not.toHaveBeenCalled()
+  })
+})
