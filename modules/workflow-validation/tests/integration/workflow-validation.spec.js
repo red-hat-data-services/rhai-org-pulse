@@ -310,6 +310,36 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     }))).toEqual([1, 1, 1, 1])
   })
 
+  test('shows FBC states in the build cell and supports keyboard inspection and copy', async ({ page, context }) => {
+    const digest = 'sha256:' + 'a'.repeat(64)
+    const reference = 'quay.io/rhoai/rhoai-fbc-fragment:rhoai-3.7-ea.1@' + digest
+    const row = { ...summaryRows[0], suite: 'release_gate' }
+    await mockRecentData(page, [
+      { ...row, invocationId: 'fbc-observed', fbcFragment: { status: 'observed', reference, digest } },
+      { ...row, invocationId: 'fbc-unavailable', fbcFragment: { status: 'unavailable', reason: 'catalog_source_not_found' } },
+      { ...row, invocationId: 'fbc-legacy', fbcFragment: null },
+    ])
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    await page.goto('/#/workflow-validation/recent-runs')
+    const table = page.getByRole('table', { name: 'Recent Workflow Validation runs. Select a run to open its details.' })
+    const open = table.getByRole('button', { name: 'View FBC', exact: true })
+    await expect(table.getByText('FBC not recorded', { exact: true })).toBeVisible()
+    await open.press('Enter')
+    const dialog = page.getByRole('dialog', { name: 'FBC fragment' })
+    await expect(dialog).toBeVisible()
+    await expect(dialog.getByText('Observed catalog', { exact: true })).toBeVisible()
+    await expect(dialog.getByText(reference, { exact: true })).toBeVisible()
+    await dialog.getByRole('button', { name: 'Copy reference' }).click()
+    await expect(dialog.getByRole('status')).toHaveText('Copied')
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(reference)
+    await dialog.press('Escape')
+    await expect(open).toBeFocused()
+    await expect(page).toHaveURL(/recent-runs/)
+    await table.getByRole('button', { name: 'FBC unavailable', exact: true }).click()
+    await expect(dialog.getByText('Catalog source not found.', { exact: true })).toBeVisible()
+    await expect(dialog.getByRole('button', { name: 'Copy reference' })).toHaveCount(0)
+  })
+
   test('appends API counts to the original Recent Runs table', async ({ page }) => {
     const runRequests = []
     page.on('request', request => {

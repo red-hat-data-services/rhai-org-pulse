@@ -161,12 +161,12 @@ describe('Suite runs in the paged run list', () => {
   it('returns the suite-run mark for announced runs, the ad hoc mark for others, and nothing when unknown', () => {
     const page = pageRecentRuns(rows, request())
     expect(page.rows[0]).toEqual({ suite: 'release_gate', invocationId: 'suite-run', timestamp: '2026-11-25T12:00:00Z',
-      rhoaiVersion: '3.6', buildDate: null, buildDateStatus: null, suiteRun: true,
+      rhoaiVersion: '3.6', buildDate: null, buildDateStatus: null, fbcFragment: null, suiteRun: true,
       suiteName: null, workflowsExpected: null, workflowsRan: null, workflowsMissing: null })
     expect(page.rows[1]).toEqual({ suite: 'release_gate', invocationId: 'ad-hoc-run', timestamp: '2026-11-24T12:00:00Z',
-      rhoaiVersion: '3.6', buildDate: null, buildDateStatus: null, suiteRun: false })
+      rhoaiVersion: '3.6', buildDate: null, buildDateStatus: null, fbcFragment: null, suiteRun: false })
     expect(page.rows[2]).toEqual({ suite: 'release_gate', invocationId: 'unknown-run', timestamp: '2026-11-23T12:00:00Z',
-      rhoaiVersion: '3.6', buildDate: null, buildDateStatus: null })
+      rhoaiVersion: '3.6', buildDate: null, buildDateStatus: null, fbcFragment: null })
   })
 
   it('keeps ad hoc runs by default and hides them with suiteRunsOnly', () => {

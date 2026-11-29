@@ -19,6 +19,7 @@ const {
 const { getEffectiveSettings, getSavedSettings, saveSettings } = require('./config');
 const { createJiraClient, JIRA_HOST } = require('../../../shared/server/jira');
 const { createBugTickets } = require('./bug-tickets');
+const { FBC_RUN_KEY, fbcRunKey, exactKeyword, normalizeImageTimestamp, readFbcFragment } = require('./fbc-image');
 const { taskAggregations, workflowVerdictAggregation, recoverSkipped, groupCounts, emptyExecutionCounts } = require('./run-summary');
 const { readOpenPriorityBugs } = require('./open-priority-bugs');
 const { markSuiteRuns, addCoverage, suiteRunDetail } = require('./suite-runs');
@@ -167,25 +168,19 @@ async function readSuiteRunGroups(query, search, { isClosed = () => false, metad
   });
 }
 
-/** Accept explicit-zone ISO timestamps without normalizing invalid calendar days. */
-function verifiedBuildDate(value) {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(value)) return null;
-  const day = value.slice(0, 10), midnight = Date.parse(`${day}T00:00:00Z`), timestamp = Date.parse(value);
-  if (!Number.isFinite(midnight) || new Date(midnight).toISOString().slice(0, 10) !== day || !Number.isFinite(timestamp)) return null;
-  return new Date(timestamp).toISOString();
-}
-
-/** Enrich run groups with the latest observed image version and newest verified build time. */
-async function addImageMetadata(rows, search, invocationField, isClosed = () => false) {
-  const ids = [...new Set(rows.map(row => row.invocationId).filter(Boolean))];
-  const byId = new Map();
-  for (let offset = 0; offset < ids.length; offset += 500) {
+/** Read image and catalog metadata in bounded batches before sorting and paging. */
+async function addImageMetadata(rows, search, { invocationField, fbcExecutionField }, isClosed = () => false) {
+  const batchSize = 500;
+  const subjects = fbcExecutionField
+    ? Array.from(new Map(rows.map(row => [fbcRunKey(row.suite, row.invocationId), row])))
+    : [...new Set(rows.map(row => row.invocationId).filter(Boolean))].map(invocationId => [null, { invocationId }]);
+  const byId = new Map(), fragments = new Map();
+  for (let offset = 0; offset < subjects.length; offset += batchSize) {
     if (isClosed()) return null;
-    const response = await search(IMAGES_INDEX, {
-      size: 0,
-      query: { terms: { [invocationField]: ids.slice(offset, offset + 500) } },
-      aggs: { builds: {
-        terms: { field: invocationField, size: 500 },
+    const batch = subjects.slice(offset, offset + batchSize);
+    const invocations = { terms: { [invocationField]: [...new Set(batch.map(([, row]) => row.invocationId))] } };
+    const builds = {
+        terms: { field: invocationField, size: batchSize },
         aggs: {
           verified: {
             filter: { term: { 'operator_image.build_date_status': 'verified' } },
@@ -203,18 +198,46 @@ async function addImageMetadata(rows, search, invocationField, isClosed = () => 
             }
           }
         }
-      } }
-    });
+    };
+    const request = { size: 0, query: invocations, aggs: { builds } };
+    if (fbcExecutionField) {
+      const keys = batch.map(([key]) => key);
+      request.query = { bool: { should: [invocations, { terms: { [FBC_RUN_KEY]: keys } }], minimum_should_match: 1 } };
+      request.aggs = {
+        imageBuilds: { filter: invocations, aggs: { builds } },
+        fragments: {
+          terms: { field: FBC_RUN_KEY, include: keys, size: batchSize },
+          aggs: { latest: { top_hits: {
+            size: 1,
+            sort: [{ 'fbc_fragment.observed_at': { order: 'desc', missing: '_last', unmapped_type: 'date' } },
+              { [fbcExecutionField]: 'asc' }],
+            _source: ['telemetry_suite', 'invocation_id', 'fbc_fragment']
+          } } }
+        }
+      };
+    }
+    const response = await search(IMAGES_INDEX, request);
     if (isClosed()) return null;
     if (response.timed_out || response._shards?.failed) throw new Error('Incomplete image aggregation');
-    for (const bucket of bucketList(response.aggregations?.builds)) {
+    const imageBuilds = fbcExecutionField ? response.aggregations?.imageBuilds?.builds : response.aggregations?.builds;
+    if (fbcExecutionField) {
+      const returned = response.aggregations?.fragments;
+      if (!Array.isArray(returned?.buckets) || !Array.isArray(imageBuilds?.buckets)
+        || returned.sum_other_doc_count || imageBuilds.sum_other_doc_count) throw new Error('Incomplete image aggregation');
+      const lookup = new Map(batch);
+      for (const bucket of returned.buckets) {
+        const row = lookup.get(bucket.key);
+        if (row) fragments.set(bucket.key, readFbcFragment(bucket.latest?.hits?.hits?.[0], row, bucket.key));
+      }
+    }
+    for (const bucket of bucketList(imageBuilds)) {
       const date = bucket.verified?.latest?.hits?.hits?.[0]?._source?.operator_image?.build_date;
       const rawVersion = bucket.latestImage?.hits?.hits?.[0]?._source?.operator_image?.version;
       const version = typeof rawVersion === 'string'
         ? rawVersion.trim().replace(/^v/, '') || null
         : null;
 
-      byId.set(bucket.key, { buildDate: verifiedBuildDate(date), version });
+      if (!byId.has(bucket.key)) byId.set(bucket.key, { buildDate: normalizeImageTimestamp(date), version });
     }
   }
   return rows.map(row => {
@@ -226,7 +249,8 @@ async function addImageMetadata(rows, search, invocationField, isClosed = () => 
       ...row,
       rhoaiVersion: imageVersion ?? row.rhoaiVersion,
       buildDate,
-      buildDateStatus: buildDate ? 'verified' : image ? 'unavailable' : null
+      buildDateStatus: buildDate ? 'verified' : image ? 'unavailable' : null,
+      ...(fragments.size ? { fbcFragment: fragments.get(fbcRunKey(row.suite, row.invocationId)) ?? null } : {})
     };
   });
 }
@@ -240,7 +264,7 @@ module.exports = function registerRoutes(router, context) {
   let recentGroupsCache;
   let recentRunCountsCache;
   let recentScanSequence = 0;
-  const imageInvocationFields = new WeakMap();
+  const imageFields = new WeakMap();
   let jiraClient;
   let jiraSignature;
   const jiraHost = process.env.JIRA_HOST || JIRA_HOST;
@@ -279,22 +303,23 @@ module.exports = function registerRoutes(router, context) {
     return (await getRuntimeClient()).client.search(...args);
   };
 
-  /** Resolve the image index's exact-value field without assuming its mapping matches executions. */
-  function imageInvocationField(client) {
-    let pending = imageInvocationFields.get(client);
-    if (!pending) {
-      pending = client.fieldCaps(IMAGES_INDEX, ['invocation_id', 'invocation_id.keyword']).then(({ fields }) => {
-        const subfield = fields?.['invocation_id.keyword']?.keyword;
-        const direct = fields?.invocation_id?.keyword;
-        if (subfield?.aggregatable && subfield.searchable) return 'invocation_id.keyword';
-        if (direct?.aggregatable && direct.searchable) return 'invocation_id';
-        throw new Error('Image index invocation_id must be a keyword field or have a keyword subfield');
+  /** Resolve exact fields for both the legacy and the current image mapping. */
+  function imageMetadataFields(client) {
+    const saved = imageFields.get(client);
+    if (saved && Date.now() < saved.expiresAt) return saved.pending;
+    const pending = client.fieldCaps(IMAGES_INDEX, ['invocation_id', 'invocation_id.keyword',
+      'execution_id', 'execution_id.keyword', FBC_RUN_KEY]).then(({ fields }) => {
+        const invocationField = exactKeyword(fields, 'invocation_id');
+        if (!invocationField) throw new Error('Image index invocation_id must be a keyword field or have a keyword subfield');
+        const key = fields?.[FBC_RUN_KEY]?.keyword;
+        const fbcExecutionField = key?.searchable && key.aggregatable && exactKeyword(fields, 'execution_id');
+        if (fields?.[FBC_RUN_KEY] && !fbcExecutionField) throw new Error('Image index FBC fields are not mapped for exact lookup');
+        return { invocationField, fbcExecutionField };
       }).catch((error) => {
-        imageInvocationFields.delete(client);
+        if (imageFields.get(client)?.pending === pending) imageFields.delete(client);
         throw error;
       });
-      imageInvocationFields.set(client, pending);
-    }
+    imageFields.set(client, { pending, expiresAt: Date.now() + 10_000 });
     return pending;
   }
 
@@ -629,6 +654,7 @@ module.exports = function registerRoutes(router, context) {
    *   get:
    *     summary: Test runs grouped by telemetry suite and invocation
    *     description: In paged mode, rhoaiVersion uses the latest observed operator_image.version from the image index, with an optional leading v removed. Missing or empty image versions fall back to the execution version. Version filtering and sorting use this resolved value.
+   *       fbcFragment is null when there is no recorded FBC observation. Otherwise it contains status, reference, digest, provenance, reason and observedAt for the exact suite and invocation.
    *     tags: [Workflow Validation]
    *     parameters:
    *       - { in: query, name: suite, schema: { type: string } }
@@ -699,9 +725,9 @@ module.exports = function registerRoutes(router, context) {
           if (closed) return;
           if (recent.includeSummary) rows = rows.map(row => row.hasExecutions === false ? { ...row, ...emptyExecutionCounts() } : row);
           if (rows.length) {
-            const invocationField = await imageInvocationField(client);
+            const fields = await imageMetadataFields(client);
             if (closed) return;
-            rows = await addImageMetadata(rows, (index, body) => client.search(index, body), invocationField, () => closed);
+            rows = await addImageMetadata(rows, (index, body) => client.search(index, body), fields, () => closed);
             if (rows === null || closed) return;
           }
           if (cachedClient === client && scanSequence > (recentGroupsCache?.sequence || 0)) {
