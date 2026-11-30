@@ -25,23 +25,6 @@ const OUTCOMES_API_PATH = '/modules/releases/planning/ai-planner/outcomes'
 // either surface are visible in the other, and so nothing here invents a second format.
 const APPROVALS_STORAGE_KEY = '_feat_approvals'
 
-// Filter out archived versions (3.6 and earlier) and other non-release markers.
-// Only show: 3.7+, unreleased versions, and future versions.
-function isUnreleasedVersion(versionStr) {
-  if (!versionStr || typeof versionStr !== 'string') return false
-  const v = versionStr.trim()
-  if (!v) return false
-  if (v.toLowerCase() === 'unreleased') return true
-  if (/^\s+/.test(versionStr) || /\s+$/.test(versionStr) || /\s\s+/.test(versionStr)) return false
-  const match = v.match(/^(\d+)\.(\d+)/)
-  if (!match) return true
-  const major = parseInt(match[1], 10)
-  const minor = parseInt(match[2], 10)
-  if (major < 3) return false
-  if (major === 3 && minor < 7) return false
-  return true
-}
-
 function loadApprovalsFromStorage() {
   try {
     return JSON.parse(localStorage.getItem(APPROVALS_STORAGE_KEY) || '{}')
@@ -99,6 +82,23 @@ function saveApprovals() {
 }
 
 export function useFeatureScheduling() {
+  // Filter out archived versions (3.6 and earlier) and other non-release markers.
+  // Only show: 3.7+, unreleased versions, and future versions.
+  function isUnreleasedVersion(versionStr) {
+    if (!versionStr || typeof versionStr !== 'string') return false
+    const v = versionStr.trim()
+    if (!v) return false
+    if (v.toLowerCase() === 'unreleased') return true
+    if (/^\s+/.test(versionStr) || /\s+$/.test(versionStr) || /\s\s+/.test(versionStr)) return false
+    const match = v.match(/^(\d+)\.(\d+)/)
+    if (!match) return true
+    const major = parseInt(match[1], 10)
+    const minor = parseInt(match[2], 10)
+    if (major < 3) return false
+    if (major === 3 && minor < 7) return false
+    return true
+  }
+
   async function loadFeatures() {
     loading.value = true
     error.value = null
