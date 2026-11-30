@@ -79,7 +79,7 @@ export function filterFeatures(rows, filters) {
     if (f.read === 'not-ready') {
       const fpdor = r['FPDoR']
       const fpdorStr = typeof fpdor === 'string' ? fpdor : ((fpdor?.passedCount ?? 0) + '/' + (fpdor?.totalCount ?? 0))
-      if (fpdorStr === '17/17') return false
+      if (fpdorStr === '7/7') return false
     }
     if (f.place === 'EA1+EA2') { if (r._place !== 'EA1' && r._place !== 'EA2') return false }
     else if (f.place && r._place !== f.place) return false
