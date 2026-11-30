@@ -1,5 +1,5 @@
 <template>
-  <div class="min-w-0">
+  <div class="min-w-0" data-wv-mobile-menu>
     <div class="mb-5 flex flex-wrap items-start justify-between gap-4">
       <div class="min-w-0">
         <h2 class="text-2xl font-bold text-gray-900 dark:text-gray-100">Recent Runs</h2>
@@ -144,6 +144,7 @@ import RecentFilterSelect from '../components/RecentFilterSelect.vue'
 import VersionSummaryPanel from '../components/VersionSummaryPanel.vue'
 import * as versionRules from '../../lib/versions.js'
 import { safeExternalUrl } from '../utils/external-url'
+import '../styles/mobile-menu.css'
 const { normalizeVersions, versionLabel } = versionRules
 const nav = inject('moduleNav', null)
 const { getRecentRuns } = useWorkflowValidation()
