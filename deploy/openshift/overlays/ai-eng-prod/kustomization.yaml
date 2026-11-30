@@ -23,6 +23,6 @@ patches:
 
 images:
 - name: quay.io/org-pulse/team-tracker-backend
-  newTag: db57008fe4026185973750ef47b6ce2db68ccc9c
+  newTag: 586ee6ca19cf6b06e3675e204420c204c7be0bd0
 - name: quay.io/org-pulse/team-tracker-frontend
-  newTag: f1692d2992c822e21aa2df93f8eb43c4bee8d6c4
+  newTag: 586ee6ca19cf6b06e3675e204420c204c7be0bd0
