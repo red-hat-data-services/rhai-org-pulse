@@ -213,9 +213,20 @@ export function displayedTestOutcome(test = {}) {
   return hasJiraIssue ? 'FAIL' : 'SKIP'
 }
 
-export function displayedOutcomeCounts(tests = []) {
+/** Use the execution's recorded verdict for the run overview and its drill-down. */
+export function recordedTestOutcome(test = {}) {
+  const verdict = String(test.verdict || '').trim().toUpperCase()
+  if (verdict === 'SKIPPED') return 'SKIP'
+  if (verdict) return verdict
+  if (test.passed === true) return 'PASS'
+  if (test.passed === false) return 'FAIL'
+  return 'UNKNOWN'
+}
+
+export function displayedOutcomeCounts(tests = [], outcomeForTest = displayedTestOutcome) {
   return tests.reduce((counts, test) => {
-    const outcome = displayedTestOutcome(test).toLowerCase()
+    const verdict = outcomeForTest(test)
+    const outcome = verdict === 'ERROR' ? 'fail' : verdict.toLowerCase()
     if (Object.hasOwn(counts, outcome)) counts[outcome] += 1
     return counts
   }, { pass: 0, fail: 0, skip: 0 })

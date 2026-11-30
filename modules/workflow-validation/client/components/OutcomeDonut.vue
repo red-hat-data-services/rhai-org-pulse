@@ -1,7 +1,8 @@
 <template>
-  <div role="img" :aria-label="label || description" class="relative mx-auto size-28 max-w-full">
+  <div role="img" :aria-label="label || description" class="relative mx-auto max-w-full" :class="large ? 'size-36' : 'size-28'">
     <span aria-hidden="true" class="absolute inset-0 rounded-full" :style="{ background: segments }" />
-    <span aria-hidden="true" class="absolute inset-[12%] grid place-items-center rounded-full bg-white text-center text-xs font-semibold tabular-nums text-gray-900 dark:bg-gray-800 dark:text-gray-100">
+    <span aria-hidden="true" class="absolute inset-[12%] grid place-items-center rounded-full bg-white text-center font-semibold tabular-nums text-gray-900 dark:bg-gray-800 dark:text-gray-100"
+      :class="large ? 'text-lg' : 'text-xs'">
       {{ passRate }} passed
     </span>
   </div>
@@ -15,6 +16,7 @@ const props = defineProps({
   unit: { type: String, required: true },
   passRate: { type: String, required: true },
   label: { type: String, default: '' },
+  large: Boolean,
 })
 
 const count = new Intl.NumberFormat('en-US')
