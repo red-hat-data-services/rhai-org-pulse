@@ -19,6 +19,7 @@
   "summary": {
     "suiteRuns": 2,
     "workflows": 4,
+    "workflowOutcomes": { "passed": 2, "failed": 1, "skipped": 0, "errors": 1, "unknown": 0 },
     "tasks": 14,
     "passed": 8,
     "failed": 3,

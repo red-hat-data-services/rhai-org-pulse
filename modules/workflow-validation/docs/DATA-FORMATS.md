@@ -45,6 +45,14 @@ Paged run and build metadata is cached together for up to 10 seconds per connect
 send `refresh=true` to bypass this cache. Failed and disconnected scans are not
 cached. Unpaged calls keep their existing behavior.
 
+## Workflow and task outcomes
+
+With `includeSummary=true`, `summary.workflowOutcomes` groups execution verdicts across all matching runs before pagination. It contains `passed`, `failed`, `skipped`, `errors`, and `unknown`, which sum to `summary.workflows`. Missing or unrecognized verdicts count as unknown. The breakdown is `null` when any matching run has incomplete verdict aggregation. Task totals use their existing fields.
+
+## Open Blocker and Critical bugs
+
+`GET /api/modules/workflow-validation/bugs/open-priority` uses the Jira view's version, suite, invocation, workflow, text, and date scope. It verifies Jira Bug type, priority, and open status for distinct keys associated with matching executions. It excludes Jira issues with the Internal label. The response contains `total`, `blocker`, `critical`, `incomplete`, and `issues`. Each issue has `key`, `priority`, `workflows`, `assignee`, `createdAt`, and `url`. Jira creation time is normalized to UTC when available. When verification is incomplete, the counts cover verified matching bugs and become `null` if none could be verified. `refresh=true` bypasses the Jira metadata cache.
+
 ## Per-run Jira search links
 
 Paged callers can add `includeBugTickets=true`. This adds `bugTickets` to each

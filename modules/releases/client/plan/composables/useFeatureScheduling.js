@@ -208,6 +208,23 @@ export function useFeatureScheduling() {
     }
   })
 
+  // Filter out archived/released versions. Keep only "Unreleased" and active/future versions.
+  // Heuristic: 3.8+ are future, 3.7 EA1+ are in-progress, exclude 3.6 and older (released/archived).
+  // This prevents archived releases from cluttering the release filter dropdown.
+  function isUnreleasedVersion(version) {
+    if (!version) return false
+    const v = version.toLowerCase()
+    // Explicitly include Unreleased marker
+    if (v.includes('unreleased')) return true
+    // Exclude past/released versions
+    if (v.includes('3.6')) return false  // 3.6 is released (all variants: EA2, GA, etc.)
+    if (v.includes('3.5')) return false  // 3.5 is released
+    if (v.includes('3.4')) return false  // 3.4 is released
+    if (v.includes('3.3')) return false  // 3.3 is released
+    // Keep 3.7+, 3.8+, and anything unrecognized (might be future versions)
+    return true
+  }
+
   // Executive tab summary -- unlike placementCounts above, this honors the shared
   // filter bar (index.html lines 4364-4366, Nov 3 fix: "previously this always
   // summarized every feature regardless of filters"), so it's built off

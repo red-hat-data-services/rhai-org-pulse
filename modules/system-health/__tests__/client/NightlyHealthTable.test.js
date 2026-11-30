@@ -91,6 +91,48 @@ describe('NightlyHealthTable', () => {
     expect(items[0].classList.contains('run-list-item--selected')).toBe(true)
   })
 
+  it('filters the column and the day panel by version (#1925 behavior)', async () => {
+    const run = (id, build, version, startedAt) => ({
+      run_id: id,
+      build_number: build,
+      started_at: startedAt,
+      jenkins_url: `https://jenkins.example.com/job/devops/job/rhoai-nightly-bvt/${build}/`,
+      promotion_gate: { rhoai_version: version },
+      components: []
+    })
+    const payload = {
+      schema_version: 1,
+      days: [{
+        date: '2026-11-04',
+        stream_key: 'rhoai-nightly-bvt',
+        latest_run_id: 'bvt:23',
+        runs: [
+          run('bvt:21', 21, '3.6.0', '2026-11-04T01:00:00Z'),
+          run('bvt:22', 22, '3.5.4', '2026-11-04T02:00:00Z'),
+          run('bvt:23', 23, '3.6.0', '2026-11-04T03:00:00Z')
+        ]
+      }]
+    }
+    wrapper = mount(NightlyHealthTable, {
+      props: {
+        payload,
+        versionFilter: { version: '3.5.4', release: 'GA' },
+        dateWindow: { from: '2026-11-04', to: '2026-11-04' }
+      },
+      ...mountOptions
+    })
+    await nextTick()
+
+    const headerBtn = wrapper.find('.date-header-btn')
+    expect(headerBtn.text()).toContain('#22')
+    await headerBtn.trigger('click')
+    await nextTick()
+
+    const items = document.body.querySelectorAll('.nightly-day-popup .run-list-item')
+    expect(items).toHaveLength(1)
+    expect(items[0].textContent).toContain('#22')
+  })
+
   it('shows Jenkins job filter when multiple stream_key values are present', async () => {
     const payload = {
       schema_version: 1,

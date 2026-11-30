@@ -74,19 +74,20 @@ a run a suite run.
 
 Recent Runs marks each row `Suite run` or `Ad hoc`. Ad hoc runs stay in the
 list with all their results. For a suite run the Workflows column shows
-expected workflows that ran / expected workflows, for example `28 / 30`, and
-its tooltip names the workflows that did not run. **Suite runs only** hides ad
-hoc runs. Opening a suite run shows a **Suite coverage** section that lists the
-expected workflows that did not run.
+planned workflows with a result / planned workflows, for example `28 / 30`.
+Its tooltip names the planned workflows with no recorded result. **Suite runs
+only** hides ad hoc runs. Opening a suite run shows the planned workflow count,
+the recorded result count, and, when coverage is available, the number and IDs
+of planned workflows with no result. Their execution outcomes are unknown.
 
 How the numbers are derived:
 
 - **Expected** is the announcement's distinct `expected_workflows`, as the
   suite was defined when the run started.
-- **Ran** counts the expected workflows that have at least one execution in
+- **Workflows with a result** counts the expected workflows that have at least one execution in
   the run, matched by `workflow_id`. A workflow executed twice counts once. A
   workflow that ran but is not expected is not counted.
-- **Ran is unavailable** (`—`) unless every execution of the run recorded a
+- **Coverage is unavailable** unless every execution of the run recorded a
   `workflow_id`. Runs made before the Director sent that field show
   `— / 30`, never a misleading `0 / 30`.
 - **No mark is shown** when the announcement index cannot be read. A suite
@@ -169,7 +170,7 @@ Important rules:
   `invocation_id` before summing. Historical ETL documents fall back to
   `run_id` only when `invocation_id` is absent.
 - Root causes may not have a Jira key.
-- Stakeholder-facing issue lists, charts, counts, and outcome classification
+- Stakeholder-facing issue lists, charts, and issue counts
   include Jira-linked root causes of any category except `ENVIRONMENT`,
   `CREDENTIAL_EXPOSURE`, `MISSING_PRECONDITION`, and `AUTOMATION_BUG`. This
   includes `FEATURE_REQUEST` findings (RFEs), and new categories are included
@@ -190,10 +191,15 @@ Important rules:
   issues encountered without opening another issue.
 - The dashboard table omits task counts; task outcomes remain available in the
   execution detail and workflow history views.
-- Stakeholder-facing test outcomes distinguish `PASS` from Jira-linked issue
-  failures (`FAIL`, when a visible Jira-linked finding is attached) and other
-  unsuccessful tests (`SKIP`, when no visible Jira-linked issue is attached).
-  Raw task verdicts remain unchanged.
+- The run overview and execution detail show recorded verdicts. The Failed count includes
+  `FAIL` and `ERROR`. Skipped counts explicit skips. Jira findings appear
+  beside the verdict. The Overview doughnut shows the outcomes of recorded
+  executions, including records with unknown verdicts. Its pass rate divides
+  passed results by all recorded results. The chart header shows how many
+  planned workflows have a recorded result when coverage is available.
+  Workflows without an execution record appear in the Suite coverage list.
+- Overview shows issue counts for the selected run. The new and existing Jira
+  issue panels each appear when they have linked issues to show.
 - No-issue table cells show an em dash. Keyboard focus and hover explain that
   no Jira-linked issue was recorded.
 - Jira defaults to one exact test-suite run and can switch explicitly to all

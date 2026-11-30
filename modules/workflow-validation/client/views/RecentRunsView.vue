@@ -1,5 +1,5 @@
 <template>
-  <div class="min-w-0">
+  <div class="min-w-0" data-wv-mobile-menu>
     <div class="mb-5 flex flex-wrap items-start justify-between gap-4">
       <div class="min-w-0">
         <h2 class="text-2xl font-bold text-gray-900 dark:text-gray-100">Recent Runs</h2>
@@ -131,7 +131,7 @@
         <p aria-live="polite" class="text-sm text-gray-600 dark:text-gray-300">Showing {{ page.start }}–{{ page.end }} of {{ page.total }} runs</p>
         <div class="flex gap-3"><button type="button" aria-label="Previous page" :disabled="loading || searchPending || page.previousCursor === null" :class="buttonClass" @click="loadPage(page.previousCursor)">Previous</button><button type="button" aria-label="Next page" :disabled="loading || searchPending || page.nextCursor === null" :class="buttonClass" @click="loadPage(page.nextCursor)">Next</button></div>
       </nav>
-      <p class="border-t border-gray-100 px-5 py-3 text-xs text-gray-500 dark:border-gray-700 dark:text-gray-400">— means a count is unavailable. For a suite run, Workflows shows expected workflows that ran / expected workflows.</p>
+      <p class="border-t border-gray-100 px-5 py-3 text-xs text-gray-500 dark:border-gray-700 dark:text-gray-400">— means a count is unavailable. For a suite run, Workflows shows planned workflows with a recorded result / planned workflows.</p>
     </div>
   </div>
 </template>
@@ -144,6 +144,7 @@ import RecentFilterSelect from '../components/RecentFilterSelect.vue'
 import VersionSummaryPanel from '../components/VersionSummaryPanel.vue'
 import * as versionRules from '../../lib/versions.js'
 import { safeExternalUrl } from '../utils/external-url'
+import '../styles/mobile-menu.css'
 const { normalizeVersions, versionLabel } = versionRules
 const nav = inject('moduleNav', null)
 const { getRecentRuns } = useWorkflowValidation()
@@ -234,15 +235,15 @@ const validTime = value => typeof value === 'string' && Number.isFinite(Date.par
 const recordedTime = value => formatter.format(new Date(value))
 const formatCount = value => value == null ? '—' : new Intl.NumberFormat('en-US').format(value)
 const showsExpected = (run, column) => column.key === 'workflows' && run.suiteRun === true && Number.isInteger(run.workflowsExpected)
-/** Show a suite run's workflows as ran / expected; every other count stays a plain number. */
+/** Show suite coverage as planned workflows with a result / planned workflows. */
 const countText = (run, column) => showsExpected(run, column)
   ? `${formatCount(run.workflowsRan)} / ${formatCount(run.workflowsExpected)}` : formatCount(run[column.key])
-/** Name the expected workflows that did not run, for the Workflows cell of a suite run. */
+/** Name the planned workflows without a recorded result. */
 function countTitle(run, column) {
   if (!showsExpected(run, column)) return undefined
-  if (!Array.isArray(run.workflowsMissing)) return 'The workflows that ran cannot be counted: not every execution of this run recorded a workflow id, or the result was incomplete.'
-  if (!run.workflowsMissing.length) return 'Every expected workflow ran.'
-  return `Did not run: ${run.workflowsMissing.map(workflow => workflow.title || workflow.workflowId).join('; ')}`
+  if (!Array.isArray(run.workflowsMissing)) return 'Suite coverage is unavailable for this run.'
+  if (!run.workflowsMissing.length) return 'Every planned workflow has a recorded result.'
+  return `No result recorded for ${run.workflowsMissing.map(workflow => workflow.title || workflow.workflowId).join(', ')}`
 }
 const canOpen = run => Boolean(run.suite && run.invocationId)
 let active = true, sequence = 0, controller, searchTimer
