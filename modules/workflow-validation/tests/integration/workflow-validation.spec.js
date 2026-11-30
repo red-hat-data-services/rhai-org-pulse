@@ -1399,6 +1399,49 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     expect(unexpectedDetails).toEqual([])
   })
 
+  test('keeps Jira controls disabled until startup options load and retries a failed lookup', async ({ page }) => {
+    let lookupCount = 0
+    let releaseFirstLookup
+    const firstLookup = new Promise(resolve => { releaseFirstLookup = resolve })
+    const issueQueries = []
+    page.on('request', request => {
+      const url = new URL(request.url())
+      if (url.pathname.endsWith('/workflow-validation/bugs')) issueQueries.push(url.searchParams)
+    })
+    await page.route('**/api/modules/workflow-validation/filters', async route => {
+      lookupCount += 1
+      if (lookupCount > 1) return route.fallback()
+      await firstLookup
+      return route.fulfill({ status: 503, json: { error: 'Filters temporarily unavailable' } })
+    })
+
+    const fields = page.getByRole('group', { name: 'Jira filters', exact: true })
+    const mode = fields.getByRole('combobox', { name: 'Show Issues From', exact: true })
+    const viewBy = fields.getByRole('combobox', { name: 'View By', exact: true })
+    try {
+      await page.goto('/#/workflow-validation/activity')
+      await expect.poll(() => lookupCount).toBe(1)
+      await expect(mode).toBeDisabled()
+      await expect(viewBy).toBeDisabled()
+    } finally {
+      releaseFirstLookup()
+    }
+
+    await expect(page.getByRole('alert')).toContainText('Could not load Jira filters.')
+    await expect(mode).toBeDisabled()
+    await expect(page.getByRole('heading', { name: 'Jira Issues', exact: true })).toHaveCount(0)
+    expect(issueQueries).toHaveLength(0)
+
+    await page.getByRole('button', { name: 'Retry', exact: true }).click()
+    await expect(mode).toBeEnabled()
+    await expect(viewBy).toBeEnabled()
+    await expect(page).toHaveURL(/testSuite=productization&invocationId=invocation-1/)
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    expect(lookupCount).toBe(2)
+    expect(issueQueries.map(query => [query.get('testSuite'), query.get('invocationId')]))
+      .toEqual([['productization', 'invocation-1']])
+  })
+
   test('retries a failed Jira run lookup without showing a stale issue feed', async ({ page }) => {
     let fail = true
     await page.route('**/api/modules/workflow-validation/test-suites/productization/invocation-1', route => {

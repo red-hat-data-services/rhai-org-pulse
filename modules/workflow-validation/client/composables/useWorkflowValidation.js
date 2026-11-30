@@ -113,7 +113,7 @@ export function defaultDateRange(days = 90, now = new Date()) {
   return { dateFrom: inputDate(start), dateTo: inputDate(end) }
 }
 
-async function initializeVersionFilter() {
+async function initializeVersionFilter({ requireOptions = false } = {}) {
   if (!filterOptionsPromise) {
     filterOptionsPromise = apiRequest(`${BASE}/filters`)
       .then((options) => {
@@ -121,9 +121,17 @@ async function initializeVersionFilter() {
         if (!explicitDateSelection && !filters.dateFrom && !filters.dateTo) Object.assign(filters, defaultDateRange())
         return options
       })
-      .catch(() => EMPTY_FILTER_OPTIONS)
   }
-  return filterOptionsPromise
+
+  const pending = filterOptionsPromise
+  try {
+    return await pending
+  } catch (error) {
+    if (!requireOptions) return EMPTY_FILTER_OPTIONS
+    // Jira needs the filter options to choose a scope. Let its Retry start a fresh lookup.
+    if (filterOptionsPromise === pending) filterOptionsPromise = null
+    throw error
+  }
 }
 
 async function filteredRequest(path, keys, extra = {}, ...options) {
@@ -231,7 +239,6 @@ export const RECENT_RUNS_PAGE_SIZE = 20
 
 export function useWorkflowValidation() {
   const getRecentRuns = (params = {}, options = {}) => apiRequest(`${BASE}/test-suites${buildQuery({ pageSize: RECENT_RUNS_PAGE_SIZE, includeBugs: false, includeBugTickets: true, includeSummary: true, ...params }, {})}`, options)
-  const getFilters = () => initializeVersionFilter()
   const getOverview = (extra = {}) => filteredRequest('overview', ['version', 'dateFrom', 'dateTo', 'testSuite', 'invocationId'], extra)
   const getCharts = (extra = {}) => filteredRequest('charts', ['version', 'dateFrom', 'dateTo', 'testSuite', 'invocationId'], extra)
   const getRuns = (cursor = '', size = 25, sorting = {}) => filteredRequest('runs', ['version', 'verdict', 'workflow', 'q', 'testSuite', 'invocationId', 'dateFrom', 'dateTo'], { cursor, size, ...sorting })
@@ -246,7 +253,7 @@ export function useWorkflowValidation() {
 
   return {
     getRecentRuns,
-    getFilters, getOverview, getCharts, getRuns, getRun, getBugs,
+    getFilters: initializeVersionFilter, getOverview, getCharts, getRuns, getRun, getBugs,
     getWorkflows, getWorkflowHistory,
     getCompareRuns, getRunCompare, getTestSuites, getTestSuite
   }

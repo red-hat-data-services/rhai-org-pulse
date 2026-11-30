@@ -1,8 +1,8 @@
 <template>
   <div class="mb-6 rounded-xl border border-gray-100 bg-white p-3 shadow-sm dark:border-gray-700/60 dark:bg-gray-800">
-    <div class="grid grid-cols-2 items-end gap-3 sm:flex sm:flex-wrap">
+    <fieldset aria-label="Jira filters" :disabled="!initialized" class="grid min-w-0 grid-cols-2 items-end gap-3 sm:flex sm:flex-wrap">
       <label :class="labelClass">View By
-        <select v-model="filters.jiraScope" aria-label="View By" :class="inputClass" :disabled="!initialized" @change="changeScope">
+        <select v-model="filters.jiraScope" aria-label="View By" :class="inputClass" @change="changeScope">
           <option value="suite">Test Suite</option>
           <option value="release">RHOAI Release</option>
           <option value="date">Date Range</option>
@@ -65,7 +65,7 @@
           <input v-model="filters.q" type="text" aria-label="Search Jira keys, tests, components, or issue details…" placeholder="Search issues" :class="[inputClass, 'w-full pl-8']" @keyup.enter="emitChange" />
         </span>
       </label>
-    </div>
+    </fieldset>
     <p v-if="loading" role="status" class="mt-3 text-sm text-gray-500 dark:text-gray-400">Loading Jira filters…</p>
     <div v-else-if="loadError" role="alert" class="mt-3 text-sm text-amber-800 dark:text-amber-300">
       Could not load Jira filters.
@@ -133,8 +133,12 @@ async function loadSelection({ reuseRuns = false } = {}) {
     setWorkflows(tests)
     ready.value = true
     emit('change')
-  } catch {
-    if (request === selectionRequest) loadError.value = true
+  } catch (error) {
+    if (request !== selectionRequest) return
+    loadError.value = true
+    if (error instanceof TypeError || error instanceof RangeError) {
+      console.warn('Unexpected Jira selection lookup error', error)
+    }
   } finally {
     if (request === selectionRequest) loading.value = false
   }
@@ -198,7 +202,7 @@ async function initialize() {
   loading.value = true
   loadError.value = false
   try {
-    const response = await getFilters()
+    const response = await getFilters({ requireOptions: true })
     if (request !== selectionRequest) return
     options.value = response
   } catch {

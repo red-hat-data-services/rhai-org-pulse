@@ -1,4 +1,7 @@
-/* Use the app shell's mobile menu and backdrop on these dashboard views. */
+/*
+ * Core App.vue wraps the header and main in the content column.
+ * AppSidebar.vue renders the mobile backdrop immediately after the aside.
+ */
 @media (width < 40rem) {
   #app:has(> div > main > [data-wv-mobile-menu]) {
     > div:has(> main) {
