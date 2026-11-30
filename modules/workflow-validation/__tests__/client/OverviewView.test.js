@@ -158,9 +158,9 @@ describe('Workflow Validation OverviewView', () => {
     const text = wrapper.text()
     const summary = wrapper.get('section[aria-labelledby="recorded-workflows-heading"]')
     expect(summary.get('[role="img"]').attributes('aria-label'))
-      .toBe('5 recorded results. Passed 0, Failed 5, Skipped 0. Recorded pass rate 0%.')
+      .toBe('5 recorded results. Passed 0, Failed 5. Recorded pass rate 0%.')
     expect(summary.get('figcaption').text()).toContain('0 of 5 recorded results')
-    expect(summary.findAll('dd').map(count => count.text())).toEqual(['0', '5', '0'])
+    expect(summary.findAll('dd').map(count => count.text())).toEqual(['0', '5'])
     expect(text).toContain('3.6.0-ea.1')
     expect(text).toContain('a6b5eb9c')
     expect(text).toContain('Issues Opened')
@@ -373,6 +373,8 @@ describe('Dashboard navigation from Recent Runs', () => {
     expect(coverage.text()).toContain('Their execution outcomes are unknown.')
     expect(coverage.text()).toContain('2 workflows without a recorded result')
     expect(summary.text()).toContain('28 of 30 planned workflows recorded')
+    expect(summary.findAll('dt').map(item => item.text())).toEqual(['Passed', 'Failed', 'No recorded results'])
+    expect(summary.findAll('dd').at(-1).text()).toBe('2')
     expect(summary.text()).toContain('0 of 5 recorded results')
     expect(coverage.findAll('li').map(item => item.findAll('p').map(text => text.text()))).toEqual([
       ['Fraud Detection', 'documentation-fraud-detection'], ['demos-pipelines']
@@ -381,10 +383,10 @@ describe('Dashboard navigation from Recent Runs', () => {
   })
 
   it.each([
-    [{ suiteRun: true, suiteName: 'release-gate', workflowsExpected: 30, workflowsRan: 30, workflowsMissing: [] }, '30 of 30 planned workflows recorded', 'workflows without a recorded result'],
-    [{ suiteRun: true, suiteName: 'release-gate', workflowsExpected: 30, workflowsRan: null, workflowsMissing: null }, 'Suite coverage is unavailable', 'planned workflows recorded'],
+    [{ suiteRun: true, suiteName: 'release-gate', workflowsExpected: 30, workflowsRan: 30, workflowsMissing: [] }, 'No recorded results0', 'workflows without a recorded result'],
+    [{ suiteRun: true, suiteName: 'release-gate', workflowsExpected: 30, workflowsRan: null, workflowsMissing: null }, 'Suite coverage is unavailable', 'No recorded results'],
     [{ suiteRun: true, suiteName: null, workflowsExpected: null, workflowsRan: null, workflowsMissing: null }, 'Suite coverage is unavailable', 'planned workflows recorded'],
-    [{ suiteRun: false }, 'Ad hoc run', 'planned workflows recorded']
+    [{ suiteRun: false }, 'Ad hoc run', 'No recorded results']
   ])('describes the coverage of %j', async (fields, shown, hidden) => {
     const responses = apiRequest.getMockImplementation()
     apiRequest.mockImplementation((path, ...rest) => path.includes('/test-suites/')

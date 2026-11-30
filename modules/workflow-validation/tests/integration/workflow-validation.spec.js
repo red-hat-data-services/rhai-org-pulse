@@ -996,14 +996,15 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await page.goto(`/#/workflow-validation/overview?exactRun=1&testSuite=${suite}&invocationId=${invocationId}`)
 
     const outcomePanel = page.getByRole('region', { name: 'Recorded workflows', exact: true })
-    const chart = outcomePanel.getByRole('img', { name: '22 recorded results. Passed 18, Failed 4, Skipped 0. Recorded pass rate 82%.', exact: true })
+    const chart = outcomePanel.getByRole('img', { name: '22 recorded results. Passed 18, Failed 4. Recorded pass rate 82%.', exact: true })
     await expect(chart).toBeVisible()
     await expect(chart).toHaveText('82% passed')
     await expect(outcomePanel.getByText('18 of 22 recorded results', { exact: true })).toBeVisible()
-    for (const [label, count] of [['Passed', '18'], ['Failed', '4'], ['Skipped', '0']]) {
+    for (const [label, count] of [['Passed', '18'], ['Failed', '4'], ['No recorded results', '8']]) {
       const row = outcomePanel.getByText(label, { exact: true }).locator('..')
       await expect(row.getByText(count, { exact: true })).toBeVisible()
     }
+    await expect(outcomePanel.getByText('Skipped', { exact: true })).toHaveCount(0)
     await expect(page.getByText('No result recorded', { exact: true })).toHaveCount(0)
     await expect(outcomePanel.getByText('22 of 30 planned workflows recorded', { exact: true })).toBeVisible()
     const missingList = page.getByRole('list', { name: 'Workflows with no result recorded' })
@@ -1081,6 +1082,8 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     const outcomes = page.getByRole('region', { name: 'Recorded workflows', exact: true })
     await expect(outcomes.getByText('24 of 30 planned workflows recorded', { exact: true })).toBeVisible()
     await expect(outcomes.getByText('21 of 25 recorded results', { exact: true })).toBeVisible()
+    const withoutResult = outcomes.getByText('No recorded results', { exact: true }).locator('..')
+    await expect(withoutResult.getByText('6', { exact: true })).toBeVisible()
     await expect(outcomes.getByRole('img')).toHaveText('84% passed')
     await expect(page.getByRole('list', { name: 'Workflows with no result recorded' }).getByRole('listitem')).toHaveCount(6)
     await expect(page.getByRole('heading', { name: 'New Jira Issues Opened' })).toHaveCount(0)

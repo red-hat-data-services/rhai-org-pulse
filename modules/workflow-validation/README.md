@@ -197,7 +197,9 @@ Important rules:
   executions, including records with unknown verdicts. Its pass rate divides
   passed results by all recorded results. The chart header shows how many
   planned workflows have a recorded result when coverage is available.
-  Workflows without an execution record appear in the Suite coverage list.
+  No recorded results counts planned workflows without a result. It subtracts
+  the distinct planned workflows with a result from the planned total. The
+  Suite coverage list names those workflows.
 - Overview shows issue counts for the selected run. The new and existing Jira
   issue panels each appear when they have linked issues to show.
 - No-issue table cells show an em dash. Keyboard focus and hover explain that

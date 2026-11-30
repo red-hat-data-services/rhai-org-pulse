@@ -38,12 +38,12 @@
         <section aria-labelledby="recorded-workflows-heading" class="rounded-xl border border-gray-100 bg-white p-5 shadow-sm dark:border-gray-700/60 dark:bg-gray-800 sm:p-6">
           <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
             <h3 id="recorded-workflows-heading" class="text-base font-semibold text-gray-900 dark:text-gray-100">Recorded workflows</h3>
-            <p v-if="workflowsWithoutResult != null" class="text-sm text-gray-600 dark:text-gray-300">
+            <p v-if="missingWorkflowCount != null" class="text-sm text-gray-600 dark:text-gray-300">
               <strong class="whitespace-nowrap font-semibold tabular-nums text-gray-900 dark:text-gray-100">{{ selectedSuiteExecution.workflowsRan }} of {{ plannedWorkflows }}</strong> planned workflows recorded
             </p>
           </div>
-          <div v-if="recordedResultCount" class="mt-5 grid items-center gap-x-7 gap-y-5 sm:grid-cols-[9rem_minmax(0,1fr)]">
-            <figure class="text-center">
+          <div :class="recordedResultCount ? 'mt-5 grid items-center gap-x-7 gap-y-5 sm:grid-cols-[9rem_minmax(0,1fr)]' : 'mt-3'">
+            <figure v-if="recordedResultCount" class="text-center">
               <OutcomeDonut :outcomes="recordedOutcomes" unit="recorded results" :label="recordedChartLabel"
                 :pass-rate="recordedPassRate" large />
               <figcaption class="mt-3 text-xs text-gray-600 dark:text-gray-300">
@@ -51,19 +51,26 @@
                 <span>{{ recordedPassRateContext }}</span>
               </figcaption>
             </figure>
-            <dl aria-label="Recorded outcome counts" class="divide-y divide-gray-100 text-sm dark:divide-gray-700/60">
-              <div v-for="{ label, count, color } in recordedOutcomes" :key="label" class="flex items-baseline justify-between gap-3 py-2.5">
-                <dt class="flex items-center gap-2.5 text-gray-700 dark:text-gray-200">
-                  <span class="size-2.5 shrink-0 rounded-sm" :style="{ backgroundColor: color }" aria-hidden="true" />
-                  {{ label }}
-                </dt>
-                <dd class="font-semibold tabular-nums text-gray-900 dark:text-gray-100">{{ count }}</dd>
+            <p v-else class="text-sm text-gray-600 dark:text-gray-300">
+              {{ recordedResultCount == null ? 'Recorded results are unavailable for this run.' : 'No results were recorded for this run.' }}
+            </p>
+            <dl v-if="recordedResultCount || missingWorkflowCount != null" aria-label="Workflow counts"
+              class="divide-y divide-gray-100 text-sm dark:divide-gray-700/60" :class="{ 'mt-2': !recordedResultCount }">
+              <template v-if="recordedResultCount">
+                <div v-for="{ label, count, color } in recordedOutcomes" :key="label" class="flex items-baseline justify-between gap-3 py-2.5">
+                  <dt class="flex items-center gap-2.5 text-gray-700 dark:text-gray-200">
+                    <span class="size-2.5 shrink-0 rounded-sm" :style="{ backgroundColor: color }" aria-hidden="true" />
+                    {{ label }}
+                  </dt>
+                  <dd class="font-semibold tabular-nums text-gray-900 dark:text-gray-100">{{ count }}</dd>
+                </div>
+              </template>
+              <div v-if="missingWorkflowCount != null" class="flex items-baseline justify-between gap-3 py-2.5">
+                <dt class="text-gray-700 dark:text-gray-200" :class="{ 'pl-5': recordedResultCount }">No recorded results</dt>
+                <dd class="font-semibold tabular-nums text-gray-900 dark:text-gray-100">{{ missingWorkflowCount }}</dd>
               </div>
             </dl>
           </div>
-          <p v-else class="mt-3 text-sm text-gray-600 dark:text-gray-300">
-            {{ recordedResultCount == null ? 'Recorded results are unavailable for this run.' : 'No results were recorded for this run.' }}
-          </p>
         </section>
 
         <section aria-labelledby="workflow-run-details-heading" class="rounded-xl border border-gray-100 bg-white p-5 shadow-sm dark:border-gray-700/60 dark:bg-gray-800 sm:p-6">
@@ -77,17 +84,17 @@
         </section>
       </div>
 
-      <section v-if="exactRun && workflowsWithoutResult?.length !== 0" aria-label="Suite coverage"
+      <section v-if="exactRun && missingWorkflowCount !== 0" aria-label="Suite coverage"
         class="mb-6 rounded-xl border border-gray-100 bg-white px-6 py-4 text-sm text-gray-700 shadow-sm dark:border-gray-700/60 dark:bg-gray-800 dark:text-gray-200">
         <template v-if="selectedSuiteExecution?.suiteRun">
           <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">Suite run{{ selectedSuiteExecution.suiteName ? `: ${selectedSuiteExecution.suiteName}` : '' }}</h3>
-          <p v-if="workflowsWithoutResult == null" class="mt-1">Suite coverage is unavailable for this run.</p>
+          <p v-if="missingWorkflowCount == null" class="mt-1">Suite coverage is unavailable for this run.</p>
           <template v-else>
             <h4 class="mt-3 font-semibold text-gray-900 dark:text-gray-100">
-              {{ workflowsWithoutResult.length === 1 ? '1 workflow' : `${workflowsWithoutResult.length} workflows` }} without a recorded result
+              {{ missingWorkflowCount === 1 ? '1 workflow' : `${missingWorkflowCount} workflows` }} without a recorded result
             </h4>
             <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">Their execution outcomes are unknown.</p>
-            <ul aria-label="Workflows with no result recorded" class="mt-3 grid gap-x-8 lg:grid-cols-2">
+            <ul v-if="workflowsWithoutResult.length" aria-label="Workflows with no result recorded" class="mt-3 grid gap-x-8 lg:grid-cols-2">
               <li v-for="{ workflowId, title } in workflowsWithoutResult" :key="workflowId"
                 class="min-w-0 border-t border-gray-100 py-2.5 [overflow-wrap:anywhere] dark:border-gray-700/60">
                 <p v-if="title" class="font-medium text-gray-900 dark:text-gray-100">{{ title }}</p>
@@ -171,9 +178,15 @@ const plannedWorkflows = computed(() => {
   const run = selectedSuiteExecution.value
   return exactRun.value && run?.suiteRun && Number.isInteger(run.workflowsExpected) ? run.workflowsExpected : null
 })
+const missingWorkflowCount = computed(() => {
+  const recorded = selectedSuiteExecution.value?.workflowsRan
+  const planned = plannedWorkflows.value
+  if (planned == null || !Number.isInteger(recorded) || recorded < 0 || recorded > planned) return null
+  return planned - recorded
+})
 const workflowsWithoutResult = computed(() => {
   const run = selectedSuiteExecution.value
-  if (plannedWorkflows.value == null || !Number.isInteger(run.workflowsRan) || !Array.isArray(run.workflowsMissing)) return null
+  if (missingWorkflowCount.value == null || !Array.isArray(run.workflowsMissing)) return []
   return run.workflowsMissing.map(({ title, workflowId }) => {
     const label = title?.trim()
     // Some workflow specs report their metadata section heading as their title.
@@ -195,9 +208,9 @@ const recordedOutcomes = computed(() => {
   const unknown = (recordedResultCount.value ?? 0) - pass - fail - skip
   const outcomes = [
     { label: 'Passed', count: pass, color: '#15803d' },
-    { label: 'Failed', count: fail, color: '#b91c1c' },
-    { label: 'Skipped', count: skip, color: '#a16207' }
+    { label: 'Failed', count: fail, color: '#b91c1c' }
   ]
+  if (skip > 0) outcomes.push({ label: 'Skipped', count: skip, color: '#a16207' })
   if (unknown > 0) outcomes.push({ label: 'Unknown verdict', count: unknown, color: '#64748b' })
   return outcomes
 })
