@@ -172,6 +172,7 @@ export function useFeatureScheduling() {
   // Dropdown options for the filter bar, derived from the current dataset.
   const filterMeta = computed(() => {
     const versions = new Set()
+    const versionsNormalized = new Set()
     const teams = new Set()
     const components = new Set()
     const priorities = new Set()
@@ -180,9 +181,15 @@ export function useFeatureScheduling() {
     const assignees = new Set()
     scheduledRows.value.forEach(r => {
       const tv = (r['Target Versions'] || '').trim()
-      if (tv) versions.add(tv)
+      if (tv && !versionsNormalized.has(tv.toLowerCase())) {
+        versions.add(tv)
+        versionsNormalized.add(tv.toLowerCase())
+      }
       const fv = (r['Fix Version'] || '').trim()
-      if (fv) versions.add(fv)
+      if (fv && !versionsNormalized.has(fv.toLowerCase())) {
+        versions.add(fv)
+        versionsNormalized.add(fv.toLowerCase())
+      }
       ;(r['Team'] || '').split(';').map(s => s.trim()).filter(Boolean).forEach(t => teams.add(t))
       ;(r['Components'] || '').split(';').map(s => s.trim()).filter(Boolean).forEach(c => components.add(c))
       if (r['Priority']) priorities.add(r['Priority'])
