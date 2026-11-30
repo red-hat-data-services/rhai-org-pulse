@@ -32,7 +32,7 @@ async function load() {
   loading.value = true
   error.value = null
   try {
-    const qs = month ? `?month=${encodeURIComponent(month)}` : ''
+    const qs = month === undefined ? '' : `?month=${encodeURIComponent(month)}`
     const data = await apiRequest(`${MODULE_API}/candidates/${encodeURIComponent(id)}${qs}`)
     if (requestId !== loadRequestId) return
     candidate.value = data
@@ -126,7 +126,7 @@ function goBack() {
       @click="goBack"
     >
       <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
-      Back to Board
+      Back
     </button>
 
     <!-- Loading -->

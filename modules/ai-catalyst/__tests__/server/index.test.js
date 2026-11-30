@@ -512,9 +512,9 @@ describe('ai-catalyst board sync via POC Explorer feed', () => {
     }))
   })
 
-  it('reports garbage board names as failed instead of silently dropping them', async () => {
+  it.each(['garbage', 'board-2026-13'])('reports invalid board name %s as failed', async invalidBoard => {
     stubFeedFeed({
-      '/feed/boards.json': { boards: ['board-2026-09', 'garbage'] },
+      '/feed/boards.json': { boards: ['board-2026-09', invalidBoard] },
       '/feed/board.json?board=board-2026-09': BOARD_2026_09_PAYLOAD,
     })
     const { handlers, storage } = makeContext()
@@ -527,7 +527,7 @@ describe('ai-catalyst board sync via POC Explorer feed', () => {
       status: 'ok',
       synced: 1,
       total: 2,
-      failed: [{ board: 'garbage', error: 'board name does not match board-YYYY-MM' }],
+      failed: [{ board: invalidBoard, error: 'board name does not match board-YYYY-MM' }],
     }))
     expect(storage.map.get('ai-catalyst/boards/2026-09.json')).toHaveLength(2)
   })
@@ -1857,13 +1857,15 @@ describe('ai-catalyst board sync via POC Explorer feed', () => {
         feasible: false,
       }))
 
-      const badMonthRes = { json: vi.fn(), status: vi.fn().mockReturnThis() }
-      await handlers['/candidates/:id']({ params: { id: 'org/shared' }, query: { month: 'bad-month' } }, badMonthRes)
-      expect(badMonthRes.status).toHaveBeenCalledWith(400)
+      for (const month of ['bad-month', '', '2026-00', '2026-13']) {
+        const invalid = { json: vi.fn(), status: vi.fn().mockReturnThis() }
+        await handlers['/candidates/:id']({ params: { id: 'org/shared' }, query: { month } }, invalid)
+        expect(invalid.status).toHaveBeenCalledWith(400)
+      }
 
-      const emptyMonthRes = { json: vi.fn(), status: vi.fn().mockReturnThis() }
-      await handlers['/candidates/:id']({ params: { id: 'org/shared' }, query: { month: '' } }, emptyMonthRes)
-      expect(emptyMonthRes.status).toHaveBeenCalledWith(400)
+      const missing = { json: vi.fn(), status: vi.fn().mockReturnThis() }
+      await handlers['/candidates/:id']({ params: { id: 'org/shared' }, query: { month: '2026-08' } }, missing)
+      expect(missing.status).toHaveBeenCalledWith(404)
     })
 
     it.each([
@@ -1884,7 +1886,7 @@ describe('ai-catalyst board sync via POC Explorer feed', () => {
           name: 'board-2026-11',
           count: 1,
           columns: ['title', 'unique_id', 'feasible', 'feasibility_reason'],
-          rows: [{ title: 'Bad Verdict Row', unique_id: 'org/bad', ...badCell }],
+          rows: [{ link: 'https://github.com/org/bad', ...badCell }],
         },
       })
       const cachedBoard = [{ title: 'Cached Good', uniqueId: 'org/good', feasible: true, feasibilityReason: 'ok' }]
@@ -1906,6 +1908,9 @@ describe('ai-catalyst board sync via POC Explorer feed', () => {
         total: 1,
         failed: [{ board: 'board-2026-11', error: expect.stringContaining(expectedError) }],
       }))
+      if (expectedError === 'feasible') {
+        expect(res.json.mock.calls[0][0].failed[0].error).toContain('row 1')
+      }
       expect(storage.writeToStorage).not.toHaveBeenCalledWith('ai-catalyst/boards/2026-11.json', expect.anything())
       expect(storage.map.get('ai-catalyst/boards/2026-11.json')).toBe(cachedBoard)
       expect(storage.map.get('ai-catalyst/index.json').boards[0].lastSynced).toBe('2026-11-01T00:00:00Z')

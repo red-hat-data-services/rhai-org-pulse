@@ -25,11 +25,6 @@ async function loadBoards() {
   try {
     const data = await apiRequest(`${MODULE_API}/boards`)
     boards.value = data.boards || []
-    if (boards.value.length && !selectedMonth.value) {
-      const routeMonth = nav.params.value?.month
-      const matched = routeMonth && boards.value.find(b => b.month === routeMonth)
-      selectedMonth.value = matched ? matched.month : boards.value[0].month
-    }
   } catch (err) {
     error.value = err.message || 'Failed to load boards'
   }
@@ -76,9 +71,6 @@ function onSelectCandidate(candidate) {
 watch([selectedMonth, selectedCategory, selectedStatus, selectedSource, selectedSort], (values, previousValues) => {
   const [month, category] = values
   const [previousMonth] = previousValues || []
-  if (month && nav.updateParams && nav.params.value?.month !== month) {
-    nav.updateParams({ month }, { push: false })
-  }
   if (previousMonth && month !== previousMonth) {
     candidateRequestId += 1
     pillars.value = []
@@ -90,10 +82,10 @@ watch([selectedMonth, selectedCategory, selectedStatus, selectedSource, selected
   loadCandidates()
 })
 
-watch(() => nav.params.value?.month, (month) => {
-  if (month && month !== selectedMonth.value && boards.value.some(b => b.month === month)) {
-    selectedMonth.value = month
-  }
+watch([boards, () => nav.params.value?.month], ([available, month]) => {
+  const [route] = window.location.hash.split('?')
+  if (route && !/^#\/ai-catalyst(?:\/board)?\/?$/.test(route)) return
+  selectedMonth.value = available.find(board => board.month === month)?.month ?? available[0]?.month ?? ''
 })
 
 onMounted(async () => {
@@ -131,6 +123,7 @@ const summaryText = computed(() => {
       <select
         v-if="boards.length"
         v-model="selectedMonth"
+        @change="nav.updateParams?.({ month: $event.target.value }, { push: false })"
         class="text-sm bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-md px-3 py-1.5 text-gray-700 dark:text-gray-300"
       >
         <option v-for="b in boards" :key="b.month" :value="b.month">

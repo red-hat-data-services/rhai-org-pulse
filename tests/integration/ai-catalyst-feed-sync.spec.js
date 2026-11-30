@@ -605,7 +605,7 @@ test.describe('AI Catalyst feed sync (local stub) @ai-catalyst', () => {
     await expect(cardFor('Low Impact High Legacy').locator('[data-testid="feasibility-verdict"]')).toHaveText('Unassessed');
     await expect(cardFor('Low Impact High Legacy')).toContainText('Gate: Pass');
 
-    // Open normal producer-ID candidate and return via Back to Board.
+    // Open the producer-ID candidate, then go back.
     await cardTitles.first().click();
     await expect(page.locator('main h1')).toHaveText('Top Impact Candidate');
     await expect(page.locator('[data-testid="feasibility-verdict"]')).toHaveText('Not feasible');
@@ -613,7 +613,7 @@ test.describe('AI Catalyst feed sync (local stub) @ai-catalyst', () => {
     await expect(page.locator('main')).toContainText('Gate: Pass');
     await expect(page.locator('main')).not.toContainText('Container Readiness');
 
-    await page.locator('button').filter({ hasText: 'Back to Board' }).click();
+    await page.getByRole('button', { name: 'Back', exact: true }).click();
     await expect(page.locator('h1').filter({ hasText: 'Monthly Board' })).toBeVisible();
     await expect(page.locator('select').first()).toHaveValue('2026-07');
 
@@ -625,7 +625,7 @@ test.describe('AI Catalyst feed sync (local stub) @ai-catalyst', () => {
 
     // Switch to legacy board: open a candidate shared with 2026-07 to verify
     // detail stays scoped to 2026-05 (Unassessed) and omits numeric gate prose,
-    // and Back to Board returns directly to 2026-05.
+    // and Back returns directly to 2026-05.
     await page.locator('select').first().selectOption('2026-05');
     await expect(page.locator('main .grid h3')).toHaveText(['Legacy Link Candidate', 'Top Impact Candidate']);
     await expect(cardFor('Top Impact Candidate').locator('[data-testid="feasibility-verdict"]')).toHaveText('Unassessed');
@@ -634,7 +634,7 @@ test.describe('AI Catalyst feed sync (local stub) @ai-catalyst', () => {
     await expect(page.locator('[data-testid="feasibility-verdict"]')).toHaveText('Unassessed');
     await expect(page.locator('main')).not.toContainText('Repo feasibility 8.20');
 
-    await page.locator('button').filter({ hasText: 'Back to Board' }).click();
+    await page.getByRole('button', { name: 'Back', exact: true }).click();
     await expect(page.locator('select').first()).toHaveValue('2026-05');
     await page.locator('main .grid h3').filter({ hasText: 'Legacy Link Candidate' }).click();
     await expect(page.locator('main h1')).toHaveText('Legacy Link Candidate');

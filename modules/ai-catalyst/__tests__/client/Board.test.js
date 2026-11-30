@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { ref } from 'vue'
 import { mount, flushPromises } from '@vue/test-utils'
 import Board from '../../client/views/Board.vue'
 
@@ -276,6 +277,7 @@ describe('Board', () => {
 
   it('restores selected month from route params and syncs month changes back to the URL', async () => {
     const updateParams = vi.fn()
+    const params = ref({ month: '2026-05' })
     apiRequest.mockImplementation(async url => {
       if (url.endsWith('/boards')) {
         return {
@@ -300,7 +302,7 @@ describe('Board', () => {
             navigateTo: vi.fn(),
             goBack: vi.fn(),
             updateParams,
-            params: { value: { month: '2026-05' } },
+            params,
           },
         },
       },
@@ -310,8 +312,13 @@ describe('Board', () => {
     expect(wrapper.find('select').element.value).toBe('2026-05')
     expect(wrapper.text()).toContain('Project 2026-05')
 
-    await wrapper.find('select').setValue('2026-09')
+    params.value = {}
     await flushPromises()
-    expect(updateParams).toHaveBeenCalledWith({ month: '2026-09' }, { push: false })
+    expect(wrapper.find('select').element.value).toBe('2026-09')
+    expect(wrapper.text()).toContain('Project 2026-09')
+
+    await wrapper.find('select').setValue('2026-05')
+    await flushPromises()
+    expect(updateParams).toHaveBeenCalledWith({ month: '2026-05' }, { push: false })
   })
 })

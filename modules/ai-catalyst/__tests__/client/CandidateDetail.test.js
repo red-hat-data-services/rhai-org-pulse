@@ -203,7 +203,7 @@ describe('CandidateDetail feed-field rendering', () => {
     expect(wrapper.find('[data-testid="feasibility-reason"]').text()).toBe('October failure')
   })
 
-  it('passes the selected board month when fetching candidate detail', async () => {
+  it.each(['2026-06', ''])('passes a supplied board month (%j) when fetching candidate detail', async month => {
     apiRequest.mockResolvedValue({
       title: 'June Snapshot',
       category: 'agentic-ai',
@@ -217,13 +217,13 @@ describe('CandidateDetail feed-field rendering', () => {
           moduleNav: {
             navigateTo: vi.fn(),
             goBack: vi.fn(),
-            params: { value: { id: 'org/shared', month: '2026-06' } },
+            params: { value: { id: 'org/shared', month } },
           },
         },
       },
     })
     await flushPromises()
 
-    expect(apiRequest).toHaveBeenCalledWith('/modules/ai-catalyst/candidates/org%2Fshared?month=2026-06')
+    expect(apiRequest).toHaveBeenCalledWith(`/modules/ai-catalyst/candidates/org%2Fshared?month=${month}`)
   })
 })

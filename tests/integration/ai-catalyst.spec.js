@@ -300,13 +300,17 @@ test.describe('AI Catalyst Report @ai-catalyst', () => {
     expect(cardCount).toBe(3);
     await expect(page.locator('main')).not.toContainText('Sweet Spot');
 
-    // Open the Highest Impact candidate from the report highlight card.
+    const monthSelect = page.locator('main select').first();
+    await monthSelect.selectOption('2026-06');
+    await expect(page).toHaveURL(/\/report\?month=2026-06$/);
     const highestImpactCard = highlightCards.filter({ hasText: 'Highest Impact' }).first();
-    await expect(highestImpactCard).toBeVisible();
+    await expect(highestImpactCard).toContainText('vLLM Attention Surgeon');
     await highestImpactCard.click();
-    await page.waitForLoadState('networkidle');
-    await expect(page.locator('button').filter({ hasText: 'Back to Board' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'vLLM Attention Surgeon' })).toBeVisible();
     await expect(page.locator('[data-testid="feasibility-verdict"]')).toBeVisible();
+    await page.getByRole('button', { name: 'Back', exact: true }).click();
+    await expect(heading).toBeVisible();
+    await expect(monthSelect).toHaveValue('2026-06');
 
     const appErrors = page.errors.filter(e => !/status of (429|404)/.test(e.message));
     expect(appErrors).toHaveLength(0);

@@ -13,7 +13,9 @@ const { getConfig: getShowcaseConfig, saveConfig: saveShowcaseConfig } = require
 const { getConfig: getBoardConfig, saveConfig: saveBoardConfig } = require('./board-config');
 
 const DEMO_MODE = process.env.DEMO_MODE === 'true';
-const BOARD_NAME_RE = /^board-\d{4}-\d{2}$/;
+const BOARD_MONTH_PATTERN = '\\d{4}-(0[1-9]|1[0-2])';
+const BOARD_MONTH_RE = new RegExp(`^${BOARD_MONTH_PATTERN}$`);
+const BOARD_NAME_RE = new RegExp(`^board-${BOARD_MONTH_PATTERN}$`);
 const STORAGE_PREFIX = 'ai-catalyst';
 const INDEX_PATH = `${STORAGE_PREFIX}/index.json`;
 const DEFAULT_FEED_URL = 'https://pocexplorer.redhataicatalyst.com';
@@ -49,7 +51,7 @@ function snakeToCamel(str) {
  * candidate contract. Board feed rows stringify every value to former-sheet
  * semantics: "yes"/"no" booleans, decimal-string numbers, ", "-joined lists.
  */
-function parseFeedRow(row) {
+function parseFeedRow(row, rowNumber) {
   const obj = { feasible: null, feasibilityReason: '' };
   for (const [key, raw] of Object.entries(row || {})) {
     if (!key) continue;
@@ -64,7 +66,7 @@ function parseFeedRow(row) {
       } else if (val === 'no') {
         obj.feasible = false;
       } else {
-        throw new Error(`malformed feasible on feed row "${row.title || row.unique_id || 'unknown'}" — expected "yes", "no", or blank`);
+        throw new Error(`malformed feasible on feed row ${rowNumber} ("${row.title || row.unique_id || 'unknown'}") — expected "yes", "no", or blank`);
       }
     } else if (key === 'feasibility_reason') {
       obj.feasibilityReason = typeof val === 'string' ? val : '';
@@ -119,8 +121,9 @@ function parseBoardRows(rows) {
     // Padding rows are empty after trimming — the parser trims every cell,
     // so an untrimmed emptiness test would keep whitespace-only rows and
     // store garbage candidates over valid cached data.
-    .filter(row => row && Object.values(row).some(v => v != null && String(v).trim() !== ''))
-    .map(row => parseFeedRow(row));
+    .flatMap((row, index) => row && Object.values(row).some(v => v != null && String(v).trim() !== '')
+      ? [parseFeedRow(row, index + 1)]
+      : []);
 }
 
 function extractDecisionStatus(candidate) {
@@ -555,7 +558,7 @@ module.exports = function registerRoutes(router, context) {
    */
   router.get('/boards', requireAuth, requireScope('ai-catalyst:read'), async function(req, res) {
     const index = DEMO_MODE ? getDemoIndex() : await readIndex();
-    res.json({ boards: (index && index.boards) || [] });
+    res.json({ boards: (index?.boards || []).filter(board => BOARD_MONTH_RE.test(board.month)) });
   });
 
   /**
@@ -604,7 +607,7 @@ module.exports = function registerRoutes(router, context) {
    */
   router.get('/boards/:month', requireAuth, requireScope('ai-catalyst:read'), async function(req, res) {
     const { month } = req.params;
-    if (!/^\d{4}-\d{2}$/.test(month)) {
+    if (!BOARD_MONTH_RE.test(month)) {
       return res.status(400).json({ error: 'Month must be in YYYY-MM format' });
     }
 
@@ -654,7 +657,7 @@ module.exports = function registerRoutes(router, context) {
     const { id } = req.params;
     const hasMonthParam = !!(req.query && Object.hasOwn(req.query, 'month'));
     const requestedMonth = hasMonthParam ? req.query.month : undefined;
-    if (hasMonthParam && (typeof requestedMonth !== 'string' || !/^\d{4}-\d{2}$/.test(requestedMonth))) {
+    if (hasMonthParam && (typeof requestedMonth !== 'string' || !BOARD_MONTH_RE.test(requestedMonth))) {
       return res.status(400).json({ error: 'Month must be in YYYY-MM format' });
     }
     const index = hasMonthParam ? null : (DEMO_MODE ? getDemoIndex() : await readIndex());

@@ -21,9 +21,6 @@ async function loadBoards() {
   try {
     const data = await apiRequest(`${MODULE_API}/boards`)
     boards.value = data.boards || []
-    if (boards.value.length && !selectedMonth.value) {
-      selectedMonth.value = boards.value[0].month
-    }
   } catch (err) {
     error.value = err.message || 'Failed to load boards'
   }
@@ -60,6 +57,12 @@ function onSelectCandidate(candidate) {
   nav.navigateTo('candidate-detail', { id: candidate.uniqueId || candidate.link, month: selectedMonth.value })
 }
 
+watch([boards, () => nav.params.value?.month], ([available, month]) => {
+  const [route] = window.location.hash.split('?')
+  if (route && !/^#\/ai-catalyst\/report\/?$/.test(route)) return
+  selectedMonth.value = available.find(board => board.month === month)?.month ?? available[0]?.month ?? ''
+})
+
 watch(selectedMonth, (month, previousMonth) => {
   if (previousMonth && month !== previousMonth) pillars.value = []
   loadCandidates()
@@ -89,6 +92,7 @@ const _monthLabel = computed(() => {
       <select
         v-if="boards.length"
         v-model="selectedMonth"
+        @change="nav.updateParams?.({ month: $event.target.value }, { push: false })"
         class="text-sm bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-md px-3 py-1.5 text-gray-700 dark:text-gray-300"
       >
         <option v-for="b in boards" :key="b.month" :value="b.month">
