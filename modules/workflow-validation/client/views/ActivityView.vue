@@ -1,5 +1,5 @@
 <template>
-  <div>
+  <div data-wv-mobile-menu>
     <div class="mb-4">
       <h2 class="text-2xl font-bold text-gray-900 dark:text-gray-100">Jira</h2>
       <p class="text-sm text-gray-500 dark:text-gray-400 mt-0.5">
@@ -7,22 +7,22 @@
       </p>
     </div>
 
-    <JiraFilterBar @change="reload" @ready="reload" />
-    <OpenPriorityBugsPanel :summary="openPriority" :loading="priorityLoading" @refresh="loadPriority(true)" />
+    <JiraFilterBar v-model:ready="filtersReady" @change="reload" />
+    <OpenPriorityBugsPanel v-if="filtersReady" :summary="openPriority" :loading="priorityLoading" @refresh="loadPriority(true)" />
 
-    <div v-if="unreachable" class="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-xl p-10 text-center">
+    <div v-if="filtersReady && unreachable" class="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-xl p-10 text-center">
       <ServerCrashIcon :size="28" class="mx-auto mb-3 text-amber-500" />
       <h3 class="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-2">OpenSearch is unreachable</h3>
       <p class="text-sm text-gray-600 dark:text-gray-400 max-w-md mx-auto">{{ unreachable }}</p>
     </div>
 
-    <template v-else>
+    <template v-else-if="filtersReady">
       <!-- KPIs -->
       <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
-        <MetricCard :value="kpis.total" label="Issue Occurrences" tone="amber" />
-        <MetricCard :value="kpis.opened" label="New Jira Issues" tone="red" />
-        <MetricCard :value="kpis.distinctJira" label="Distinct Jira Issues" tone="teal" />
-        <MetricCard :value="existingCount" label="Existing Issue Occurrences" tone="neutral" />
+        <MetricCard :value="loading ? '—' : kpis.total" label="Issue Occurrences" tone="amber" />
+        <MetricCard :value="loading ? '—' : kpis.opened" label="New Jira Issues" tone="red" />
+        <MetricCard :value="loading ? '—' : kpis.distinctJira" label="Distinct Jira Issues" tone="teal" />
+        <MetricCard :value="loading ? '—' : existingCount" label="Existing Issue Occurrences" tone="neutral" />
       </div>
 
       <!-- Activity feed -->
@@ -30,7 +30,7 @@
         <div class="px-6 py-4 border-b border-gray-100 dark:border-gray-700/60 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ distinct ? 'Jira Issues' : 'Jira Issue Occurrences' }}</h3>
-            <span class="text-xs text-gray-500 dark:text-gray-400">{{ total }} {{ distinct ? 'issues' : 'occurrences' }}</span>
+            <span v-if="!loading" class="text-xs text-gray-500 dark:text-gray-400">{{ total }} {{ distinct ? 'issues' : 'occurrences' }}</span>
           </div>
           <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300 cursor-pointer">
             <input v-model="distinct" type="checkbox" class="accent-blue-600" @change="reload">
@@ -45,7 +45,7 @@
 
         <div class="flex items-center justify-between px-6 py-3 border-t border-gray-100 dark:border-gray-700/60 text-sm">
           <span class="text-gray-500 dark:text-gray-400">
-            Showing {{ bugs.length }} of {{ total }}
+            <template v-if="!loading">Showing {{ bugs.length }} of {{ total }}</template>
           </span>
           <div class="flex items-center gap-2">
             <button class="px-3 py-1 rounded-lg border border-gray-200 dark:border-gray-600 text-gray-600 dark:text-gray-300 disabled:opacity-40 hover:bg-gray-50 dark:hover:bg-gray-700"
@@ -60,12 +60,13 @@
 </template>
 
 <script setup>
-import { computed, inject, onBeforeUnmount, reactive, ref } from 'vue'
+import { computed, inject, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ServerCrash as ServerCrashIcon } from 'lucide-vue-next'
 import JiraFilterBar from '../components/JiraFilterBar.vue'
 import MetricCard from '../components/MetricCard.vue'
 import BugRow from '../components/BugRow.vue'
 import OpenPriorityBugsPanel from '../components/OpenPriorityBugsPanel.vue'
+import '../styles/mobile-menu.css'
 import { filterQueryValues, filters, hydrateFilters, syncQueryParams, useWorkflowValidation } from '../composables/useWorkflowValidation'
 
 const { getBugs, getOpenPriorityBugs } = useWorkflowValidation()
@@ -87,6 +88,7 @@ const size = ref(50)
 const cursor = ref('')
 const nextCursor = ref(null)
 const cursorHistory = ref([])
+const filtersReady = ref(false)
 const loading = ref(false)
 const unreachable = ref('')
 const kpis = reactive({ total: 0, opened: 0, distinctJira: 0 })
@@ -101,6 +103,7 @@ const existingCount = computed(() => byAction.value
   .reduce((total, item) => total + item.count, 0))
 
 async function load() {
+  if (!filtersReady.value) return
   issueRequest?.abort()
   const request = new AbortController()
   issueRequest = request
@@ -131,6 +134,7 @@ async function load() {
 }
 
 async function loadPriority(refresh = false) {
+  if (!filtersReady.value) return
   priorityRequest?.abort()
   const request = new AbortController()
   priorityRequest = request
@@ -150,5 +154,12 @@ function reload() { cursor.value = ''; cursorHistory.value = []; load(); loadPri
 function openTest(executionId) { nav.navigateTo('run-detail', { runKey: executionId }) }
 function next() { cursorHistory.value.push(cursor.value); cursor.value = nextCursor.value; load() }
 function previous() { cursor.value = cursorHistory.value.pop() || ''; load() }
-onBeforeUnmount(() => { priorityRequest?.abort(); issueRequest?.abort() })
+function abortRequests() {
+  priorityRequest?.abort()
+  issueRequest?.abort()
+}
+watch(filtersReady, ready => {
+  if (!ready) abortRequests()
+}, { flush: 'sync' })
+onBeforeUnmount(abortRequests)
 </script>

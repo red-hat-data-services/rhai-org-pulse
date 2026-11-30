@@ -289,7 +289,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await page.goto('/#/workflow-validation/recent-runs')
     const counts = page.getByLabel('Task outcomes', { exact: true }).locator('dd')
     await expect(counts).toHaveText(['281', '258', '9', '14'])
-    await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click()
+    await expect(page.getByRole('button', { name: 'Menu', exact: true })).toBeVisible()
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
     expect(await counts.evaluateAll(elements => elements.map(element => {
       const range = document.createRange()
@@ -1032,16 +1032,34 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect.poll(() => new URL(page.url().split('#')[1], 'http://localhost').searchParams.get('invocationId')).toBe(invocationId)
   })
 
-  test('keeps the recent-runs table inside narrow screens with the sidebar collapsed', async ({ page }) => {
+  test('keeps Recent Runs usable on phones and opens navigation over the page', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 375, height: 900 })
+    await mockRecentData(page, [summaryRows[0]])
     await page.goto('/#/workflow-validation/recent-runs')
-    await expect(page.getByRole('row', { name: 'Open run invocation-1' })).toBeVisible()
-    await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click()
+    const row = page.getByRole('row', { name: 'Open run sample-release-gate-003' })
+    await expect(row).toBeVisible()
+    const menu = page.getByRole('button', { name: 'Menu', exact: true })
+    const sidebar = page.locator('aside')
+    await expect(sidebar).toBeHidden()
+    await menu.click()
+    await expect(sidebar.getByRole('button', { name: 'Jira', exact: true })).toBeVisible()
+    await page.mouse.click(355, 120)
+    await expect(sidebar).toBeHidden()
+    await page.screenshot({ path: testInfo.outputPath('recent-runs-mobile.png'), animations: 'disabled', fullPage: true })
+
+    const table = page.getByRole('region', { name: 'Recent runs table' })
     for (const width of [375, 320]) {
       await page.setViewportSize({ width, height: 900 })
-      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
-      await page.getByRole('row', { name: 'Open run invocation-1' }).focus()
-      await expect(page.getByRole('row', { name: 'Open run invocation-1' })).toBeFocused()
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+      await expect.poll(() => table.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true)
+      await row.focus()
+      await expect(row).toBeFocused()
     }
+
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await expect(sidebar).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Collapse sidebar', exact: true })).toBeVisible()
+    await expect(menu).toBeHidden()
   })
 
   test('preserves ordinary test filters after visiting an exact run', async ({ page }) => {
@@ -1317,14 +1335,18 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(page.getByLabel('Start Date')).toBeVisible()
     await expect(page.getByLabel('End Date')).toBeVisible()
     await expect.poll(() => {
-      const url = new URL(bugRequests.at(-1))
+      const latest = bugRequests.at(-1)
+      if (!latest) return false
+      const url = new URL(latest)
       return url.searchParams.get('testSuite') === 'productization' &&
         !url.searchParams.has('invocationId') &&
         Boolean(url.searchParams.get('dateFrom')) &&
         Boolean(url.searchParams.get('dateTo'))
     }).toBe(true)
     await expect.poll(() => {
-      const url = new URL(workflowRequests.at(-1))
+      const latest = workflowRequests.at(-1)
+      if (!latest) return false
+      const url = new URL(latest)
       return url.searchParams.get('testSuite') === 'productization' &&
         Boolean(url.searchParams.get('dateFrom')) &&
         Boolean(url.searchParams.get('dateTo'))
@@ -1342,7 +1364,9 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await page.getByLabel('View By').selectOption('all')
     await expect(page.getByLabel('Test Suite')).toHaveCount(0)
     await expect.poll(() => {
-      const url = new URL(bugRequests.at(-1))
+      const latest = bugRequests.at(-1)
+      if (!latest) return false
+      const url = new URL(latest)
       return ['version', 'testSuite', 'invocationId', 'dateFrom', 'dateTo', 'category'].every((key) => !url.searchParams.has(key))
     }).toBe(true)
   })
@@ -1390,6 +1414,141 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await panel.getByRole('button', { name: /Refresh high-priority Jira bugs/ }).click()
     await expect(panel.getByText('Count unavailable. Use Refresh to retry.')).toBeVisible()
     await expect(page.getByRole('heading', { name: 'Jira Issues', exact: true })).toBeVisible()
+  })
+
+  test('keeps Jira run and issue filters on the latest suite when an older lookup finishes last', async ({ page }) => {
+    const filters = { versions: [], workflows: [], testSuites: [
+      { value: 'smoke', count: 2 }, { value: 'release_gate', count: 1 }
+    ] }
+    const timestamp = '2026-11-20T10:00:00Z'
+    const requestPath = '/api/modules/workflow-validation/'
+    let releaseOldLookup
+    const oldLookup = new Promise(resolve => { releaseOldLookup = resolve })
+    const unexpectedDetails = []
+
+    await page.route('**/api/modules/workflow-validation/filters', route => route.fulfill({ json: filters }))
+    await page.route('**/api/modules/workflow-validation/test-suites?**', async route => {
+      const { searchParams } = new URL(route.request().url())
+      const suite = searchParams.get('suite')
+      if (suite === 'smoke') await oldLookup
+      const invocationId = suite === 'smoke' ? 'smoke-1' : 'release-1'
+      await route.fulfill({ json: { rows: [{ suite, invocationId, timestamp }] } })
+    })
+    await page.route('**/api/modules/workflow-validation/test-suites/**', route => {
+      if (!route.request().url().endsWith('/release_gate/release-1')) {
+        unexpectedDetails.push(route.request().url())
+        return route.fulfill({ status: 404, json: { error: 'Test run not found' } })
+      }
+      return route.fulfill({ json: { tests: [{ workflow: 'release-workflow', workflow_label: 'Release workflow' }] } })
+    })
+
+    const pending = page.waitForRequest(request => request.url().includes(requestPath + 'test-suites?suite=smoke'))
+    await page.goto('/#/workflow-validation/activity')
+    await pending
+    await expect(page.getByRole('status')).toContainText('Loading Jira filters')
+    const suite = page.getByRole('combobox', { name: 'Test Suite', exact: true })
+    const run = page.getByRole('combobox', { name: 'Test Run', exact: true })
+    await suite.selectOption('release_gate')
+    await expect(run).toHaveValue('release-1')
+    await expect(page).toHaveURL(/testSuite=release_gate&invocationId=release-1/)
+    const released = page.waitForResponse(response => response.url().includes(requestPath + 'test-suites?suite=smoke'))
+    releaseOldLookup()
+    await (await released).finished()
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+
+    await expect(suite).toHaveValue('release_gate')
+    await expect(run).toHaveValue('release-1')
+    await expect(run.locator('option')).toHaveCount(1)
+    await expect(page.getByRole('option', { name: 'Release workflow' })).toHaveCount(1)
+    await expect(page.getByRole('heading', { name: 'Jira Issues', exact: true })).toBeVisible()
+    expect(unexpectedDetails).toEqual([])
+  })
+
+  test('keeps Jira controls disabled until startup options load and retries a failed lookup', async ({ page }) => {
+    let lookupCount = 0
+    let releaseFirstLookup
+    const firstLookup = new Promise(resolve => { releaseFirstLookup = resolve })
+    const issueQueries = []
+    const priorityQueries = []
+    page.on('request', request => {
+      const url = new URL(request.url())
+      if (url.pathname.endsWith('/workflow-validation/bugs')) issueQueries.push(url.searchParams)
+      if (url.pathname.endsWith('/workflow-validation/bugs/open-priority')) priorityQueries.push(url.searchParams)
+    })
+    await page.route('**/api/modules/workflow-validation/filters', async route => {
+      lookupCount += 1
+      if (lookupCount > 1) return route.fallback()
+      await firstLookup
+      return route.fulfill({ status: 503, json: { error: 'Filters temporarily unavailable' } })
+    })
+
+    const fields = page.getByRole('group', { name: 'Jira filters', exact: true })
+    const mode = fields.getByRole('combobox', { name: 'Show Issues From', exact: true })
+    const viewBy = fields.getByRole('combobox', { name: 'View By', exact: true })
+    try {
+      await page.goto('/#/workflow-validation/activity')
+      await expect.poll(() => lookupCount).toBe(1)
+      await expect(mode).toBeDisabled()
+      await expect(viewBy).toBeDisabled()
+    } finally {
+      releaseFirstLookup()
+    }
+
+    await expect(page.getByRole('alert')).toContainText('Could not load Jira filters.')
+    await expect(mode).toBeDisabled()
+    await expect(page.getByRole('heading', { name: 'Jira Issues', exact: true })).toHaveCount(0)
+    expect(issueQueries).toHaveLength(0)
+    expect(priorityQueries).toHaveLength(0)
+    await expect(page.getByRole('region', { name: 'Open Blocker and Critical bugs' })).toHaveCount(0)
+
+    await page.getByRole('button', { name: 'Retry', exact: true }).click()
+    await expect(mode).toBeEnabled()
+    await expect(viewBy).toBeEnabled()
+    await expect(page).toHaveURL(/testSuite=productization&invocationId=invocation-1/)
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    expect(lookupCount).toBe(2)
+    expect(issueQueries.map(query => [query.get('testSuite'), query.get('invocationId')]))
+      .toEqual([['productization', 'invocation-1']])
+    await expect.poll(() => priorityQueries.map(query => [query.get('testSuite'), query.get('invocationId')]))
+      .toEqual([['productization', 'invocation-1']])
+  })
+
+  test('retries a failed Jira run lookup without showing a stale issue feed', async ({ page }) => {
+    let fail = true
+    await page.route('**/api/modules/workflow-validation/test-suites/productization/invocation-1', route => {
+      if (!fail) return route.fallback()
+      return route.fulfill({ status: 404, json: { error: 'Test run not found' } })
+    })
+    await page.goto('/#/workflow-validation/activity')
+    await expect(page.getByRole('alert')).toContainText('Could not load Jira filters.')
+    await expect(page.getByRole('heading', { name: 'Jira Issues', exact: true })).toHaveCount(0)
+    fail = false
+    await page.getByRole('button', { name: 'Retry', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'Jira Issues', exact: true })).toBeVisible()
+    await expect(page.getByRole('combobox', { name: 'Test Run', exact: true })).toHaveValue('invocation-1')
+  })
+
+  test('keeps Jira filters inside narrow screens with long workflow labels', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 375, height: 900 })
+    await page.route('**/api/modules/workflow-validation/test-suites/productization/invocation-1', route => route.fulfill({
+      json: { tests: [{
+        workflow: 'model-serving-access-control',
+        workflow_label: 'Validate endpoint access, service account permissions, network policy, and authentication for a deployed model'
+      }] }
+    }))
+    await page.goto('/#/workflow-validation/activity')
+    const testFilter = page.getByRole('combobox', { name: 'Test', exact: true })
+    await expect(testFilter).toBeEnabled()
+    await testFilter.selectOption('model-serving-access-control')
+    await expect(page).toHaveURL(/workflow=model-serving-access-control/)
+    await expect(page.getByRole('heading', { name: 'Jira Issues', exact: true })).toBeVisible()
+    for (const width of [375, 320]) {
+      await page.setViewportSize({ width, height: 900 })
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+      expect((await testFilter.boundingBox()).x + (await testFilter.boundingBox()).width).toBeLessThanOrEqual(width)
+    }
+    await page.setViewportSize({ width: 375, height: 900 })
+    await page.screenshot({ path: testInfo.outputPath('jira-mobile.png'), animations: 'disabled', fullPage: true })
   })
 
   test('shows Jira-linked RFEs and future issue categories', async ({ page }) => {
