@@ -126,10 +126,10 @@ async function initializeVersionFilter() {
   return filterOptionsPromise
 }
 
-async function filteredRequest(path, keys, extra = {}) {
+async function filteredRequest(path, keys, extra = {}, ...options) {
   await initializeVersionFilter()
   const scoped = Object.fromEntries(keys.map((key) => [key, filters[key]]))
-  return apiRequest(`${BASE}/${path}${buildQuery(extra, scoped)}`)
+  return apiRequest(`${BASE}/${path}${buildQuery(extra, scoped)}`, ...options)
 }
 
 // ─── Formatting helpers ───
@@ -236,7 +236,7 @@ export function useWorkflowValidation() {
   const getCharts = (extra = {}) => filteredRequest('charts', ['version', 'dateFrom', 'dateTo', 'testSuite', 'invocationId'], extra)
   const getRuns = (cursor = '', size = 25, sorting = {}) => filteredRequest('runs', ['version', 'verdict', 'workflow', 'q', 'testSuite', 'invocationId', 'dateFrom', 'dateTo'], { cursor, size, ...sorting })
   const getRun = (executionId) => apiRequest(`${BASE}/runs/${encodeURIComponent(executionId)}`)
-  const getBugs = (cursor = '', size = 50, distinct = true) => filteredRequest('bugs', ['version', 'testSuite', 'invocationId', 'workflow', 'category', 'action', 'q', 'dateFrom', 'dateTo'], { cursor, size, distinct })
+  const getBugs = (cursor = '', size = 50, distinct = true, options) => filteredRequest('bugs', ['version', 'testSuite', 'invocationId', 'workflow', 'category', 'action', 'q', 'dateFrom', 'dateTo'], { cursor, size, distinct }, options)
   const getWorkflows = (extra = {}) => filteredRequest('workflows', ['version', 'q', 'testSuite', 'dateFrom', 'dateTo'], extra)
   const getWorkflowHistory = (workflow) => filteredRequest('workflow-history', ['version', 'dateFrom', 'dateTo'], { workflow })
   const getCompareRuns = (testSuite = '') => apiRequest(`${BASE}/compare-runs${buildQuery({ testSuite }, {})}`)
