@@ -25,4 +25,4 @@ images:
 - name: quay.io/org-pulse/team-tracker-backend
   newTag: db57008fe4026185973750ef47b6ce2db68ccc9c
 - name: quay.io/org-pulse/team-tracker-frontend
-  newTag: 1203602efbdeb34aa59a13062b738c6606462959
+  newTag: a367d506acdcfd28659deb06425365a943fd758d
