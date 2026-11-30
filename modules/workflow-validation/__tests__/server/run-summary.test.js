@@ -2,16 +2,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
 
 const registerRoutes = require('../../server/index')
-const { recoverSkipped, summarizeRuns } = require('../../server/run-summary')
+const { groupCounts, recoverSkipped, summarizeRuns } = require('../../server/run-summary')
 const execution = (invocation_id, workflow, counters = {}, version = '3.6') => ({
   telemetry_suite: 'release_gate', invocation_id, workflow, rhoai_version: version,
   timestamp: '2026-11-19T12:00:00Z', tasks_total: 4, tasks_passed: 2, tasks_failed: 1, tasks_skipped: 1, ...counters
 })
 const executions = [
-  execution('run-a', 'repeated'), execution('run-a', 'repeated'), execution('run-a', 'other'),
-  execution('run-b', 'legacy', { execution_id: 'legacy-execution', tasks_total: 2, tasks_passed: 1, tasks_failed: 0, tasks_skipped: undefined,
+  execution('run-a', 'repeated', { verdict: 'PASS' }), execution('run-a', 'repeated', { verdict: 'FAIL' }),
+  execution('run-a', 'other', { verdict: ' pass ' }),
+  execution('run-b', 'legacy', { verdict: 'SKIPPED', execution_id: 'legacy-execution', tasks_total: 2, tasks_passed: 1, tasks_failed: 0, tasks_skipped: undefined,
     tasks: [{ status: 'PASS' }, { status: 'SKIP' }] }),
-  execution('run-c', 'older', { tasks_total: 3, tasks_passed: 3, tasks_failed: 0, tasks_skipped: 0 }, '3.5.2')
+  execution('run-c', 'older', { verdict: 'ERROR', tasks_total: 3, tasks_passed: 3, tasks_failed: 0, tasks_skipped: 0 }, '3.5.2')
 ]
 const findings = [
   { run_id: 'run-a', workflow: 'repeated', bug_key: 'RHOAIENG-1' },
@@ -24,7 +25,9 @@ const json = data => ({ ok: true, json: async () => data })
 const hits = data => ({ hits: { hits: data.map(_source => ({ _source })) } })
 const buckets = ['run-a', 'run-b', 'run-c'].map(invocation => {
   const docs = executions.filter(doc => doc.invocation_id === invocation)
+  const verdicts = [...new Set(docs.map(doc => doc.verdict))]
   return { key: { suite: 'release_gate', invocation }, doc_count: docs.length,
+    workflow_verdicts: { buckets: verdicts.map(key => ({ key, doc_count: docs.filter(doc => doc.verdict === key).length })) },
     latest: hits([docs[0]]), ...Object.fromEntries(Object.entries({ tasks: 'tasks_total', passed: 'tasks_passed', failed: 'tasks_failed', skipped: 'tasks_skipped' }).flatMap(([key, field]) => [
       [key, { value: docs.reduce((sum, doc) => sum + (doc[field] || 0), 0) }],
       [`${key}_count`, { value: docs.filter(doc => doc[field] !== undefined).length }]
@@ -86,6 +89,7 @@ describe('Recent Runs version summary API', () => {
     const first = await get()
     expect(first.statusCode).toBe(200)
     expect(first.body.summary).toMatchObject({ suiteRuns: 3, workflows: 5, tasks: 17, passed: 10, failed: 3, skipped: 4, bugs: 2 })
+    expect(first.body.summary.workflowOutcomes).toEqual({ passed: 2, failed: 1, skipped: 1, errors: 1, unknown: 0 })
     expect(new URL(first.body.summary.bugUrl).searchParams.get('jql')).toBe(
       'key IN (RHOAIENG-1, RHOAIENG-4) AND (labels IS EMPTY OR labels NOT IN ("rca-scope-internal"))')
     expect(first.body.rows[0]).toMatchObject({ invocationId: 'run-a', rhoaiVersion: '3.7.0-ea.1', workflows: 3, tasks: 12, passed: 6, failed: 3, skipped: 3, bugs: 2 })
@@ -96,6 +100,14 @@ describe('Recent Runs version summary API', () => {
     const scans = requests.filter(request => request.body?.aggs?.suite_runs)
     expect(scans).toHaveLength(2)
     expect(scans[0].body.aggs.suite_runs.aggs.skipped_count).toEqual({ value_count: { field: 'tasks_skipped' } })
+    expect(scans[0].body.aggs.suite_runs.aggs.workflow_verdicts.terms.field).toBe('verdict')
+  })
+
+  it('accounts for missing verdicts and leaves an incomplete distribution unavailable', () => {
+    const workflow_verdicts = { buckets: [{ key: 'FAILED', doc_count: 1 }, { key: 'PASS', doc_count: 1 }] }
+    expect(groupCounts({ doc_count: 3, workflow_verdicts }).workflowOutcomes)
+      .toEqual({ passed: 1, failed: 0, skipped: 0, errors: 0, unknown: 2 })
+    expect(groupCounts({ doc_count: 3, workflow_verdicts: { ...workflow_verdicts, sum_other_doc_count: 1 } }).workflowOutcomes).toBeNull()
   })
 
   it('rejects a repeated suite aggregation cursor before sending partial results', async () => {
@@ -197,7 +209,8 @@ describe('Recent Runs version summary API', () => {
   it('returns zero for a version with no runs and rejects partial execution aggregations', async () => {
     const { get } = setup()
     expect((await get({ versions: '9.9.9' })).body.summary)
-      .toEqual({ suiteRuns: 0, workflows: 0, tasks: 0, passed: 0, failed: 0, skipped: 0, bugs: 0 })
+      .toEqual({ suiteRuns: 0, workflows: 0, tasks: 0, passed: 0, failed: 0, skipped: 0, bugs: 0,
+        workflowOutcomes: { passed: 0, failed: 0, skipped: 0, errors: 0, unknown: 0 } })
     const partial = setup({ partial: true })
     expect((await partial.get()).statusCode).toBe(502)
   })

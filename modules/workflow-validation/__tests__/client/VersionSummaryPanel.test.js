@@ -9,8 +9,8 @@ const props = {
 describe('Version summary panel', () => {
   it('groups the task total with its three counts and keeps run and workflow counts separate', () => {
     const wrapper = mount(VersionSummaryPanel, { props })
-    expect(wrapper.get('[data-testid="summary-tasks"]').text()).toBe('Total tasks 29')
-    expect(wrapper.get('[aria-label="Task outcomes"]').findAll('dd').map(count => count.text())).toEqual(['19', '4', '6'])
+    expect(wrapper.get('[data-testid="summary-tasks"] dt').text()).toBe('Total tasks')
+    expect(wrapper.get('[aria-label="Task outcomes"]').findAll('dd').map(count => count.text())).toEqual(['29', '19', '4', '6'])
     expect(wrapper.get('[data-testid="summary-suiteRuns"] dd').text()).toBe('1')
     expect(wrapper.get('[data-testid="summary-workflows"] dd').text()).toBe('10')
     expect(wrapper.get('[role="img"]').attributes('aria-label')).toBe('19 passed, 4 failed, 6 skipped tasks')
@@ -52,7 +52,7 @@ describe('Version summary panel', () => {
     expect(wrapper.text()).toContain('No tasks recorded')
     expect(wrapper.html()).not.toMatch(/NaN|Infinity/)
     expect(wrapper.get('[data-testid="summary-tasks"] dd').text()).toBe('0')
-    expect(wrapper.get('[aria-label="Task outcomes"]').findAll('dd').map(count => count.text())).toEqual(['0', '0', '0'])
+    expect(wrapper.get('[aria-label="Task outcomes"]').findAll('dd').map(count => count.text())).toEqual(['0', '0', '0', '0'])
     expect(wrapper.find('[role="img"]').exists()).toBe(false)
     wrapper.unmount()
   })
@@ -72,9 +72,23 @@ describe('Version summary panel', () => {
   it('retains the source totals and flags a breakdown that does not add up', () => {
     const wrapper = mount(VersionSummaryPanel, { props: { summary: { ...props.summary, tasks: 30 } } })
     expect(wrapper.get('[data-testid="summary-tasks"] dd').text()).toBe('30')
-    expect(wrapper.get('[aria-label="Task outcomes"]').findAll('dd').map(count => count.text())).toEqual(['19', '4', '6'])
+    expect(wrapper.get('[aria-label="Task outcomes"]').findAll('dd').map(count => count.text())).toEqual(['30', '19', '4', '6'])
     expect(wrapper.text()).toContain('Task outcomes do not add up to Total tasks.')
     expect(wrapper.find('[role="img"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('includes execution errors and unknown verdicts in the workflow denominator', async () => {
+    const summary = { ...props.summary, workflowOutcomes: { passed: 6, failed: 1, skipped: 1, errors: 1, unknown: 1 } }
+    const wrapper = mount(VersionSummaryPanel, { props: { summary } })
+    const [workflows, tasks] = wrapper.findAll('[role="img"]')
+    expect(workflows.text()).toBe('60% passed')
+    expect(workflows.attributes('aria-label')).toBe('10 recorded workflow executions. Passed 6, Failed 1, Skipped 1, Execution errors 1, Unknown verdict 1.')
+    expect(tasks.text()).toBe('66% passed')
+
+    await wrapper.setProps({ summary: { ...summary, workflows: 11 } })
+    expect(wrapper.text()).toContain('Workflow outcomes do not add up to recorded executions.')
+    expect(wrapper.findAll('[role="img"]')).toHaveLength(1)
     wrapper.unmount()
   })
 

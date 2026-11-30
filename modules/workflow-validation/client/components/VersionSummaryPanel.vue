@@ -1,65 +1,82 @@
 <template>
-  <section aria-labelledby="version-summary-heading" class="version-summary rounded-2xl border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800">
-    <header class="border-b border-gray-100 px-4 py-3 dark:border-gray-700 sm:px-5">
-      <h3 id="version-summary-heading" class="text-lg font-semibold text-gray-900 dark:text-gray-100">Version summary</h3>
-      <p class="mt-1 text-sm text-gray-600 dark:text-gray-300">Counts include all matching runs across pages.</p>
+  <section aria-labelledby="version-summary-heading" class="version-summary rounded-xl border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800">
+    <header class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 border-b border-gray-100 px-4 py-2.5 dark:border-gray-700 sm:px-5">
+      <h3 id="version-summary-heading" class="text-base font-semibold text-gray-900 dark:text-gray-100">Version summary</h3>
+      <p class="text-xs text-gray-600 dark:text-gray-300">Counts include all matching runs across pages.</p>
     </header>
 
-    <div aria-live="polite" class="summary-body grid gap-3 p-3 sm:p-4">
-      <div class="min-w-0 rounded-xl border border-gray-200 bg-gray-50 p-3 dark:border-gray-700 dark:bg-gray-900/40">
-        <div class="flex flex-wrap items-start justify-between gap-2">
-          <dl>
-            <div data-testid="summary-tasks">
-              <dt class="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-200">
-                <ListChecks :size="16" aria-hidden="true" /> Total tasks
-              </dt>
-              <dd class="mt-1 text-3xl font-semibold tracking-tight tabular-nums text-gray-900 dark:text-gray-100">{{ formatCount(summary.tasks) }}</dd>
-            </div>
+    <div aria-live="polite" class="grid gap-3 px-4 py-3 sm:px-5">
+      <div class="summary-outcomes grid gap-4">
+        <div class="min-w-0">
+          <h4 class="text-sm font-semibold text-gray-900 dark:text-gray-100">Workflow outcomes</h4>
+          <dl data-testid="summary-workflows" class="mt-0.5 flex flex-wrap items-baseline gap-x-1.5 text-xs text-gray-600 dark:text-gray-300">
+            <dt>Recorded executions</dt>
+            <dd class="font-semibold tabular-nums">{{ formatCount(summary.workflows) }}<span v-if="summary.workflows == null" class="sr-only"> Count unavailable</span></dd>
           </dl>
-          <p v-if="hasDistribution" class="text-sm font-medium text-gray-700 dark:text-gray-200">{{ passRate }} passed</p>
-        </div>
-
-        <dl aria-label="Task outcomes" class="summary-outcomes mt-3 grid grid-cols-3 gap-2">
-          <div v-for="outcome in outcomes" :key="outcome.key" :data-testid="`summary-${outcome.key}`"
-            class="compact-count min-w-0 rounded-lg px-2 py-2 text-white sm:px-3" :class="outcome.background">
-            <dt class="text-xs font-medium">{{ outcome.label }}</dt>
-            <dd class="mt-1 text-base font-semibold leading-tight tabular-nums [overflow-wrap:anywhere] sm:text-xl">
-              {{ formatCount(summary[outcome.key]) }}<span v-if="summary[outcome.key] == null" class="sr-only"> Count unavailable</span>
-            </dd>
+          <div v-if="workflowState === 'ready'" class="outcome-content mt-2 grid items-center gap-3">
+            <dl class="space-y-1 text-sm" aria-label="Recorded workflow outcomes">
+              <div v-for="outcome in visibleWorkflowOutcomes" :key="outcome.key" class="flex flex-wrap items-baseline justify-between gap-x-3">
+                <dt class="flex items-center gap-2 text-gray-800 dark:text-gray-100">
+                  <span class="size-2 shrink-0 rounded-sm" :style="{ backgroundColor: outcome.color }" aria-hidden="true" />
+                  {{ outcome.label }}
+                </dt>
+                <dd class="tabular-nums text-gray-700 dark:text-gray-200">
+                  <span class="font-semibold">{{ formatCount(outcome.count) }}</span>
+                  <span class="ml-1.5 text-xs text-gray-600 dark:text-gray-300">{{ formatPercent(outcome.count, summary.workflows) }}</span>
+                </dd>
+              </div>
+            </dl>
+            <OutcomeDonut :outcomes="visibleWorkflowOutcomes" unit="workflow executions" :label="workflowChartLabel"
+              :pass-rate="formatPercent(summary.workflowOutcomes.passed, summary.workflows)" />
           </div>
-        </dl>
-
-        <div v-if="hasDistribution" role="img" :aria-label="`${formatCount(summary.passed)} passed, ${formatCount(summary.failed)} failed, ${formatCount(summary.skipped)} skipped tasks`"
-          class="mt-3 flex h-2 overflow-hidden rounded-full bg-gray-100 dark:bg-gray-700">
-          <div v-for="outcome in outcomes" :key="outcome.key" :class="outcome.barColor" :style="{ width: `${summary[outcome.key] / summary.tasks * 100}%` }" />
+          <p v-else class="mt-2 text-sm text-gray-600 dark:text-gray-300">{{ workflowNotices[workflowState] }}</p>
+          <p class="mt-2 text-xs text-gray-600 dark:text-gray-300">See the Workflows column for recorded suite coverage.</p>
         </div>
-        <p v-else class="mt-3 text-xs text-gray-600 dark:text-gray-300">{{ outcomeNotice }}</p>
+
+        <div class="summary-tasks min-w-0 border-t border-gray-200 pt-3 dark:border-gray-700">
+          <h4 class="text-sm font-semibold text-gray-900 dark:text-gray-100">Task outcomes</h4>
+          <div class="outcome-content mt-2 grid items-center gap-3">
+            <dl aria-label="Task outcomes" class="summary-task-cards grid gap-2">
+              <div v-for="metric in taskMetrics" :key="metric.key" :data-testid="`summary-${metric.key}`"
+                class="min-w-0 rounded-lg px-2.5 py-2 text-center"
+                :class="summary[metric.key] > 0 ? 'text-white' : neutralCardClass"
+                :style="summary[metric.key] > 0 ? { backgroundColor: metric.color } : undefined">
+                <dt class="text-xs font-semibold">
+                  {{ metric.label }}
+                  <span v-if="metric.key !== 'tasks' && taskState === 'ready'" class="ml-0.5 inline-block font-normal tabular-nums">{{ formatPercent(summary[metric.key], summary.tasks) }}</span>
+                </dt>
+                <dd class="mt-0.5 text-xl font-bold leading-tight tabular-nums [overflow-wrap:anywhere]">
+                  {{ formatCount(summary[metric.key]) }}<span v-if="summary[metric.key] == null" class="sr-only"> Count unavailable</span>
+                </dd>
+              </div>
+            </dl>
+            <OutcomeDonut v-if="taskState === 'ready'" :outcomes="taskOutcomes" unit="tasks" :pass-rate="formatPercent(summary.passed, summary.tasks)" />
+            <p v-else class="text-center text-xs text-gray-600 dark:text-gray-300">{{ taskNotices[taskState] }}</p>
+          </div>
+        </div>
       </div>
 
-      <dl class="summary-context grid min-w-0 grid-cols-2 gap-2">
-        <div v-for="metric in contextMetrics" :key="metric.key" :data-testid="`summary-${metric.key}`"
-          class="compact-count min-w-0 rounded-xl border border-gray-200 px-3 py-2 dark:border-gray-700">
-          <dt class="flex items-center gap-1.5 text-xs font-medium text-gray-600 dark:text-gray-300">
-            <component :is="metric.icon" :size="15" class="shrink-0" aria-hidden="true" /> {{ metric.label }}
-          </dt>
-          <dd class="mt-1 text-xl font-semibold tabular-nums text-gray-900 [overflow-wrap:anywhere] dark:text-gray-100">{{ formatCount(summary[metric.key]) }}</dd>
-          <dd v-if="summary[metric.key] == null" class="text-xs text-gray-600 dark:text-gray-300">Count unavailable</dd>
+      <dl aria-label="Run and Jira totals" class="summary-context grid gap-2">
+        <div data-testid="summary-suiteRuns" class="min-w-0 rounded-lg px-2.5 py-2 text-center" :class="neutralCardClass">
+          <dt class="text-xs font-semibold">Test suite runs</dt>
+          <dd class="mt-0.5 text-lg font-bold leading-tight tabular-nums [overflow-wrap:anywhere]">{{ formatCount(summary.suiteRuns) }}</dd>
+          <dd v-if="summary.suiteRuns == null" class="text-xs text-gray-600 dark:text-gray-300">Count unavailable</dd>
         </div>
-        <div data-testid="summary-bugs" class="col-span-full rounded-xl bg-red-800 px-3 py-2 text-white">
-          <dt class="flex items-center gap-1.5 text-xs font-medium"><Bug :size="15" aria-hidden="true" /> Total bugs</dt>
-          <dd class="mt-1 text-xl font-semibold tabular-nums"
+        <div data-testid="summary-bugs" class="min-w-0 rounded-lg px-2.5 py-2 text-center" :class="neutralCardClass">
+          <dt class="text-xs font-semibold">Total bugs</dt>
+          <dd class="mt-0.5 text-lg font-bold leading-tight tabular-nums [overflow-wrap:anywhere]"
             :title="summary.bugsIncomplete ? 'Some Jira issue references could not be verified.' : undefined">
             <a v-if="summary.bugs > 0 && bugUrl" :href="bugUrl" target="_blank" rel="noopener noreferrer"
               :aria-label="summary.bugJql ? 'Open Jira advanced search (opens in a new tab)' : `Open ${formatCount(summary.bugs)} verified Jira issues (opens in a new tab)`"
-              class="text-white underline underline-offset-2 hover:decoration-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white">{{ formatCount(summary.bugs) }}</a>
+              class="text-primary-700 underline underline-offset-2 hover:decoration-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:text-primary-300">{{ formatCount(summary.bugs) }}</a>
             <template v-else>{{ formatCount(summary.bugs) }}</template>
           </dd>
-          <dd v-if="summary.bugs == null || !summary.bugsIncomplete" class="text-xs">{{ summary.bugs == null ? 'Count unavailable' : 'Unique Jira issues' }}</dd>
+          <dd v-if="summary.bugs == null || !summary.bugsIncomplete" class="text-xs text-gray-600 dark:text-gray-300">{{ summary.bugs == null ? 'Count unavailable' : 'Unique Jira issues' }}</dd>
         </div>
       </dl>
     </div>
 
-    <details v-if="bugUrl && summary.bugJql" class="px-4 pb-4 text-sm text-gray-700 dark:text-gray-200 sm:px-5">
+    <details v-if="bugUrl && summary.bugJql" class="px-4 pb-4 text-sm text-gray-700 dark:text-gray-300 sm:px-5">
       <summary class="cursor-pointer font-medium">Show Jira query</summary>
       <label class="mt-2 block">Copy this query into Jira’s advanced search.
         <textarea readonly :value="summary.bugJql" rows="3" class="mt-1 block w-full rounded border border-gray-300 bg-transparent p-2 font-mono text-xs dark:border-gray-600" @focus="$event.target.select()" />
@@ -70,7 +87,7 @@
 
 <script setup>
 import { computed } from 'vue'
-import { Layers, GitBranch, ListChecks, Bug } from 'lucide-vue-next'
+import OutcomeDonut from './OutcomeDonut.vue'
 import { safeExternalUrl } from '../utils/external-url'
 
 const props = defineProps({ summary: { type: Object, required: true }, showBugSearch: { type: Boolean, default: true } })
@@ -78,56 +95,81 @@ const bugUrl = computed(() => props.showBugSearch ? safeExternalUrl(props.summar
 
 const formatter = new Intl.NumberFormat('en-US')
 const formatCount = value => value == null ? '—' : formatter.format(value)
-const contextMetrics = [
-  { key: 'suiteRuns', label: 'Test suite runs', icon: Layers },
-  { key: 'workflows', label: 'Workflow executions', icon: GitBranch }
-]
+const neutralCardClass = 'bg-gray-50 text-gray-900 dark:bg-gray-900/45 dark:text-gray-100'
 const outcomes = [
-  { key: 'passed', label: 'Passed', background: 'bg-emerald-700', barColor: 'bg-emerald-500' },
-  { key: 'failed', label: 'Failed', background: 'bg-red-700', barColor: 'bg-red-500' },
-  { key: 'skipped', label: 'Skipped', background: 'bg-yellow-800', barColor: 'bg-yellow-500' }
+  { key: 'passed', label: 'Passed', color: '#15803d' },
+  { key: 'failed', label: 'Failed', color: '#b91c1c' },
+  { key: 'skipped', label: 'Skipped', color: '#a16207' }
 ]
-const outcomeNotice = computed(() => {
-  const { tasks, passed, failed, skipped } = props.summary
-  if (![tasks, passed, failed, skipped].every(value => Number.isSafeInteger(value) && value >= 0)) return 'Some task counts are unavailable.'
-  if (passed + failed + skipped !== tasks) return 'Task outcomes do not add up to Total tasks.'
-  return tasks === 0 ? 'No tasks recorded' : ''
+const taskMetrics = [{ key: 'tasks', label: 'Total tasks', color: '#334155' }, ...outcomes]
+const workflowMetrics = [
+  ...outcomes,
+  { key: 'errors', label: 'Execution errors', color: '#9f1239' },
+  { key: 'unknown', label: 'Unknown verdict', color: '#64748b' },
+]
+const taskOutcomes = computed(() => outcomes.map(outcome => ({ ...outcome, count: props.summary[outcome.key] })))
+const workflowOutcomes = computed(() => workflowMetrics.map(outcome => ({ ...outcome, count: props.summary.workflowOutcomes?.[outcome.key] })))
+const visibleWorkflowOutcomes = computed(() => workflowOutcomes.value.filter((outcome, index) => index < outcomes.length || outcome.count > 0))
+const workflowChartLabel = computed(() => {
+  const breakdown = visibleWorkflowOutcomes.value.map(outcome => `${outcome.label} ${formatCount(outcome.count)}`).join(', ')
+  return `${formatCount(props.summary.workflows)} recorded workflow executions. ${breakdown}.`
 })
-const hasDistribution = computed(() => !outcomeNotice.value)
-const passRate = computed(() => {
-  const { passed, tasks } = props.summary
-  const rounded = Math.round(passed / tasks * 100)
-  if (rounded === 100 && passed < tasks) return '>99%'
-  if (rounded === 0 && passed > 0) return '<1%'
+const taskState = computed(() => distributionState(props.summary.tasks, taskOutcomes.value))
+const workflowState = computed(() => distributionState(props.summary.workflows, workflowOutcomes.value))
+const taskNotices = {
+  unavailable: 'Some task counts are unavailable.',
+  mismatch: 'Task outcomes do not add up to Total tasks.',
+  empty: 'No tasks recorded',
+}
+const workflowNotices = {
+  unavailable: 'Workflow outcome counts are unavailable.',
+  mismatch: 'Workflow outcomes do not add up to recorded executions.',
+  empty: 'No workflow executions recorded.',
+}
+
+function distributionState(total, entries) {
+  const counts = entries.map(entry => entry.count)
+  if (![total, ...counts].every(value => Number.isSafeInteger(value) && value >= 0)) return 'unavailable'
+  if (counts.reduce((sum, value) => sum + value, 0) !== total) return 'mismatch'
+  return total === 0 ? 'empty' : 'ready'
+}
+
+function formatPercent(count, total) {
+  const rounded = Math.round(count / total * 100)
+  if (rounded === 100 && count < total) return '>99%'
+  if (rounded === 0 && count > 0) return '<1%'
   return `${rounded}%`
-})
+}
 </script>
 
 <style scoped>
 .version-summary {
   container-type: inline-size;
 }
-@container (min-width: 40rem) {
-  .summary-body {
-    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+@container (min-width: 14rem) {
+  .summary-task-cards, .summary-context {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
-@container (max-width: 22rem) {
-  .summary-outcomes, .summary-context {
-    grid-template-columns: minmax(0, 1fr);
+@container (min-width: 29rem) {
+  .outcome-content {
+    grid-template-columns: minmax(0, 1fr) 7rem;
   }
-  .compact-count {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 0.25rem 0.5rem;
+}
+@container (min-width: 46rem) {
+  .summary-outcomes {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .compact-count > dd:first-of-type {
-    margin-top: 0;
-    text-align: right;
+  .summary-tasks {
+    border-top-width: 0;
+    border-inline-start-width: 1px;
+    padding-block-start: 0;
+    padding-inline-start: 1rem;
   }
-  .compact-count > dd + dd {
-    grid-column: 1 / -1;
+}
+@container (min-width: 64rem) {
+  .summary-task-cards {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 </style>

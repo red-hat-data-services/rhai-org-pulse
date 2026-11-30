@@ -24,6 +24,7 @@ const display = computed(() => {
 const MAP = {
   PASS: 'bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300',
   FAIL: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300',
+  ERROR: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300',
   SKIP: 'bg-orange-100 text-orange-800 dark:bg-orange-900/40 dark:text-orange-300',
   // bug categories
   PRODUCT_BUG: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300',

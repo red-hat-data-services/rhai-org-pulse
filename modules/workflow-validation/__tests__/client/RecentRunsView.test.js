@@ -616,10 +616,10 @@ describe('Recent Runs', () => {
     const workflows = row => row.findAll('td')[5]
     expect(suiteRun.get('[data-testid="run-kind"]').text()).toBe('Suite run')
     expect(workflows(suiteRun).text()).toBe('2 / 3')
-    expect(workflows(suiteRun).attributes('title')).toBe('Did not run: Fraud Detection Workflow Validation Spec')
+    expect(workflows(suiteRun).attributes('title')).toBe('No result recorded for Fraud Detection Workflow Validation Spec')
     expect(withoutIds.get('[data-testid="run-kind"]').text()).toBe('Suite run')
     expect(workflows(withoutIds).text()).toBe('— / 3')
-    expect(workflows(withoutIds).attributes('title')).toContain('cannot be counted')
+    expect(workflows(withoutIds).attributes('title')).toBe('Suite coverage is unavailable for this run.')
     // An ad hoc run keeps every result; it only has no expected count.
     expect(adHoc.get('[data-testid="run-kind"]').text()).toBe('Ad hoc')
     expect(adHoc.findAll('td').slice(5).map(cell => cell.text())).toEqual(['1', '4', '4', '0', '0', '0'])
@@ -628,7 +628,7 @@ describe('Recent Runs', () => {
     await button('Refresh').trigger('click')
     await flushPromises()
     expect(workflows(wrapper.get('tbody tr')).text()).toBe('3 / 3')
-    expect(workflows(wrapper.get('tbody tr')).attributes('title')).toBe('Every expected workflow ran.')
+    expect(workflows(wrapper.get('tbody tr')).attributes('title')).toBe('Every planned workflow has a recorded result.')
     // Expected workflows that could not be read leave the plain count.
     apiRequest.mockResolvedValue(page([{ ...suiteRuns.rows[0], suiteName: null, workflowsExpected: null, workflowsRan: null, workflowsMissing: null }]))
     await button('Refresh').trigger('click')

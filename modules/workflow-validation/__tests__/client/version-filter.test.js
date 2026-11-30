@@ -10,6 +10,7 @@ import {
   formatBuildId,
   formatSuiteName,
   highestNumberedVersion,
+  recordedTestOutcome,
   resetFilters,
   useWorkflowValidation
 } from '../../client/composables/useWorkflowValidation'
@@ -74,6 +75,17 @@ describe('workflow-validation default version filter', () => {
       { verdict: 'FAIL', productBugs: [{ category: 'PRODUCT_BUG', bug_key: 'RHOAIENG-1' }] },
       { verdict: 'FAIL', productBugs: [] }
     ])).toEqual({ pass: 1, fail: 1, skip: 1 })
+  })
+
+  it('uses recorded verdicts independently of Jira and preserves explicit skips', () => {
+    expect(recordedTestOutcome({ verdict: 'ERROR', passed: true })).toBe('ERROR')
+    expect(recordedTestOutcome({ verdict: ' skipped ', passed: false })).toBe('SKIP')
+    expect(recordedTestOutcome({ passed: false })).toBe('FAIL')
+    expect(recordedTestOutcome({ passed: true })).toBe('PASS')
+    expect(recordedTestOutcome({})).toBe('UNKNOWN')
+    expect(displayedOutcomeCounts([
+      { verdict: 'PASS' }, { verdict: 'FAIL' }, { verdict: 'ERROR' }, { verdict: 'SKIP' }, {}
+    ], recordedTestOutcome)).toEqual({ pass: 1, fail: 2, skip: 1 })
   })
 
   it('selects the highest numbered version before filtered data is requested', async () => {
