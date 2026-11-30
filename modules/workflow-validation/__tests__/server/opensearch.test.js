@@ -463,6 +463,38 @@ describe('workflow-validation live schema routes', () => {
     await routes['/bugs'].at(-1)({ query: { verdict: 'FAIL' } }, makeResponse())
   })
 
+  it('filters Jira by the linked execution version when findings store a shorter version', async () => {
+    const query = { version: '3.7.0-ea.1' }
+    const execution = { invocation_id: 'ea-run', workflow: 'workflow-a', execution_id: 'ea-execution', rhoai_version: query.version }
+    const finding = { run_id: 'ea-run', workflow: 'different-title', impacted_workflows: ['workflow-a'],
+      rhoai_version: '3.7', bug_key: 'RHAI-1' }
+    const requests = []
+    vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+      const body = JSON.parse(options.body)
+      requests.push(body.query)
+      const hits = url.includes(`/${RUNS_INDEX}/`) ? [{ _source: execution }] : [{ _source: finding, _id: 'finding' }]
+      return jsonResponse({ hits: { hits, total: { value: hits.length } } })
+    }))
+    const routes = register()
+    const issues = makeResponse()
+    await routes['/bugs'].at(-1)({ query }, issues)
+
+    expect(requests[0].bool.filter).toContainEqual({ term: { rhoai_version: query.version } })
+    expect(JSON.stringify(requests[1])).not.toContain('rhoai_version')
+    expect(requests[1].bool.filter).toContainEqual({ bool: { should: [{ bool: {
+      filter: [{ terms: { run_id: ['ea-run'] } }],
+      should: [{ term: { workflow: 'workflow-a' } }, { term: { impacted_workflows: 'workflow-a' } }],
+      minimum_should_match: 1
+    } }], minimum_should_match: 1 } })
+    expect(requests[2].bool.filter).toContainEqual({ term: { rhoai_version: query.version } })
+    expect(issues.body.bugs).toMatchObject([{ bug_key: 'RHAI-1', rhoai_version: '3.7', execution_id: 'ea-execution',
+      execution_rhoai_version: query.version }])
+
+    await routes['/bugs/open-priority'].at(-1)({ query }, makeResponse())
+    expect(JSON.stringify(requests[3])).not.toContain('rhoai_version')
+    expect(requests[4].bool.filter).toContainEqual({ bool: { filter: [{ term: { rhoai_version: query.version } }] } })
+  })
+
   it('compares execution results for each test across two exact test runs', async () => {
     const bugQueries = []
     vi.stubGlobal('fetch', vi.fn((url, options) => {
@@ -908,19 +940,19 @@ describe('workflow-validation live schema routes', () => {
     const read = query => route({ query: { pageSize: '20', ...query } }, makeResponse())
     await read({})
     await read({ version: '3.6' })
-    expect(fetch).toHaveBeenCalledTimes(1)
-    await read({ refresh: 'true' })
     expect(fetch).toHaveBeenCalledTimes(2)
+    await read({ refresh: 'true' })
+    expect(fetch).toHaveBeenCalledTimes(4)
     now += 10_001
     await read({})
-    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(fetch).toHaveBeenCalledTimes(6)
     process.env.WORKFLOW_VALIDATION_OPENSEARCH_URL = 'https://changed.example'
     await read({})
-    expect(fetch).toHaveBeenCalledTimes(4)
+    expect(fetch).toHaveBeenCalledTimes(8)
     expect(fetch.mock.lastCall[0]).toMatch(/^https:\/\/changed.example\//)
     await route({ query: { includeBugs: 'false' } }, makeResponse())
     await route({ query: { includeBugs: 'false' } }, makeResponse())
-    expect(fetch).toHaveBeenCalledTimes(6) // Legacy callers remain uncached.
+    expect(fetch).toHaveBeenCalledTimes(10) // Legacy callers remain uncached.
   })
 
   it('keeps newer refresh results cached when an older scan finishes later', async () => {
@@ -963,7 +995,7 @@ describe('workflow-validation live schema routes', () => {
     expect(response.listenerCount('close')).toBe(0)
     const connected = makeResponse()
     await route({ query: { pageSize: '20' } }, connected)
-    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(fetch).toHaveBeenCalledTimes(3)
     expect(connected.body.total).toBe(0)
   })
 
@@ -982,7 +1014,7 @@ describe('workflow-validation live schema routes', () => {
     expect(failed.statusCode).toBe(503)
     const retry = makeResponse()
     await route({ query: { pageSize: '20' } }, retry)
-    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(fetch).toHaveBeenCalledTimes(3)
     expect(retry.body.total).toBe(0)
   })
 

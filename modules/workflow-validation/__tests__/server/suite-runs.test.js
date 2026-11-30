@@ -47,9 +47,9 @@ describe('Suite runs: marking announced runs', () => {
     const rows = [row('announced'), row('same-label-no-announcement'), row('announced', 'other_suite')]
     expect(await markSuiteRuns(rows, search)).toEqual([
       { ...rows[0], suiteRun: true }, { ...rows[1], suiteRun: false }, { ...rows[2], suiteRun: false }])
-    // The scan reads identities only: no expected workflows and no executions.
+    // The scan reads identities and announcement times.
     expect(requests).toHaveLength(1)
-    expect(requests[0].body._source).toEqual(['telemetry_suite', 'invocation_id'])
+    expect(requests[0].body._source).toEqual(['telemetry_suite', 'invocation_id', 'announced_at'])
   })
 
   it('treats a missing announcement index as no suite runs', async () => {
@@ -210,7 +210,11 @@ describe('Suite runs through the routes', () => {
       if (body.aggs?.suite_runs?.aggs?.workflow_ids) return json({ aggregations: { suite_runs: { buckets: [ranBucket('run-a', ids([1, 1]))] } } })
       if (body.aggs?.suite_runs) return json({ aggregations: { suite_runs: { buckets: ['run-a', 'run-b'].map(invocation => ({
         key: { suite: 'release_gate', invocation }, doc_count: 2, latest: hits([executions[0]]) })) } } })
-      if (url.includes(`/${RUNS_INDEX}/`)) return json({ hits: { hits: executions.map((_source, index) => ({ _id: `execution-${index}`, _source })) } })
+      if (url.includes(`/${RUNS_INDEX}/`)) {
+        const invocation = body.query.bool.filter?.find(filter => filter.term?.invocation_id)?.term.invocation_id
+        const matching = invocation ? executions.filter(doc => doc.invocation_id === invocation) : executions
+        return json({ hits: { hits: matching.map((_source, index) => ({ _id: `execution-${index}`, _source })) } })
+      }
       throw new Error(`Unexpected test request: ${url}`)
     }))
     const routes = {}
@@ -265,5 +269,23 @@ describe('Suite runs through the routes', () => {
     const unknown = await setup({ announcementStatus: 500 }).get('/test-suites/:suite/:invocationId', detail)
     expect(unknown.statusCode).toBe(200)
     expect(unknown.body).not.toHaveProperty('suiteRun')
+  })
+
+  it('lists an announced run with zero records and opens its detail', async () => {
+    const announcedAt = '2026-11-26T12:00:00Z'
+    const { get } = setup({ announcements: [announcement('zero-records', { announced_at: announcedAt })] })
+    const query = { pageSize: '1', includeSummary: 'true', dateFrom: '2026-11-26', dateTo: '2026-11-26' }
+    const first = await get('/test-suites', { query })
+    expect(first.body).toMatchObject({ total: 1, rows: [{ invocationId: 'zero-records', suiteRun: true, hasExecutions: false,
+      timestamp: null, announcedAt, workflowsExpected: 30, workflowsRan: 0, workflows: 0, skipped: 0 }],
+      summary: { workflows: 0, workflowCoverage: { planned: 30, recorded: 0, missing: 30, suiteRuns: 1, verifiedRuns: 1 } } })
+    expect(first.body.rows[0].workflowsMissing).toHaveLength(30)
+    expect((await get('/test-suites', { query: { ...query, versions: '3.6' } })).body.total).toBe(0)
+    const noRecords = await get('/test-suites/:suite/:invocationId', { ...detail,
+      params: { ...detail.params, invocationId: 'zero-records' } })
+    expect(noRecords.statusCode).toBe(200)
+    expect(noRecords.body).toMatchObject({ timestamp: null, announcedAt, workflowsExpected: 30, workflowsRan: 0,
+      hasExecutions: false, summary: { tests: 0, passRate: null }, tests: [] })
+    expect(noRecords.body.workflowsMissing).toHaveLength(30)
   })
 })

@@ -93,6 +93,31 @@ describe('Version summary panel', () => {
     wrapper.unmount()
   })
 
+  it('shows missing results beside recorded outcomes without changing the workflow donut', () => {
+    const summary = { ...props.summary, workflowOutcomes: { passed: 6, failed: 4, skipped: 0, errors: 0, unknown: 0 },
+      workflowCoverage: { missing: 8, unavailableRuns: 0 } }
+    const wrapper = mount(VersionSummaryPanel, { props: { summary } })
+    const coverage = wrapper.get('[data-testid="summary-workflow-missing"]')
+    expect(coverage.get('dt').text()).toBe('No recorded results')
+    expect(coverage.findAll('dd').map(count => count.text())).toEqual(['8'])
+    expect(wrapper.get('[aria-label="Recorded workflow outcomes"]').findAll('dt').map(label => label.text())).toEqual(['Passed', 'Failed', 'Skipped'])
+    expect(wrapper.get('[aria-label="Recorded workflow outcomes"]').findAll('dd').at(-1).findAll('span').map(value => value.text())).toEqual(['0', '0%'])
+    expect(wrapper.get('[role="img"]').text()).toBe('60% passed')
+    expect(wrapper.get('[data-testid="summary-skipped"] dd').text()).toBe('6')
+    wrapper.unmount()
+  })
+
+  it.each([
+    [undefined, ['—', 'Suite coverage is unavailable.']],
+    [{ missing: null, unavailableRuns: 1 }, ['—', 'Suite coverage is unavailable for 1 run.']],
+    [{ missing: 0, unavailableRuns: 0 }, ['0']],
+    [{ missing: 8, unavailableRuns: 2 }, ['8 confirmed', 'Suite coverage is unavailable for 2 runs.']]
+  ])('shows only verified coverage from %j', (workflowCoverage, expected) => {
+    const wrapper = mount(VersionSummaryPanel, { props: { summary: { ...props.summary, workflowCoverage } } })
+    expect(wrapper.get('[data-testid="summary-workflow-missing"]').findAll('dd').map(count => count.text())).toEqual(expected)
+    wrapper.unmount()
+  })
+
   it.each([[999, '>99%'], [1, '<1%'], [1000, '100%'], [0, '0%']])('shows %i of 1000 accurately as %s', (passed, rate) => {
     const wrapper = mount(VersionSummaryPanel, { props: { summary: { ...props.summary, tasks: 1000, passed, failed: 1000 - passed, skipped: 0 } } })
     expect(wrapper.text()).toContain(`${rate} passed`)

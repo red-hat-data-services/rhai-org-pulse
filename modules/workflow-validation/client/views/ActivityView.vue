@@ -7,7 +7,7 @@
       </p>
     </div>
 
-    <JiraFilterBar v-model:ready="filtersReady" v-model:filters="filters" @change="reload" />
+    <JiraFilterBar :key="filterRevision" v-model:ready="filtersReady" v-model:filters="filters" @change="reload" />
     <OpenPriorityBugsPanel v-if="filtersReady" :summary="openPriority" :loading="priorityLoading" @refresh="loadPriority(true)" />
 
     <div v-if="filtersReady && unreachable" class="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-xl p-10 text-center">
@@ -72,19 +72,24 @@ import { syncQueryParams, useWorkflowValidation } from '../composables/useWorkfl
 const { getBugs, getOpenPriorityBugs } = useWorkflowValidation()
 const nav = inject('moduleNav')
 const initialParams = nav?.params?.value || {}
-const hasDates = Boolean(initialParams.dateFrom || initialParams.dateTo)
-const filters = ref({
-  jiraScope: initialParams.jiraScope || (initialParams.testSuite ? 'suite' : initialParams.version ? 'release' : hasDates ? 'date' : 'all'),
-  jiraSuiteMode: initialParams.jiraSuiteMode || (hasDates && !initialParams.invocationId ? 'date' : 'run'),
-  version: initialParams.version || '',
-  testSuite: initialParams.testSuite || '',
-  invocationId: initialParams.invocationId || '',
-  workflow: initialParams.workflow || '',
-  q: initialParams.q || '',
-  datePreset: initialParams.datePreset || '90',
-  dateFrom: initialParams.dateFrom || '',
-  dateTo: initialParams.dateTo || ''
-})
+function filtersFromParams(params) {
+  const hasDates = Boolean(params.dateFrom || params.dateTo)
+  return {
+    jiraScope: params.jiraScope || (params.testSuite ? 'suite' : params.version ? 'release' : hasDates ? 'date' : 'all'),
+    jiraSuiteMode: params.jiraSuiteMode || (hasDates && !params.invocationId ? 'date' : 'run'),
+    version: params.version || '',
+    testSuite: params.testSuite || '',
+    invocationId: params.invocationId || '',
+    workflow: params.workflow || '',
+    q: params.q || '',
+    datePreset: params.datePreset || '90',
+    dateFrom: params.dateFrom || '',
+    dateTo: params.dateTo || ''
+  }
+}
+const filters = ref(filtersFromParams(initialParams))
+const filterRevision = ref(0)
+let writingParams = false
 
 const bugs = ref([])
 const distinct = ref(initialParams.distinct !== 'false')
@@ -130,7 +135,9 @@ async function load() {
     nextCursor.value = data.nextCursor
     Object.assign(kpis, data.kpis)
     byAction.value = data.byAction
-    syncQueryParams(nav, { ...applied, distinct: useDistinct ? '' : 'false' })
+    writingParams = true
+    try { syncQueryParams(nav, { ...applied, distinct: useDistinct ? '' : 'false' }) }
+    finally { writingParams = false }
   } catch (err) {
     if (request.signal.aborted) return
     if (err.status === 503 || err.data?.code === 'OS_UNREACHABLE') {
@@ -172,6 +179,13 @@ function abortRequests() {
 }
 watch(filtersReady, ready => {
   if (!ready) abortRequests()
+}, { flush: 'sync' })
+watch(() => nav?.params?.value, params => {
+  if (writingParams) return
+  filtersReady.value = false
+  filters.value = filtersFromParams(params || {})
+  distinct.value = params?.distinct !== 'false'
+  filterRevision.value += 1
 }, { flush: 'sync' })
 onBeforeUnmount(abortRequests)
 </script>

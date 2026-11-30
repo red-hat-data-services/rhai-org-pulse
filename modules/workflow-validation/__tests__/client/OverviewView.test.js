@@ -369,12 +369,11 @@ describe('Dashboard navigation from Recent Runs', () => {
     await flushPromises()
     const coverage = wrapper.get('section[aria-label="Suite coverage"]')
     const summary = wrapper.get('section[aria-labelledby="recorded-workflows-heading"]')
-    expect(coverage.text()).toContain('Suite run: release-gate')
-    expect(coverage.text()).toContain('Their execution outcomes are unknown.')
-    expect(coverage.text()).toContain('2 workflows without a recorded result')
-    expect(summary.text()).toContain('28 of 30 planned workflows recorded')
-    expect(summary.findAll('dt').map(item => item.text())).toEqual(['Passed', 'Failed', 'No recorded results'])
-    expect(summary.findAll('dd').at(-1).text()).toBe('2')
+    expect(coverage.text()).toContain('28 of 30 planned workflows recorded')
+    expect(coverage.get('dt').text()).toBe('No recorded results')
+    expect(coverage.get('dd').text()).toBe('2')
+    expect(summary.text()).toContain('5 executions recorded')
+    expect(summary.findAll('dt').map(item => item.text())).toEqual(['Passed', 'Failed'])
     expect(summary.text()).toContain('0 of 5 recorded results')
     expect(coverage.findAll('li').map(item => item.findAll('p').map(text => text.text()))).toEqual([
       ['Fraud Detection', 'documentation-fraud-detection'], ['demos-pipelines']

@@ -10,9 +10,10 @@
         <div class="min-w-0">
           <h4 class="text-sm font-semibold text-gray-900 dark:text-gray-100">Workflow outcomes</h4>
           <dl data-testid="summary-workflows" class="mt-0.5 flex flex-wrap items-baseline gap-x-1.5 text-xs text-gray-600 dark:text-gray-300">
-            <dt title="Includes repeat executions across matching runs.">Recorded workflows</dt>
+            <dt>Recorded workflows</dt>
             <dd class="font-semibold tabular-nums">{{ formatCount(summary.workflows) }}<span v-if="summary.workflows == null" class="sr-only"> Count unavailable</span></dd>
           </dl>
+          <p class="mt-0.5 text-xs text-gray-600 dark:text-gray-300">Counts each execution, including retries.</p>
           <div v-if="workflowState === 'ready'" class="outcome-content mt-2 grid items-center gap-3">
             <dl class="space-y-1 text-sm" aria-label="Recorded workflow outcomes">
               <div v-for="outcome in visibleWorkflowOutcomes" :key="outcome.key" class="flex flex-wrap items-baseline justify-between gap-x-3">
@@ -30,7 +31,6 @@
               :pass-rate="formatPercent(summary.workflowOutcomes.passed, summary.workflows)" />
           </div>
           <p v-else class="mt-2 text-sm text-gray-600 dark:text-gray-300">{{ workflowNotices[workflowState] }}</p>
-          <p class="mt-2 text-xs text-gray-600 dark:text-gray-300">See the Workflows column for recorded suite coverage.</p>
         </div>
 
         <div class="summary-tasks min-w-0 border-t border-gray-200 pt-3 dark:border-gray-700">
@@ -56,11 +56,32 @@
         </div>
       </div>
 
+      <section aria-labelledby="version-suite-coverage-heading" class="border-t border-gray-100 pt-2 dark:border-gray-700">
+        <h4 id="version-suite-coverage-heading" class="text-sm font-semibold text-gray-900 dark:text-gray-100">Suite coverage</h4>
+        <div class="mt-1 grid gap-1 text-sm text-gray-700 dark:text-gray-200">
+          <dl v-if="summary.workflowCoverage?.verifiedRuns > 0" class="flex flex-wrap items-baseline justify-between gap-x-3">
+            <dt>Planned workflows with a result</dt>
+            <dd class="font-semibold tabular-nums">{{ formatCount(summary.workflowCoverage.recorded) }} / {{ formatCount(summary.workflowCoverage.planned) }}</dd>
+          </dl>
+          <dl data-testid="summary-workflow-missing" class="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3">
+            <dt>No recorded results</dt>
+            <dd class="text-right tabular-nums">
+              <span class="font-semibold">{{ formatCount(summary.workflowCoverage?.missing) }}</span>
+              <span v-if="summary.workflowCoverage?.missing != null && summary.workflowCoverage.unavailableRuns > 0" class="ml-1.5 text-xs"> confirmed</span>
+            </dd>
+            <dd v-if="coverageNotice" class="col-span-2 text-xs text-gray-600 dark:text-gray-300">{{ coverageNotice }}</dd>
+          </dl>
+        </div>
+      </section>
+
       <dl aria-label="Run and Jira totals" class="summary-context grid gap-2">
         <div data-testid="summary-suiteRuns" class="min-w-0 rounded-lg px-2.5 py-2 text-center" :class="neutralCardClass">
-          <dt class="text-xs font-semibold">Test suite runs</dt>
+          <dt class="text-xs font-semibold">Runs</dt>
           <dd class="mt-0.5 text-lg font-bold leading-tight tabular-nums [overflow-wrap:anywhere]">{{ formatCount(summary.suiteRuns) }}</dd>
           <dd v-if="summary.suiteRuns == null" class="text-xs text-gray-600 dark:text-gray-300">Count unavailable</dd>
+          <dd v-else-if="summary.workflowCoverage?.suiteRuns != null" class="text-xs text-gray-600 dark:text-gray-300">
+            {{ formatCount(summary.workflowCoverage.suiteRuns) }} {{ summary.workflowCoverage.suiteRuns === 1 ? 'suite run' : 'suite runs' }}
+          </dd>
         </div>
         <div data-testid="summary-bugs" class="min-w-0 rounded-lg px-2.5 py-2 text-center" :class="neutralCardClass">
           <dt class="text-xs font-semibold">Total bugs</dt>
@@ -109,13 +130,22 @@ const workflowMetrics = [
 ]
 const taskOutcomes = computed(() => outcomes.map(outcome => ({ ...outcome, count: props.summary[outcome.key] })))
 const workflowOutcomes = computed(() => workflowMetrics.map(outcome => ({ ...outcome, count: props.summary.workflowOutcomes?.[outcome.key] })))
-const visibleWorkflowOutcomes = computed(() => workflowOutcomes.value.filter((outcome, index) => index < outcomes.length || outcome.count > 0))
+const visibleWorkflowOutcomes = computed(() => workflowOutcomes.value.filter((outcome, index) =>
+  index < outcomes.length || outcome.count > 0))
 const workflowChartLabel = computed(() => {
   const breakdown = visibleWorkflowOutcomes.value.map(outcome => `${outcome.label} ${formatCount(outcome.count)}`).join(', ')
   return `${formatCount(props.summary.workflows)} recorded workflow executions. ${breakdown}.`
 })
 const taskState = computed(() => distributionState(props.summary.tasks, taskOutcomes.value))
 const workflowState = computed(() => distributionState(props.summary.workflows, workflowOutcomes.value))
+const coverageNotice = computed(() => {
+  const coverage = props.summary.workflowCoverage
+  if (!coverage) return 'Suite coverage is unavailable.'
+  const { unavailableRuns } = coverage
+  if (coverage.suiteRuns === 0 && !unavailableRuns) return 'No suite plans match these filters.'
+  if (!unavailableRuns) return ''
+  return `Suite coverage is unavailable for ${formatCount(unavailableRuns)} ${unavailableRuns === 1 ? 'run' : 'runs'}.`
+})
 const taskNotices = {
   unavailable: 'Some task counts are unavailable.',
   mismatch: 'Task outcomes do not add up to Total tasks.',

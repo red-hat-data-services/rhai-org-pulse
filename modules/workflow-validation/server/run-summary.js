@@ -6,6 +6,8 @@ const VERDICT_OUTCOMES = new Map([
   ['PASS', 'passed'], ['FAIL', 'failed'], ['SKIP', 'skipped'], ['SKIPPED', 'skipped'], ['ERROR', 'errors']
 ]);
 const emptyWorkflowOutcomes = () => ({ passed: 0, failed: 0, skipped: 0, errors: 0, unknown: 0 });
+const emptyExecutionCounts = () => ({ workflows: 0, workflowOutcomes: emptyWorkflowOutcomes(),
+  tasks: 0, passed: 0, failed: 0, skipped: 0 });
 const isCount = value => Number.isSafeInteger(value) && value >= 0;
 const runKey = (suite, invocation) => JSON.stringify([suite, invocation]);
 const skippedStatuses = ['SKIP', 'SKIPPED'];
@@ -125,6 +127,32 @@ function sumWorkflowOutcomes(rows) {
   return totals;
 }
 
+/** Count missing results from verified suite coverage and track runs with unknown coverage. */
+function summarizeWorkflowCoverage(rows) {
+  let planned = 0;
+  let recorded = 0;
+  let missing = 0;
+  let unavailableRuns = 0;
+  let verifiedRuns = 0;
+  let suiteRuns = 0;
+  for (const row of rows) {
+    if (row.suiteRun === false) continue;
+    if (row.suiteRun === true) suiteRuns += 1;
+    if (row.suiteRun === true && isCount(row.workflowsExpected) && isCount(row.workflowsRan)
+      && Array.isArray(row.workflowsMissing) && row.workflowsExpected === row.workflowsRan + row.workflowsMissing.length) {
+      planned += row.workflowsExpected;
+      recorded += row.workflowsRan;
+      missing += row.workflowsMissing.length;
+      verifiedRuns += 1;
+    } else {
+      unavailableRuns += 1;
+    }
+  }
+  const unavailable = unavailableRuns > 0 && verifiedRuns === 0;
+  return { planned: unavailable ? null : planned, recorded: unavailable ? null : recorded,
+    missing: unavailable ? null : missing, suiteRuns, verifiedRuns, unavailableRuns };
+}
+
 /** Sum every selected suite run; count a Jira key once across the selection. */
 function summarizeRuns(rows, jiraHost, bugsIncomplete) {
   const sum = key => rows.every(row => isCount(row[key])) ? rows.reduce((total, row) => total + row[key], 0) : null;
@@ -139,9 +167,10 @@ function summarizeRuns(rows, jiraHost, bugsIncomplete) {
     bugUrl = url.href;
   }
   return { suiteRuns: rows.length, workflows: sum('workflows'), workflowOutcomes: sumWorkflowOutcomes(rows),
+    workflowCoverage: summarizeWorkflowCoverage(rows),
     ...Object.fromEntries(Object.keys(TASK_FIELDS).map(key => [key, sum(key)])),
     bugs: bugsIncomplete && !keys.length ? null : keys.length,
     ...(bugsIncomplete ? { bugsIncomplete: true } : {}), ...(bugUrl ? { bugUrl } : {}), ...(bugJql ? { bugJql } : {}) };
 }
 
-module.exports = { taskAggregations, workflowVerdictAggregation, recoverSkipped, groupCounts, summarizeRuns };
+module.exports = { taskAggregations, workflowVerdictAggregation, recoverSkipped, groupCounts, emptyExecutionCounts, summarizeRuns };
