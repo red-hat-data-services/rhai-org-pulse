@@ -12,6 +12,7 @@ describe('Version summary panel', () => {
     expect(wrapper.get('[data-testid="summary-tasks"] dt').text()).toBe('Total tasks')
     expect(wrapper.get('[aria-label="Task outcomes"]').findAll('dd').map(count => count.text())).toEqual(['29', '19', '4', '6'])
     expect(wrapper.get('[data-testid="summary-suiteRuns"] dd').text()).toBe('1')
+    expect(wrapper.get('[data-testid="summary-workflows"] dt').text()).toBe('Recorded workflows')
     expect(wrapper.get('[data-testid="summary-workflows"] dd').text()).toBe('10')
     expect(wrapper.get('[role="img"]').attributes('aria-label')).toBe('19 passed, 4 failed, 6 skipped tasks')
     expect(wrapper.text()).toContain('66% passed')

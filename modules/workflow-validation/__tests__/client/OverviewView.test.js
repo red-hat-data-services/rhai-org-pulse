@@ -156,7 +156,7 @@ describe('Workflow Validation OverviewView', () => {
 
   it('counts recorded outcomes independently of Jira findings', () => {
     const text = wrapper.text()
-    const summary = wrapper.get('section[aria-labelledby="recorded-outcomes-heading"]')
+    const summary = wrapper.get('section[aria-labelledby="recorded-workflows-heading"]')
     expect(summary.get('[role="img"]').attributes('aria-label'))
       .toBe('5 recorded results. Passed 0, Failed 5, Skipped 0. Recorded pass rate 0%.')
     expect(summary.get('figcaption').text()).toContain('0 of 5 recorded results')
@@ -368,7 +368,7 @@ describe('Dashboard navigation from Recent Runs', () => {
     wrapper = mount(OverviewView, { global: { provide: { moduleNav: nav } } })
     await flushPromises()
     const coverage = wrapper.get('section[aria-label="Suite coverage"]')
-    const summary = wrapper.get('section[aria-labelledby="recorded-outcomes-heading"]')
+    const summary = wrapper.get('section[aria-labelledby="recorded-workflows-heading"]')
     expect(coverage.text()).toContain('Suite run: release-gate')
     expect(coverage.text()).toContain('Their execution outcomes are unknown.')
     expect(coverage.text()).toContain('2 workflows without a recorded result')
@@ -421,7 +421,7 @@ describe('Dashboard navigation from Recent Runs', () => {
     wrapper = mount(OverviewView, { global: { provide: { moduleNav: nav } } })
     await flushPromises()
     expect(wrapper.get('section[aria-label="Suite coverage"]').text()).toContain('Suite coverage is unavailable')
-    expect(wrapper.get('section[aria-labelledby="recorded-outcomes-heading"]').text()).toContain('0 of 5 recorded results')
+    expect(wrapper.get('section[aria-labelledby="recorded-workflows-heading"]').text()).toContain('0 of 5 recorded results')
   })
 
   it.each([
@@ -434,9 +434,9 @@ describe('Dashboard navigation from Recent Runs', () => {
     try {
       wrapper = mount(OverviewView, { global: { provide: { moduleNav: nav } } })
       expect(wrapper.get('[role="status"]').text()).toBe('Loading selected run…')
-      expect(wrapper.find('section[aria-labelledby="recorded-outcomes-heading"]').exists()).toBe(false)
+      expect(wrapper.find('section[aria-labelledby="recorded-workflows-heading"]').exists()).toBe(false)
       await flushPromises()
-      const summary = wrapper.get('section[aria-labelledby="recorded-outcomes-heading"]')
+      const summary = wrapper.get('section[aria-labelledby="recorded-workflows-heading"]')
       expect(summary.text()).toContain(notice)
       expect(summary.find('[role="img"]').exists()).toBe(false)
     } finally {
@@ -452,7 +452,7 @@ describe('Dashboard navigation from Recent Runs', () => {
     try {
       wrapper = mount(OverviewView, { global: { provide: { moduleNav: nav } } })
       await flushPromises()
-      const summary = wrapper.get('section[aria-labelledby="recorded-outcomes-heading"]')
+      const summary = wrapper.get('section[aria-labelledby="recorded-workflows-heading"]')
       expect(summary.get('[role="img"]').attributes('aria-label'))
         .toBe('4 recorded results. Passed 1, Failed 1, Skipped 1, Unknown verdict 1. Recorded pass rate 25%.')
       expect(summary.get('figcaption').text()).toContain('1 of 4 recorded results')

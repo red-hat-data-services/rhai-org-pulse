@@ -193,7 +193,7 @@ Important rules:
   execution detail and workflow history views.
 - The run overview and execution detail show recorded verdicts. The Failed count includes
   `FAIL` and `ERROR`. Skipped counts explicit skips. Jira findings appear
-  beside the verdict. The Overview doughnut shows the outcomes of recorded
+  beside the verdict. The Recorded workflows doughnut shows the outcomes of recorded
   executions, including records with unknown verdicts. Its pass rate divides
   passed results by all recorded results. The chart header shows how many
   planned workflows have a recorded result when coverage is available.
@@ -202,8 +202,9 @@ Important rules:
   issue panels each appear when they have linked issues to show.
 - No-issue table cells show an em dash. Keyboard focus and hover explain that
   no Jira-linked issue was recorded.
-- Jira defaults to one exact test-suite run and can switch explicitly to all
-  visible Jira-linked issues for a RHOAI release, a date range, or all recorded time.
+- Jira opens in All Issues with All versions selected. The RHOAI Version
+  filter scopes both the issue list and the open priority bugs panel. View By
+  also supports test suites, individual runs, releases, and date ranges.
 - The Jira issue list shows one row per Jira key by default, using the latest
   matching occurrence as its representative and showing the number of matching
   occurrences. The checkbox switches to every occurrence; its state is shareable

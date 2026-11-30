@@ -10,7 +10,7 @@
         <div class="min-w-0">
           <h4 class="text-sm font-semibold text-gray-900 dark:text-gray-100">Workflow outcomes</h4>
           <dl data-testid="summary-workflows" class="mt-0.5 flex flex-wrap items-baseline gap-x-1.5 text-xs text-gray-600 dark:text-gray-300">
-            <dt>Recorded executions</dt>
+            <dt title="Includes repeat executions across matching runs.">Recorded workflows</dt>
             <dd class="font-semibold tabular-nums">{{ formatCount(summary.workflows) }}<span v-if="summary.workflows == null" class="sr-only"> Count unavailable</span></dd>
           </dl>
           <div v-if="workflowState === 'ready'" class="outcome-content mt-2 grid items-center gap-3">

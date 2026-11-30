@@ -3,10 +3,10 @@
     <fieldset aria-label="Jira filters" :disabled="!initialized" class="grid min-w-0 grid-cols-2 items-end gap-3 sm:flex sm:flex-wrap">
       <label :class="labelClass">View By
         <select v-model="filters.jiraScope" aria-label="View By" :class="inputClass" @change="changeScope">
+          <option value="all">All Issues</option>
           <option value="suite">Test Suite</option>
           <option value="release">RHOAI Release</option>
           <option value="date">Date Range</option>
-          <option value="all">All Issues</option>
         </select>
       </label>
 
@@ -29,8 +29,9 @@
         </label>
       </template>
 
-      <label v-if="filters.jiraScope === 'release'" :class="labelClass">RHOAI Version
+      <label v-if="filters.jiraScope === 'all' || filters.jiraScope === 'release'" :class="labelClass">RHOAI Version
         <select v-model="filters.version" aria-label="RHOAI Version" :class="inputClass" @change="emitChange">
+          <option v-if="filters.jiraScope === 'all'" value="">All versions</option>
           <option v-for="version in options.versions" :key="version.value" :value="version.value">{{ version.value }}</option>
         </select>
       </label>
@@ -79,6 +80,7 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { Search as SearchIcon } from 'lucide-vue-next'
 import { defaultDateRange, filters, formatDate, formatSuiteName, highestNumberedVersion, useWorkflowValidation } from '../composables/useWorkflowValidation'
 
+const props = defineProps({ initialVersion: { type: String, default: '' } })
 const emit = defineEmits(['change'])
 const ready = defineModel('ready', { type: Boolean, default: false })
 const { getFilters, getTestSuite, getTestSuites, getWorkflows } = useWorkflowValidation()
@@ -223,18 +225,13 @@ async function initialize() {
       filters.dateFrom = ''
       filters.dateTo = ''
     }
-  } else if (filters.jiraScope === 'release') {
-    filters.testSuite = ''
-    filters.invocationId = ''
-    filters.dateFrom = ''
-    filters.dateTo = ''
-    if (!filters.version) filters.version = highestNumberedVersion(options.value.versions) || ''
   } else if (filters.jiraScope === 'date') {
     filters.version = ''
     filters.testSuite = ''
     filters.invocationId = ''
-  } else if (filters.jiraScope === 'all') {
-    filters.version = ''
+  } else {
+    filters.version = props.initialVersion || (filters.jiraScope === 'release'
+      ? highestNumberedVersion(options.value.versions) || '' : '')
     filters.testSuite = ''
     filters.invocationId = ''
     filters.dateFrom = ''

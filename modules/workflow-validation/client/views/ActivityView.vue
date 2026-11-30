@@ -7,7 +7,7 @@
       </p>
     </div>
 
-    <JiraFilterBar v-model:ready="filtersReady" @change="reload" />
+    <JiraFilterBar v-model:ready="filtersReady" :initial-version="initialParams.version" @change="reload" />
     <OpenPriorityBugsPanel v-if="filtersReady" :summary="openPriority" :loading="priorityLoading" @refresh="loadPriority(true)" />
 
     <div v-if="filtersReady && unreachable" class="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-xl p-10 text-center">
@@ -73,9 +73,9 @@ const { getBugs, getOpenPriorityBugs } = useWorkflowValidation()
 const nav = inject('moduleNav')
 const FILTER_KEYS = ['jiraScope', 'jiraSuiteMode', 'version', 'testSuite', 'invocationId', 'workflow', 'q', 'datePreset', 'dateFrom', 'dateTo']
 const initialParams = nav?.params?.value || {}
-hydrateFilters(initialParams, FILTER_KEYS)
+hydrateFilters({ workflow: '', q: '', ...initialParams }, FILTER_KEYS)
 if (!initialParams.jiraScope) {
-  filters.jiraScope = initialParams.testSuite ? 'suite' : initialParams.version ? 'release' : initialParams.dateFrom || initialParams.dateTo ? 'date' : 'suite'
+  filters.jiraScope = initialParams.testSuite ? 'suite' : initialParams.version ? 'release' : initialParams.dateFrom || initialParams.dateTo ? 'date' : 'all'
 }
 if (!initialParams.jiraSuiteMode && filters.jiraScope === 'suite') {
   filters.jiraSuiteMode = initialParams.invocationId ? 'run' : initialParams.dateFrom || initialParams.dateTo ? 'date' : 'run'

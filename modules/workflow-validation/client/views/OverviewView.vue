@@ -35,9 +35,9 @@
 
     <template v-else-if="hasLoaded">
       <div class="mb-6 grid gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-        <section aria-labelledby="recorded-outcomes-heading" class="rounded-xl border border-gray-100 bg-white p-5 shadow-sm dark:border-gray-700/60 dark:bg-gray-800 sm:p-6">
+        <section aria-labelledby="recorded-workflows-heading" class="rounded-xl border border-gray-100 bg-white p-5 shadow-sm dark:border-gray-700/60 dark:bg-gray-800 sm:p-6">
           <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-            <h3 id="recorded-outcomes-heading" class="text-base font-semibold text-gray-900 dark:text-gray-100">Recorded outcomes</h3>
+            <h3 id="recorded-workflows-heading" class="text-base font-semibold text-gray-900 dark:text-gray-100">Recorded workflows</h3>
             <p v-if="workflowsWithoutResult != null" class="text-sm text-gray-600 dark:text-gray-300">
               <strong class="whitespace-nowrap font-semibold tabular-nums text-gray-900 dark:text-gray-100">{{ selectedSuiteExecution.workflowsRan }} of {{ plannedWorkflows }}</strong> planned workflows recorded
             </p>

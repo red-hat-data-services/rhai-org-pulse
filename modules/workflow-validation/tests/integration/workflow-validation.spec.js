@@ -395,7 +395,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(page).toHaveURL(/workflow-validation\/overview.*invocationId=synthetic-suite-run/)
     const coverage = page.getByRole('region', { name: 'Suite coverage', exact: true })
     await expect(coverage).toContainText('Suite run: release-gate')
-    await expect(page.getByRole('region', { name: 'Recorded outcomes', exact: true }))
+    await expect(page.getByRole('region', { name: 'Recorded workflows', exact: true }))
       .toContainText('2 of 3 planned workflows recorded')
     const missing = coverage.getByRole('list', { name: 'Workflows with no result recorded', exact: true }).getByRole('listitem')
     await expect(missing).toHaveCount(1)
@@ -995,7 +995,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await page.emulateMedia({ colorScheme: 'dark' })
     await page.goto(`/#/workflow-validation/overview?exactRun=1&testSuite=${suite}&invocationId=${invocationId}`)
 
-    const outcomePanel = page.getByRole('region', { name: 'Recorded outcomes', exact: true })
+    const outcomePanel = page.getByRole('region', { name: 'Recorded workflows', exact: true })
     const chart = outcomePanel.getByRole('img', { name: '22 recorded results. Passed 18, Failed 4, Skipped 0. Recorded pass rate 82%.', exact: true })
     await expect(chart).toBeVisible()
     await expect(chart).toHaveText('82% passed')
@@ -1078,7 +1078,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await page.emulateMedia({ colorScheme: 'dark' })
     await page.goto(`/#/workflow-validation/overview?exactRun=1&testSuite=${suite}&invocationId=${invocationId}`)
 
-    const outcomes = page.getByRole('region', { name: 'Recorded outcomes', exact: true })
+    const outcomes = page.getByRole('region', { name: 'Recorded workflows', exact: true })
     await expect(outcomes.getByText('24 of 30 planned workflows recorded', { exact: true })).toBeVisible()
     await expect(outcomes.getByText('21 of 25 recorded results', { exact: true })).toBeVisible()
     await expect(outcomes.getByRole('img')).toHaveText('84% passed')
@@ -1457,6 +1457,43 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(page.getByRole('combobox', { name: 'Date range' })).toHaveValue('all')
   })
 
+  test('defaults Jira to All Issues and applies the optional version to both panels', async ({ page }) => {
+    const requests = { issues: [], priority: [] }
+    page.on('request', request => {
+      const { pathname, searchParams } = new URL(request.url())
+      if (pathname.endsWith('/workflow-validation/bugs')) requests.issues.push(searchParams)
+      if (pathname.endsWith('/workflow-validation/bugs/open-priority')) requests.priority.push(searchParams)
+    })
+    const scopeKeys = ['testSuite', 'invocationId', 'workflow', 'q', 'dateFrom', 'dateTo']
+    const expectScope = version => expect.poll(() => Object.values(requests).every(queries => {
+      const query = queries.at(-1)
+      return query && query.get('version') === version && scopeKeys.every(key => !query.has(key))
+    })).toBe(true)
+    const view = page.getByRole('combobox', { name: 'View By', exact: true })
+    const version = page.getByRole('combobox', { name: 'RHOAI Version', exact: true })
+
+    await page.goto('/#/workflow-validation/activity')
+    await expect(view).toHaveValue('all')
+    await expect(version).toBeEnabled()
+    await expect(version).toHaveValue('')
+    await expect(version.getByRole('option', { name: 'All versions', exact: true })).toHaveCount(1)
+    await expectScope(null)
+
+    await version.selectOption('3.5')
+    await expectScope('3.5')
+    await expect(page).toHaveURL(/jiraScope=all.*version=3\.5/)
+    requests.issues.length = 0
+    requests.priority.length = 0
+    await page.reload()
+    await expect(view).toHaveValue('all')
+    await expect(version).toHaveValue('3.5')
+    await expectScope('3.5')
+
+    await version.selectOption('')
+    await expectScope(null)
+    await expect(view).toHaveValue('all')
+  })
+
   test('switches Jira between suite, release, date, and all-issue scopes', async ({ page }) => {
     const bugRequests = []
     const workflowRequests = []
@@ -1465,7 +1502,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
       if (request.url().includes('/api/modules/workflow-validation/workflows')) workflowRequests.push(request.url())
     })
 
-    await page.goto('/#/workflow-validation/activity')
+    await page.goto('/#/workflow-validation/activity?jiraScope=suite')
     await expect(page.getByLabel('View By')).toHaveValue('suite')
     await expect(page.getByRole('option', { name: 'All Issues' })).toHaveCount(1)
     await expect(page.getByLabel('Test Suite')).toBeVisible()
@@ -1586,7 +1623,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     })
 
     const pending = page.waitForRequest(request => request.url().includes(requestPath + 'test-suites?suite=smoke'))
-    await page.goto('/#/workflow-validation/activity')
+    await page.goto('/#/workflow-validation/activity?jiraScope=suite')
     await pending
     await expect(page.getByRole('status')).toContainText('Loading Jira filters')
     const suite = page.getByRole('combobox', { name: 'Test Suite', exact: true })
@@ -1629,7 +1666,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     const mode = fields.getByRole('combobox', { name: 'Show Issues From', exact: true })
     const viewBy = fields.getByRole('combobox', { name: 'View By', exact: true })
     try {
-      await page.goto('/#/workflow-validation/activity')
+      await page.goto('/#/workflow-validation/activity?jiraScope=suite')
       await expect.poll(() => lookupCount).toBe(1)
       await expect(mode).toBeDisabled()
       await expect(viewBy).toBeDisabled()
@@ -1662,7 +1699,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
       if (!fail) return route.fallback()
       return route.fulfill({ status: 404, json: { error: 'Test run not found' } })
     })
-    await page.goto('/#/workflow-validation/activity')
+    await page.goto('/#/workflow-validation/activity?jiraScope=suite')
     await expect(page.getByRole('alert')).toContainText('Could not load Jira filters.')
     await expect(page.getByRole('heading', { name: 'Jira Issues', exact: true })).toHaveCount(0)
     fail = false
@@ -1673,13 +1710,17 @@ test.describe('Workflow Validation module @workflow-validation', () => {
 
   test('keeps Jira filters inside narrow screens with long workflow labels', async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 375, height: 900 })
-    await page.route('**/api/modules/workflow-validation/test-suites/productization/invocation-1', route => route.fulfill({
-      json: { tests: [{
-        workflow: 'model-serving-access-control',
-        workflow_label: 'Validate endpoint access, service account permissions, network policy, and authentication for a deployed model'
-      }] }
+    await page.route('**/api/modules/workflow-validation/filters', route => route.fulfill({
+      json: {
+        versions: [{ value: '3.6', count: 1 }], testSuites: [],
+        workflows: [{
+          value: 'model-serving-access-control',
+          label: 'Validate endpoint access, service account permissions, network policy, and authentication for a deployed model'
+        }]
+      }
     }))
     await page.goto('/#/workflow-validation/activity')
+    await expect(page.getByLabel('RHOAI Version', { exact: true })).toHaveValue('')
     const testFilter = page.getByRole('combobox', { name: 'Test', exact: true })
     await expect(testFilter).toBeEnabled()
     await testFilter.selectOption('model-serving-access-control')
