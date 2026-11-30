@@ -7,7 +7,7 @@
       </p>
     </div>
 
-    <JiraFilterBar v-model:ready="filtersReady" :initial-version="initialParams.version" @change="reload" />
+    <JiraFilterBar v-model:ready="filtersReady" v-model:filters="filters" @change="reload" />
     <OpenPriorityBugsPanel v-if="filtersReady" :summary="openPriority" :loading="priorityLoading" @refresh="loadPriority(true)" />
 
     <div v-if="filtersReady && unreachable" class="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-xl p-10 text-center">
@@ -67,19 +67,24 @@ import MetricCard from '../components/MetricCard.vue'
 import BugRow from '../components/BugRow.vue'
 import OpenPriorityBugsPanel from '../components/OpenPriorityBugsPanel.vue'
 import '../styles/mobile-menu.css'
-import { filterQueryValues, filters, hydrateFilters, syncQueryParams, useWorkflowValidation } from '../composables/useWorkflowValidation'
+import { syncQueryParams, useWorkflowValidation } from '../composables/useWorkflowValidation'
 
 const { getBugs, getOpenPriorityBugs } = useWorkflowValidation()
 const nav = inject('moduleNav')
-const FILTER_KEYS = ['jiraScope', 'jiraSuiteMode', 'version', 'testSuite', 'invocationId', 'workflow', 'q', 'datePreset', 'dateFrom', 'dateTo']
 const initialParams = nav?.params?.value || {}
-hydrateFilters({ workflow: '', q: '', ...initialParams }, FILTER_KEYS)
-if (!initialParams.jiraScope) {
-  filters.jiraScope = initialParams.testSuite ? 'suite' : initialParams.version ? 'release' : initialParams.dateFrom || initialParams.dateTo ? 'date' : 'all'
-}
-if (!initialParams.jiraSuiteMode && filters.jiraScope === 'suite') {
-  filters.jiraSuiteMode = initialParams.invocationId ? 'run' : initialParams.dateFrom || initialParams.dateTo ? 'date' : 'run'
-}
+const hasDates = Boolean(initialParams.dateFrom || initialParams.dateTo)
+const filters = ref({
+  jiraScope: initialParams.jiraScope || (initialParams.testSuite ? 'suite' : initialParams.version ? 'release' : hasDates ? 'date' : 'all'),
+  jiraSuiteMode: initialParams.jiraSuiteMode || (hasDates && !initialParams.invocationId ? 'date' : 'run'),
+  version: initialParams.version || '',
+  testSuite: initialParams.testSuite || '',
+  invocationId: initialParams.invocationId || '',
+  workflow: initialParams.workflow || '',
+  q: initialParams.q || '',
+  datePreset: initialParams.datePreset || '90',
+  dateFrom: initialParams.dateFrom || '',
+  dateTo: initialParams.dateTo || ''
+})
 
 const bugs = ref([])
 const distinct = ref(initialParams.distinct !== 'false')
@@ -102,25 +107,30 @@ const existingCount = computed(() => byAction.value
   .filter((item) => ['EXISTING', 'MATCH'].includes(item.action))
   .reduce((total, item) => total + item.count, 0))
 
+function issueScope({ version, testSuite, invocationId, workflow, q, dateFrom, dateTo }) {
+  return { version, testSuite, invocationId, workflow, q, dateFrom, dateTo }
+}
+
 async function load() {
   if (!filtersReady.value) return
   issueRequest?.abort()
   const request = new AbortController()
   issueRequest = request
-  filters.category = ''
-  filters.action = ''
-  filters.verdict = ''
+  const applied = { ...filters.value }
+  const useDistinct = distinct.value
   loading.value = true
   unreachable.value = ''
   try {
-    const data = await getBugs(cursor.value, size.value, distinct.value, { signal: request.signal })
+    const data = await getBugs({
+      ...issueScope(applied), cursor: cursor.value, size: size.value, distinct: useDistinct
+    }, { signal: request.signal })
     if (request.signal.aborted) return
     bugs.value = data.bugs
     total.value = data.total
     nextCursor.value = data.nextCursor
     Object.assign(kpis, data.kpis)
     byAction.value = data.byAction
-    syncQueryParams(nav, { ...filterQueryValues(FILTER_KEYS), distinct: distinct.value ? '' : 'false' })
+    syncQueryParams(nav, { ...applied, distinct: useDistinct ? '' : 'false' })
   } catch (err) {
     if (request.signal.aborted) return
     if (err.status === 503 || err.data?.code === 'OS_UNREACHABLE') {
@@ -141,7 +151,9 @@ async function loadPriority(refresh = false) {
   priorityLoading.value = true
   openPriority.value = null
   try {
-    const data = await getOpenPriorityBugs(refresh, { signal: request.signal })
+    const data = await getOpenPriorityBugs({
+      ...issueScope(filters.value), ...(refresh ? { refresh: true } : {})
+    }, { signal: request.signal })
     if (!request.signal.aborted) openPriority.value = data
   } catch {
     // The panel reports an unavailable count while the activity feed stays visible.

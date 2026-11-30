@@ -78,9 +78,9 @@
 <script setup>
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { Search as SearchIcon } from 'lucide-vue-next'
-import { defaultDateRange, filters, formatDate, formatSuiteName, highestNumberedVersion, useWorkflowValidation } from '../composables/useWorkflowValidation'
+import { defaultDateRange, formatDate, formatSuiteName, highestNumberedVersion, useWorkflowValidation } from '../composables/useWorkflowValidation'
 
-const props = defineProps({ initialVersion: { type: String, default: '' } })
+const filters = defineModel('filters', { type: Object, required: true })
 const emit = defineEmits(['change'])
 const ready = defineModel('ready', { type: Boolean, default: false })
 const { getFilters, getTestSuite, getTestSuites, getWorkflows } = useWorkflowValidation()
@@ -104,13 +104,13 @@ function setWorkflows(rows) {
     label: test.label || test.workflowLabel || test.workflow_label || test.workflow
   })).filter((test, index, items) => test.value && items.findIndex((item) => item.value === test.value) === index)
     .sort((a, b) => a.label.localeCompare(b.label))
-  if (filters.workflow && !workflows.value.some((workflow) => workflow.value === filters.workflow)) filters.workflow = ''
+  if (filters.value.workflow && !workflows.value.some((workflow) => workflow.value === filters.value.workflow)) filters.value.workflow = ''
 }
 
 async function loadSelection({ reuseRuns = false } = {}) {
   const request = ++selectionRequest
-  const { jiraScope, jiraSuiteMode, testSuite, dateFrom, dateTo } = filters
-  let invocationId = filters.invocationId
+  const { jiraScope, jiraSuiteMode, testSuite, dateFrom, dateTo } = filters.value
+  let invocationId = filters.value.invocationId
   let runs = []
   let tests = options.value.workflows
   ready.value = false
@@ -131,7 +131,7 @@ async function loadSelection({ reuseRuns = false } = {}) {
     }
     if (request !== selectionRequest) return
     suiteRuns.value = runs
-    filters.invocationId = invocationId
+    filters.value.invocationId = invocationId
     setWorkflows(tests)
     ready.value = true
     emit('change')
@@ -147,20 +147,20 @@ async function loadSelection({ reuseRuns = false } = {}) {
 }
 
 function changeSuite() {
-  filters.invocationId = ''
-  filters.workflow = ''
+  filters.value.invocationId = ''
+  filters.value.workflow = ''
   loadSelection()
 }
 
 function changeSuiteMode() {
-  filters.invocationId = ''
-  filters.workflow = ''
-  if (filters.jiraSuiteMode === 'date') {
-    filters.datePreset = '90'
-    Object.assign(filters, defaultDateRange(90))
+  filters.value.invocationId = ''
+  filters.value.workflow = ''
+  if (filters.value.jiraSuiteMode === 'date') {
+    filters.value.datePreset = '90'
+    Object.assign(filters.value, defaultDateRange(90))
   } else {
-    filters.dateFrom = ''
-    filters.dateTo = ''
+    filters.value.dateFrom = ''
+    filters.value.dateTo = ''
   }
   loadSelection()
 }
@@ -170,32 +170,32 @@ function changeRun() {
 }
 
 function changeScope() {
-  filters.version = ''
-  filters.testSuite = ''
-  filters.jiraSuiteMode = 'run'
-  filters.invocationId = ''
-  filters.workflow = ''
-  filters.dateFrom = ''
-  filters.dateTo = ''
-  if (filters.jiraScope === 'suite') {
-    filters.testSuite = options.value.testSuites[0]?.value || ''
+  filters.value.version = ''
+  filters.value.testSuite = ''
+  filters.value.jiraSuiteMode = 'run'
+  filters.value.invocationId = ''
+  filters.value.workflow = ''
+  filters.value.dateFrom = ''
+  filters.value.dateTo = ''
+  if (filters.value.jiraScope === 'suite') {
+    filters.value.testSuite = options.value.testSuites[0]?.value || ''
   } else {
-    if (filters.jiraScope === 'release') filters.version = highestNumberedVersion(options.value.versions) || ''
-    if (filters.jiraScope === 'date') {
-      filters.datePreset = '90'
-      Object.assign(filters, defaultDateRange(90))
+    if (filters.value.jiraScope === 'release') filters.value.version = highestNumberedVersion(options.value.versions) || ''
+    if (filters.value.jiraScope === 'date') {
+      filters.value.datePreset = '90'
+      Object.assign(filters.value, defaultDateRange(90))
     }
   }
   loadSelection()
 }
 
 function applyDatePreset() {
-  if (filters.datePreset !== 'custom') Object.assign(filters, defaultDateRange(Number(filters.datePreset)))
+  if (filters.value.datePreset !== 'custom') Object.assign(filters.value, defaultDateRange(Number(filters.value.datePreset)))
   loadSelection()
 }
 
 function useCustomDates() {
-  filters.datePreset = 'custom'
+  filters.value.datePreset = 'custom'
   loadSelection()
 }
 
@@ -215,27 +215,31 @@ async function initialize() {
     return
   }
   initialized.value = true
-  if (filters.jiraScope === 'suite') {
-    filters.version = ''
-    if (!filters.testSuite) filters.testSuite = options.value.testSuites[0]?.value || ''
-    if (filters.jiraSuiteMode === 'date') {
-      filters.invocationId = ''
-      if (!filters.dateFrom && !filters.dateTo) Object.assign(filters, defaultDateRange(90))
+  if (filters.value.jiraScope === 'suite') {
+    filters.value.version = ''
+    if (!filters.value.testSuite) filters.value.testSuite = options.value.testSuites[0]?.value || ''
+    if (filters.value.jiraSuiteMode === 'date') {
+      filters.value.invocationId = ''
+      if (!filters.value.dateFrom && !filters.value.dateTo) Object.assign(filters.value, defaultDateRange(90))
     } else {
-      filters.dateFrom = ''
-      filters.dateTo = ''
+      filters.value.dateFrom = ''
+      filters.value.dateTo = ''
     }
-  } else if (filters.jiraScope === 'date') {
-    filters.version = ''
-    filters.testSuite = ''
-    filters.invocationId = ''
+  } else if (filters.value.jiraScope === 'date') {
+    filters.value.version = ''
+    filters.value.testSuite = ''
+    filters.value.invocationId = ''
+    if (!filters.value.dateFrom && !filters.value.dateTo && filters.value.datePreset !== 'custom') {
+      Object.assign(filters.value, defaultDateRange(Number(filters.value.datePreset) || 90))
+    }
   } else {
-    filters.version = props.initialVersion || (filters.jiraScope === 'release'
-      ? highestNumberedVersion(options.value.versions) || '' : '')
-    filters.testSuite = ''
-    filters.invocationId = ''
-    filters.dateFrom = ''
-    filters.dateTo = ''
+    if (filters.value.jiraScope === 'release' && !filters.value.version) {
+      filters.value.version = highestNumberedVersion(options.value.versions) || ''
+    }
+    filters.value.testSuite = ''
+    filters.value.invocationId = ''
+    filters.value.dateFrom = ''
+    filters.value.dateTo = ''
   }
   loadSelection()
 }

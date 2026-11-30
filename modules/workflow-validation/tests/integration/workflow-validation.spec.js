@@ -1497,6 +1497,51 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(view).toHaveValue('all')
   })
 
+  test('keeps Jira scoped to the selected version after a delayed overview suite response', async ({ page }) => {
+    let releaseOverview
+    const pendingOverview = new Promise(resolve => { releaseOverview = resolve })
+    const overviewLookup = value => {
+      const url = new URL(value)
+      return url.pathname.endsWith('/workflow-validation/test-suites') && url.searchParams.has('version') && !url.searchParams.has('suite')
+    }
+    await page.route('**/api/modules/workflow-validation/test-suites?**', async route => {
+      if (!overviewLookup(route.request().url())) return route.fallback()
+      await pendingOverview
+      return route.fulfill({ json: { rows: [{
+        suite: 'overview-suite', invocationId: 'overview-run', timestamp: '2026-11-28T10:00:00Z'
+      }] } })
+    })
+
+    try {
+      const started = page.waitForRequest(request => overviewLookup(request.url()))
+      await page.goto('/#/workflow-validation/overview')
+      await started
+      await page.locator('aside nav').getByRole('button', { name: 'Jira', exact: true }).click()
+      await expect(page.getByRole('heading', { name: 'Jira Issues', exact: true })).toBeVisible()
+      const version = page.getByRole('combobox', { name: 'RHOAI Version', exact: true })
+      await expect(version).toHaveValue('')
+
+      const completed = page.waitForResponse(response => overviewLookup(response.url()))
+      releaseOverview()
+      await (await completed).finished()
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+
+      const versionRequest = endpoint => page.waitForRequest(request => {
+        const url = new URL(request.url())
+        return url.pathname.endsWith('/workflow-validation/' + endpoint) && url.searchParams.get('version') === '3.5'
+      })
+      const requests = [versionRequest('bugs'), versionRequest('bugs/open-priority')]
+      await version.selectOption('3.5')
+      for (const request of await Promise.all(requests)) {
+        const scope = new URL(request.url()).searchParams
+        expect(scope.has('testSuite')).toBe(false)
+        expect(scope.has('invocationId')).toBe(false)
+      }
+    } finally {
+      releaseOverview()
+    }
+  })
+
   test('switches Jira between suite, release, date, and all-issue scopes', async ({ page }) => {
     const bugRequests = []
     const workflowRequests = []
