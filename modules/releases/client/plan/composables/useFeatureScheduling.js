@@ -89,7 +89,7 @@ export function useFeatureScheduling() {
     const v = versionStr.trim()
     if (!v) return false
     if (v.toLowerCase() === 'unreleased') return true
-    if (/^\s+/.test(versionStr) || /\s+$/.test(versionStr) || /\s\s+/.test(versionStr)) return false
+    if (/\s\s+/.test(versionStr)) return false
     const match = v.match(/^(\d+)\.(\d+)/)
     if (!match) return true
     const major = parseInt(match[1], 10)
