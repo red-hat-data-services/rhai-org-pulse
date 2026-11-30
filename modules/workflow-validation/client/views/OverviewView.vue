@@ -22,7 +22,9 @@
       @ready="loadAll"
       @suite-execution="selectedSuiteExecution = $event"
     />
-    <p v-if="loading" role="status" class="mb-4 text-sm text-gray-500 dark:text-gray-400">Loading selected run…</p>
+    <p v-if="loading" role="status" class="mb-4 text-sm text-gray-500 dark:text-gray-400">
+      {{ exactRun ? 'Loading selected run…' : 'Loading run results…' }}
+    </p>
     <div v-if="unreachable" role="alert" class="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-xl p-10 text-center">
       <ServerCrashIcon :size="28" class="mx-auto mb-3 text-amber-500" />
       <h3 class="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-2">{{ exactRun ? 'Unable to load the selected run' : 'OpenSearch is unreachable' }}</h3>
