@@ -133,11 +133,21 @@ function extractDecisionStatus(candidate) {
   return 'pending';
 }
 
+function normalizeCachedFeasible(value) {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (trimmed === 'yes') return true;
+    if (trimmed === 'no') return false;
+  }
+  return null;
+}
+
 function withFeasibilityDefaults(candidate) {
   return {
     ...candidate,
-    feasible: candidate.feasible ?? null,
-    feasibilityReason: candidate.feasibilityReason ?? '',
+    feasible: normalizeCachedFeasible(candidate.feasible),
+    feasibilityReason: typeof candidate.feasibilityReason === 'string' ? candidate.feasibilityReason.trim() : '',
   };
 }
 
@@ -642,12 +652,13 @@ module.exports = function registerRoutes(router, context) {
    */
   router.get('/candidates/:id', requireAuth, requireScope('ai-catalyst:read'), async function(req, res) {
     const { id } = req.params;
-    const requestedMonth = req.query && req.query.month;
-    if (requestedMonth && !/^\d{4}-\d{2}$/.test(requestedMonth)) {
+    const hasMonthParam = !!(req.query && Object.hasOwn(req.query, 'month'));
+    const requestedMonth = hasMonthParam ? req.query.month : undefined;
+    if (hasMonthParam && (typeof requestedMonth !== 'string' || !/^\d{4}-\d{2}$/.test(requestedMonth))) {
       return res.status(400).json({ error: 'Month must be in YYYY-MM format' });
     }
-    const index = requestedMonth ? null : (DEMO_MODE ? getDemoIndex() : await readIndex());
-    const months = requestedMonth
+    const index = hasMonthParam ? null : (DEMO_MODE ? getDemoIndex() : await readIndex());
+    const months = hasMonthParam
       ? [requestedMonth]
       : ((index && index.boards) ? index.boards.map(b => b.month) : []);
 

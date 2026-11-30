@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { ref } from 'vue'
 import { mount, flushPromises } from '@vue/test-utils'
 import CandidateDetail from '../../client/views/CandidateDetail.vue'
 
@@ -123,7 +124,7 @@ describe('CandidateDetail feed-field rendering', () => {
     expect(wrapper.text()).not.toContain('Complexity Sweet Spot')
   })
 
-  it('keeps non-numeric gate explanations while omitting numeric feasibility gate prose', async () => {
+  it('keeps non-numeric gate explanations (including under repo-feasibility) while omitting numeric feasibility gate prose', async () => {
     const wrapper = mountWith({
       title: 'GPU Operator Autoscaler',
       category: 'model-inference',
@@ -131,14 +132,75 @@ describe('CandidateDetail feed-field rendering', () => {
       feasible: null,
       feasibilityReason: '',
       boardPassesGate: false,
-      boardGateBasis: 'investigated',
-      boardGateReason: 'Below feasibility threshold — complex NVIDIA driver dependencies',
+      boardGateBasis: 'repo-feasibility',
+      boardGateReason: 'Requires proprietary drivers',
     })
     await flushPromises()
 
     expect(wrapper.find('[data-testid="feasibility-verdict"]').text()).toBe('Unassessed')
     expect(wrapper.text()).toContain('Gate: Fail')
-    expect(wrapper.text()).toContain('Below feasibility threshold — complex NVIDIA driver dependencies')
+    expect(wrapper.text()).toContain('Requires proprietary drivers')
+  })
+
+  it('reloads when route month changes and ignores stale out-of-order responses', async () => {
+    const requests = []
+    apiRequest.mockImplementation(url => new Promise(resolve => {
+      requests.push({ url, resolve })
+    }))
+    const params = ref({ id: 'org/shared', month: '2026-06' })
+    const wrapper = mount(CandidateDetail, {
+      global: {
+        provide: {
+          moduleNav: { navigateTo: vi.fn(), goBack: vi.fn(), params },
+        },
+      },
+    })
+    await flushPromises()
+    expect(requests.map(r => r.url)).toEqual(['/modules/ai-catalyst/candidates/org%2Fshared?month=2026-06'])
+
+    requests[0].resolve({
+      title: 'Shared Repo',
+      category: 'agentic-ai',
+      source: 'github',
+      feasible: true,
+      feasibilityReason: 'June pass',
+    })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="feasibility-verdict"]').text()).toBe('Feasible')
+
+    // Switch to September, then immediately to October before September resolves.
+    params.value = { id: 'org/shared', month: '2026-09' }
+    await flushPromises()
+    params.value = { id: 'org/shared', month: '2026-10' }
+    await flushPromises()
+    expect(requests.map(r => r.url)).toEqual([
+      '/modules/ai-catalyst/candidates/org%2Fshared?month=2026-06',
+      '/modules/ai-catalyst/candidates/org%2Fshared?month=2026-09',
+      '/modules/ai-catalyst/candidates/org%2Fshared?month=2026-10',
+    ])
+
+    // Resolve October first, then stale September later: October must win.
+    requests[2].resolve({
+      title: 'Shared Repo',
+      category: 'agentic-ai',
+      source: 'github',
+      feasible: false,
+      feasibilityReason: 'October failure',
+    })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="feasibility-verdict"]').text()).toBe('Not feasible')
+    expect(wrapper.find('[data-testid="feasibility-reason"]').text()).toBe('October failure')
+
+    requests[1].resolve({
+      title: 'Shared Repo',
+      category: 'agentic-ai',
+      source: 'github',
+      feasible: true,
+      feasibilityReason: 'Stale September',
+    })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="feasibility-verdict"]').text()).toBe('Not feasible')
+    expect(wrapper.find('[data-testid="feasibility-reason"]').text()).toBe('October failure')
   })
 
   it('passes the selected board month when fetching candidate detail', async () => {

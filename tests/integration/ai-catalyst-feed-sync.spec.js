@@ -487,7 +487,7 @@ test.describe('AI Catalyst feed sync (local stub) @ai-catalyst', () => {
             board_gate_reason: 'Repo feasibility 8.90 meets the >= 7 monthly board gate.',
           },
           {
-            title: 'Top Impact Not Feasible',
+            title: 'Top Impact Candidate',
             unique_id: 'org/top-not-feasible',
             link: 'https://github.com/org/top-not-feasible',
             source: 'github',
@@ -548,7 +548,7 @@ test.describe('AI Catalyst feed sync (local stub) @ai-catalyst', () => {
             feasibility_reason: 'Still waiting on test run.',
           },
           {
-            title: 'Mid Impact Feasible',
+            title: 'Mid Impact Candidate',
             unique_id: 'org/mid-feasible',
             link: 'https://github.com/org/mid-feasible',
             source: 'github',
@@ -560,7 +560,7 @@ test.describe('AI Catalyst feed sync (local stub) @ai-catalyst', () => {
             feasibility_reason: 'Single-command demo verified on CPU.',
           },
           {
-            title: 'Top Impact Not Feasible',
+            title: 'Top Impact Candidate',
             unique_id: 'org/top-not-feasible',
             link: 'https://github.com/org/top-not-feasible',
             source: 'github',
@@ -593,19 +593,21 @@ test.describe('AI Catalyst feed sync (local stub) @ai-catalyst', () => {
 
     const cardTitles = page.locator('main .grid h3');
     await expect(cardTitles).toHaveText([
-      'Top Impact Not Feasible',
-      'Mid Impact Feasible',
+      'Top Impact Candidate',
+      'Mid Impact Candidate',
       'Low Impact High Legacy',
     ]);
-    await expect(page.locator('main')).toContainText('Not feasible');
-    await expect(page.locator('main')).toContainText('Feasible');
-    await expect(page.locator('main')).toContainText('Unassessed');
-    await expect(page.locator('main')).toContainText('Gate: Pass');
-    await expect(page.locator('main')).toContainText('Gate: Fail');
+    const cardFor = title => page.locator('main .grid > div').filter({ has: page.locator('h3', { hasText: title }) });
+    await expect(cardFor('Top Impact Candidate').locator('[data-testid="feasibility-verdict"]')).toHaveText('Not feasible');
+    await expect(cardFor('Top Impact Candidate')).toContainText('Gate: Pass');
+    await expect(cardFor('Mid Impact Candidate').locator('[data-testid="feasibility-verdict"]')).toHaveText('Feasible');
+    await expect(cardFor('Mid Impact Candidate')).toContainText('Gate: Fail');
+    await expect(cardFor('Low Impact High Legacy').locator('[data-testid="feasibility-verdict"]')).toHaveText('Unassessed');
+    await expect(cardFor('Low Impact High Legacy')).toContainText('Gate: Pass');
 
     // Open normal producer-ID candidate and return via Back to Board.
     await cardTitles.first().click();
-    await expect(page.locator('main h1')).toHaveText('Top Impact Not Feasible');
+    await expect(page.locator('main h1')).toHaveText('Top Impact Candidate');
     await expect(page.locator('[data-testid="feasibility-verdict"]')).toHaveText('Not feasible');
     await expect(page.locator('[data-testid="feasibility-reason"]')).toContainText('Requires proprietary weights');
     await expect(page.locator('main')).toContainText('Gate: Pass');
@@ -613,23 +615,27 @@ test.describe('AI Catalyst feed sync (local stub) @ai-catalyst', () => {
 
     await page.locator('button').filter({ hasText: 'Back to Board' }).click();
     await expect(page.locator('h1').filter({ hasText: 'Monthly Board' })).toBeVisible();
+    await expect(page.locator('select').first()).toHaveValue('2026-07');
 
     // Switch to flag-only board.
     await page.locator('select').first().selectOption('2026-06');
     await expect(page.locator('main .grid h3')).toHaveText(['Flag Only Runnable', 'Flag Only Unassessed']);
+    await expect(cardFor('Flag Only Runnable').locator('[data-testid="feasibility-verdict"]')).toHaveText('Feasible');
+    await expect(cardFor('Flag Only Unassessed').locator('[data-testid="feasibility-verdict"]')).toHaveText('Unassessed');
 
     // Switch to legacy board: open a candidate shared with 2026-07 to verify
-    // detail stays scoped to 2026-05 (Unassessed) and omits numeric gate prose.
+    // detail stays scoped to 2026-05 (Unassessed) and omits numeric gate prose,
+    // and Back to Board returns directly to 2026-05.
     await page.locator('select').first().selectOption('2026-05');
-    await expect(page.locator('main .grid h3')).toHaveText(['Legacy Link Candidate', 'Top Impact Not Feasible']);
-    await page.locator('main .grid h3').filter({ hasText: 'Top Impact Not Feasible' }).click();
-    await expect(page.locator('main h1')).toHaveText('Top Impact Not Feasible');
+    await expect(page.locator('main .grid h3')).toHaveText(['Legacy Link Candidate', 'Top Impact Candidate']);
+    await expect(cardFor('Top Impact Candidate').locator('[data-testid="feasibility-verdict"]')).toHaveText('Unassessed');
+    await page.locator('main .grid h3').filter({ hasText: 'Top Impact Candidate' }).click();
+    await expect(page.locator('main h1')).toHaveText('Top Impact Candidate');
     await expect(page.locator('[data-testid="feasibility-verdict"]')).toHaveText('Unassessed');
     await expect(page.locator('main')).not.toContainText('Repo feasibility 8.20');
 
     await page.locator('button').filter({ hasText: 'Back to Board' }).click();
-    await expect(page.locator('select').first()).toHaveValue('2026-07');
-    await page.locator('select').first().selectOption('2026-05');
+    await expect(page.locator('select').first()).toHaveValue('2026-05');
     await page.locator('main .grid h3').filter({ hasText: 'Legacy Link Candidate' }).click();
     await expect(page.locator('main h1')).toHaveText('Legacy Link Candidate');
     await expect(page.locator('[data-testid="feasibility-verdict"]')).toHaveText('Unassessed');

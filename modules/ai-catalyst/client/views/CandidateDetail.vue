@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, inject } from 'vue'
+import { ref, computed, watch, inject } from 'vue'
 import { apiRequest } from '@shared/client/services/api'
 import { useCategories } from '../composables/useCategories.js'
 import CategoryBadge from '../components/CategoryBadge.vue'
@@ -14,25 +14,40 @@ const { getDecisionStatus, getDecisionMeta, getFeasibilityMeta, getSourceLabel }
 const candidate = ref(null)
 const loading = ref(true)
 const error = ref(null)
+let loadRequestId = 0
 
 const candidateId = computed(() => nav.params.value.id)
 const candidateMonth = computed(() => nav.params.value.month)
 
 async function load() {
-  if (!candidateId.value) return
+  const requestId = ++loadRequestId
+  const id = candidateId.value
+  const month = candidateMonth.value
+  if (!id) {
+    candidate.value = null
+    error.value = null
+    loading.value = false
+    return
+  }
   loading.value = true
   error.value = null
   try {
-    const qs = candidateMonth.value ? `?month=${encodeURIComponent(candidateMonth.value)}` : ''
-    candidate.value = await apiRequest(`${MODULE_API}/candidates/${encodeURIComponent(candidateId.value)}${qs}`)
+    const qs = month ? `?month=${encodeURIComponent(month)}` : ''
+    const data = await apiRequest(`${MODULE_API}/candidates/${encodeURIComponent(id)}${qs}`)
+    if (requestId !== loadRequestId) return
+    candidate.value = data
   } catch (err) {
+    if (requestId !== loadRequestId) return
     error.value = err.message || 'Failed to load candidate'
+    candidate.value = null
   } finally {
-    loading.value = false
+    if (requestId === loadRequestId) loading.value = false
   }
 }
 
-onMounted(load)
+watch([candidateId, candidateMonth], () => {
+  load()
+}, { immediate: true })
 
 const decisionStatus = computed(() => candidate.value ? getDecisionStatus(candidate.value) : 'pending')
 const decisionMeta = computed(() => getDecisionMeta(decisionStatus.value))
@@ -40,7 +55,7 @@ const feasibilityMeta = computed(() => getFeasibilityMeta(candidate.value?.feasi
 const feasibilityReason = computed(() => String(candidate.value?.feasibilityReason || '').trim())
 const gateNote = computed(() => {
   const text = String(candidate.value?.boardGateReason || '').trim()
-  if (!text || candidate.value?.boardGateBasis === 'repo-feasibility' || /\bfeasibility\s+\d/i.test(text)) return ''
+  if (!text || /\bfeasibility\s+\d/i.test(text)) return ''
   return text
 })
 

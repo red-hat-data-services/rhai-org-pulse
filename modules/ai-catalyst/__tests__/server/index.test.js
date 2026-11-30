@@ -1774,6 +1774,48 @@ describe('ai-catalyst board sync via POC Explorer feed', () => {
       expect(cachedRows[0]).not.toHaveProperty('feasible')
     })
 
+    it('normalizes raw string verdicts cached by the previous parser without rewriting storage', async () => {
+      const cachedRows = [
+        { uniqueId: 'org/cached-yes', title: 'Cached Yes', link: 'https://github.com/org/cached-yes', impactScore: 9, feasible: 'yes', feasibilityReason: '  Runs locally  ' },
+        { uniqueId: 'org/cached-no', title: 'Cached No', link: 'https://github.com/org/cached-no', impactScore: 8, feasible: 'no', feasibilityReason: 'Closed weights' },
+        { uniqueId: 'org/cached-blank', title: 'Cached Blank', link: 'https://github.com/org/cached-blank', impactScore: 7, feasible: '', feasibilityReason: '  ' },
+        { uniqueId: 'org/cached-bool-false', title: 'Cached Bool False', link: 'https://github.com/org/cached-bool-false', impactScore: 6, feasible: false, feasibilityReason: 'Explicit false' },
+        { uniqueId: 'org/cached-missing', title: 'Cached Missing', link: 'https://github.com/org/cached-missing', impactScore: 5 },
+      ]
+      const storage = makeStorage({
+        'ai-catalyst/index.json': { boards: [{ month: '2026-09' }] },
+        'ai-catalyst/boards/2026-09.json': cachedRows,
+        'ai-catalyst/showcase/showcase-data.json': { entries: [], pillars: [] },
+      })
+      const { handlers } = makeContext({ storage })
+
+      const boardRes = { json: vi.fn(), status: vi.fn().mockReturnThis() }
+      await handlers['/boards/:month']({ params: { month: '2026-09' }, query: {} }, boardRes)
+      expect(boardRes.json.mock.calls[0][0].candidates).toEqual([
+        expect.objectContaining({ uniqueId: 'org/cached-yes', feasible: true, feasibilityReason: 'Runs locally' }),
+        expect.objectContaining({ uniqueId: 'org/cached-no', feasible: false, feasibilityReason: 'Closed weights' }),
+        expect.objectContaining({ uniqueId: 'org/cached-blank', feasible: null, feasibilityReason: '' }),
+        expect.objectContaining({ uniqueId: 'org/cached-bool-false', feasible: false, feasibilityReason: 'Explicit false' }),
+        expect.objectContaining({ uniqueId: 'org/cached-missing', feasible: null, feasibilityReason: '' }),
+      ])
+
+      for (const [id, expectedFeasible, expectedReason] of [
+        ['org/cached-yes', true, 'Runs locally'],
+        ['org/cached-no', false, 'Closed weights'],
+        ['org/cached-blank', null, ''],
+      ]) {
+        const detailRes = { json: vi.fn(), status: vi.fn().mockReturnThis() }
+        await handlers['/candidates/:id']({ params: { id }, query: {} }, detailRes)
+        expect(detailRes.json).toHaveBeenCalledWith(expect.objectContaining({
+          uniqueId: id,
+          feasible: expectedFeasible,
+          feasibilityReason: expectedReason,
+        }))
+      }
+
+      expect(storage.writeToStorage).not.toHaveBeenCalled()
+    })
+
     it('scopes /candidates/:id to the requested month when provided and keeps newest-first fallback without it', async () => {
       const { handlers } = makeContext({
         storage: makeStorage({
@@ -1818,6 +1860,10 @@ describe('ai-catalyst board sync via POC Explorer feed', () => {
       const badMonthRes = { json: vi.fn(), status: vi.fn().mockReturnThis() }
       await handlers['/candidates/:id']({ params: { id: 'org/shared' }, query: { month: 'bad-month' } }, badMonthRes)
       expect(badMonthRes.status).toHaveBeenCalledWith(400)
+
+      const emptyMonthRes = { json: vi.fn(), status: vi.fn().mockReturnThis() }
+      await handlers['/candidates/:id']({ params: { id: 'org/shared' }, query: { month: '' } }, emptyMonthRes)
+      expect(emptyMonthRes.status).toHaveBeenCalledWith(400)
     })
 
     it.each([

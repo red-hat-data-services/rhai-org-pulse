@@ -26,7 +26,9 @@ async function loadBoards() {
     const data = await apiRequest(`${MODULE_API}/boards`)
     boards.value = data.boards || []
     if (boards.value.length && !selectedMonth.value) {
-      selectedMonth.value = boards.value[0].month
+      const routeMonth = nav.params.value?.month
+      const matched = routeMonth && boards.value.find(b => b.month === routeMonth)
+      selectedMonth.value = matched ? matched.month : boards.value[0].month
     }
   } catch (err) {
     error.value = err.message || 'Failed to load boards'
@@ -74,6 +76,9 @@ function onSelectCandidate(candidate) {
 watch([selectedMonth, selectedCategory, selectedStatus, selectedSource, selectedSort], (values, previousValues) => {
   const [month, category] = values
   const [previousMonth] = previousValues || []
+  if (month && nav.updateParams && nav.params.value?.month !== month) {
+    nav.updateParams({ month }, { push: false })
+  }
   if (previousMonth && month !== previousMonth) {
     candidateRequestId += 1
     pillars.value = []
@@ -83,6 +88,12 @@ watch([selectedMonth, selectedCategory, selectedStatus, selectedSource, selected
     }
   }
   loadCandidates()
+})
+
+watch(() => nav.params.value?.month, (month) => {
+  if (month && month !== selectedMonth.value && boards.value.some(b => b.month === month)) {
+    selectedMonth.value = month
+  }
 })
 
 onMounted(async () => {

@@ -241,28 +241,77 @@ describe('Board', () => {
 
     await flushPromises()
 
-    expect(wrapper.text()).toContain('Feasible')
-    expect(wrapper.text()).toContain('Not feasible')
-    expect(wrapper.text()).toContain('Unassessed')
-    expect(wrapper.text()).toContain('Gate: Pass')
-    expect(wrapper.text()).toContain('Gate: Fail')
     expect(wrapper.text()).not.toContain('Feasibility')
 
-    const reasonEls = wrapper.findAll('[data-testid="feasibility-reason"]')
-    expect(reasonEls.map(el => el.text())).toEqual([
-      'Runs locally via containerfile and demo script.',
-      'Needs proprietary weights that cannot be packaged.',
-      'Pending manual build check.',
-    ])
-    expect(reasonEls.every(el => el.classes().includes('line-clamp-2'))).toBe(true)
+    const cards = wrapper.findAllComponents({ name: 'CandidateCard' })
+    const cardByTitle = title => cards.find(c => c.find('h3').text() === title)
+
+    const runnableCard = cardByTitle('Runnable POC')
+    expect(runnableCard.find('[data-testid="feasibility-verdict"]').text()).toBe('Feasible')
+    expect(runnableCard.find('[data-testid="feasibility-reason"]').text()).toBe('Runs locally via containerfile and demo script.')
+    expect(runnableCard.find('[data-testid="feasibility-reason"]').classes()).toContain('line-clamp-2')
+    expect(runnableCard.text()).toContain('Gate: Fail')
+
+    const conflictCard = cardByTitle('Conflicting Verdict')
+    expect(conflictCard.find('[data-testid="feasibility-verdict"]').text()).toBe('Not feasible')
+    expect(conflictCard.find('[data-testid="feasibility-reason"]').text()).toBe('Needs proprietary weights that cannot be packaged.')
+    expect(conflictCard.find('[data-testid="feasibility-reason"]').classes()).toContain('line-clamp-2')
+    expect(conflictCard.text()).toContain('Gate: Pass')
+
+    const unassessedCard = cardByTitle('Legacy Unassessed')
+    expect(unassessedCard.find('[data-testid="feasibility-verdict"]').text()).toBe('Unassessed')
+    expect(unassessedCard.find('[data-testid="feasibility-reason"]').text()).toBe('Pending manual build check.')
+    expect(unassessedCard.find('[data-testid="feasibility-reason"]').classes()).toContain('line-clamp-2')
+    expect(unassessedCard.text()).toContain('Gate: Pass')
 
     const sortOptions = wrapper.findAll('select').at(-1).findAll('option').map(o => o.element.value)
     expect(sortOptions).toEqual(['impact', 'stars', 'newest'])
 
-    await wrapper.findAll('h3')[0].trigger('click')
+    await runnableCard.find('h3').trigger('click')
     expect(navigateTo).toHaveBeenCalledWith('candidate-detail', { id: 'org/runnable', month: '2026-09' })
 
-    await wrapper.findAll('h3')[2].trigger('click')
+    await unassessedCard.find('h3').trigger('click')
     expect(navigateTo).toHaveBeenCalledWith('candidate-detail', { id: 'https://github.com/org/legacy-unassessed', month: '2026-09' })
+  })
+
+  it('restores selected month from route params and syncs month changes back to the URL', async () => {
+    const updateParams = vi.fn()
+    apiRequest.mockImplementation(async url => {
+      if (url.endsWith('/boards')) {
+        return {
+          boards: [
+            { month: '2026-09', candidateCount: 1 },
+            { month: '2026-05', candidateCount: 1 },
+          ],
+        }
+      }
+      const month = url.includes('2026-05') ? '2026-05' : '2026-09'
+      return {
+        candidates: [{ uniqueId: `org/${month}`, title: `Project ${month}`, category: 'agentic-ai', source: 'github' }],
+        pillars: [],
+        total: 1,
+      }
+    })
+
+    const wrapper = mount(Board, {
+      global: {
+        provide: {
+          moduleNav: {
+            navigateTo: vi.fn(),
+            goBack: vi.fn(),
+            updateParams,
+            params: { value: { month: '2026-05' } },
+          },
+        },
+      },
+    })
+    await flushPromises()
+
+    expect(wrapper.find('select').element.value).toBe('2026-05')
+    expect(wrapper.text()).toContain('Project 2026-05')
+
+    await wrapper.find('select').setValue('2026-09')
+    await flushPromises()
+    expect(updateParams).toHaveBeenCalledWith({ month: '2026-09' }, { push: false })
   })
 })
