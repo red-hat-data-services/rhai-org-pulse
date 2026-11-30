@@ -19,7 +19,8 @@ const {
 const { getEffectiveSettings, getSavedSettings, saveSettings } = require('./config');
 const { createJiraClient, JIRA_HOST } = require('../../../shared/server/jira');
 const { createBugTickets } = require('./bug-tickets');
-const { taskAggregations, recoverSkipped, groupCounts } = require('./run-summary');
+const { taskAggregations, workflowVerdictAggregation, recoverSkipped, groupCounts } = require('./run-summary');
+const { readOpenPriorityBugs } = require('./open-priority-bugs');
 const { markSuiteRuns, addCoverage, suiteRunDetail } = require('./suite-runs');
 const recentRunTools = import('../lib/versions.js').then(rules => require('./recent-runs')(rules));
 
@@ -113,7 +114,7 @@ async function readSuiteRunGroups(query, search, { isClosed = () => false, metad
             ...(after ? { after } : {})
           },
           aggs: {
-            ...(includeCounts ? taskAggregations : {}),
+            ...(includeCounts ? { ...taskAggregations, workflow_verdicts: workflowVerdictAggregation } : {}),
             ...(!metadataOnly ? {
               pass_rate: { avg: { field: 'passed_int' } },
               passed: { filter: { term: { verdict: 'PASS' } } },
@@ -618,7 +619,7 @@ module.exports = function registerRoutes(router, context) {
    *       - { in: query, name: limit, schema: { type: integer, minimum: 1, maximum: 200 }, description: Limit run groups after ordering newest first }
    *       - { in: query, name: includeBugs, schema: { type: boolean, default: true }, description: Set false for lightweight run metadata without RCA retrieval }
    *       - { in: query, name: includeBugTickets, schema: { type: boolean, default: false }, description: Add per-row Jira search links in paged mode; exclude rca-scope-internal using verified Jira labels }
-   *       - { in: query, name: includeSummary, schema: { type: boolean, default: false }, description: Add per-run counts and a summary across all filtered runs. The summary counts distinct verified Jira issues and includes a link when available. bugsIncomplete indicates unresolved counts. Requires pageSize. }
+   *       - { in: query, name: includeSummary, schema: { type: boolean, default: false }, description: Add per-run counts and a summary across all filtered runs. workflowOutcomes counts recorded execution verdicts separately from tasks. The summary counts distinct verified Jira issues and includes a link when available. bugsIncomplete indicates unresolved counts. Requires pageSize. }
    *       - { in: query, name: bugsOnly, schema: { type: boolean, default: false }, description: 'Include runs with at least one verified eligible Jira issue before pagination, even if other keys are unresolved. Exact counts can remain null and bugFilterIncomplete reports incomplete coverage. Requires pageSize.' }
    *       - { in: query, name: suiteRunsOnly, schema: { type: boolean, default: false }, description: 'Include only runs announced as a suite run in the workflow-suite-runs index, before pagination. Requires pageSize.' }
    *       - { in: query, name: dateFrom, schema: { type: string, format: date } }
@@ -1151,6 +1152,38 @@ module.exports = function registerRoutes(router, context) {
       bugs = bugHits.map((h) => ({ id: h._id, ...h._source }));
     }
     res.json({ run, tasks, bugs });
+  }));
+
+  /**
+   * @openapi
+   * /api/modules/workflow-validation/bugs/open-priority:
+   *   get:
+   *     summary: Open Blocker and Critical Jira bugs linked to the selected workflow executions
+   *     tags: [Workflow Validation]
+   *     parameters:
+   *       - { in: query, name: version, schema: { type: string } }
+   *       - { in: query, name: testSuite, schema: { type: string } }
+   *       - { in: query, name: invocationId, schema: { type: string } }
+   *       - { in: query, name: workflow, schema: { type: string } }
+   *       - { in: query, name: q, schema: { type: string } }
+   *       - { in: query, name: dateFrom, schema: { type: string } }
+   *       - { in: query, name: dateTo, schema: { type: string } }
+   *       - { in: query, name: refresh, schema: { type: boolean, default: false }, description: Bypass the Jira metadata cache }
+   *     responses:
+   *       200: { description: Unique open priority bugs and their count. Incomplete counts reflect verified records and can be null. }
+   *       502: { description: OpenSearch search failed or returned incomplete results }
+   *       503: { description: OpenSearch unavailable }
+   */
+  router.get('/bugs/open-priority', requireAuth, safe(async function (req, res) {
+    const q = req.query;
+    const isClosed = () => Boolean(res.destroyed);
+    const summary = await readOpenPriorityBugs(osSearch, {
+      findingQuery: visibleJiraIssues(bugFilters({ ...q, testSuite: '' })),
+      executionQuery: runFilters({ ...q, q: '' }),
+      lookup: enrichBugTickets.lookupPriorityIssues,
+      refresh: q.refresh === 'true', isClosed
+    });
+    if (!isClosed()) res.json(summary);
   }));
 
   /**

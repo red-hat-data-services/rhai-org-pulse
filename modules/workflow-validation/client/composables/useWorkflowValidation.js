@@ -236,6 +236,7 @@ export function runOutcomeCounts(run = {}) {
 // ─── API ───
 
 export const RECENT_RUNS_PAGE_SIZE = 20
+const JIRA_SCOPE_KEYS = ['version', 'testSuite', 'invocationId', 'workflow', 'q', 'dateFrom', 'dateTo']
 
 export function useWorkflowValidation() {
   const getRecentRuns = (params = {}, options = {}) => apiRequest(`${BASE}/test-suites${buildQuery({ pageSize: RECENT_RUNS_PAGE_SIZE, includeBugs: false, includeBugTickets: true, includeSummary: true, ...params }, {})}`, options)
@@ -243,7 +244,8 @@ export function useWorkflowValidation() {
   const getCharts = (extra = {}) => filteredRequest('charts', ['version', 'dateFrom', 'dateTo', 'testSuite', 'invocationId'], extra)
   const getRuns = (cursor = '', size = 25, sorting = {}) => filteredRequest('runs', ['version', 'verdict', 'workflow', 'q', 'testSuite', 'invocationId', 'dateFrom', 'dateTo'], { cursor, size, ...sorting })
   const getRun = (executionId) => apiRequest(`${BASE}/runs/${encodeURIComponent(executionId)}`)
-  const getBugs = (cursor = '', size = 50, distinct = true, options) => filteredRequest('bugs', ['version', 'testSuite', 'invocationId', 'workflow', 'category', 'action', 'q', 'dateFrom', 'dateTo'], { cursor, size, distinct }, options)
+  const getBugs = (cursor = '', size = 50, distinct = true, options) => filteredRequest('bugs', [...JIRA_SCOPE_KEYS, 'category', 'action'], { cursor, size, distinct }, options)
+  const getOpenPriorityBugs = (refresh, options) => filteredRequest('bugs/open-priority', JIRA_SCOPE_KEYS, { ...(refresh ? { refresh: true } : {}) }, options)
   const getWorkflows = (extra = {}) => filteredRequest('workflows', ['version', 'q', 'testSuite', 'dateFrom', 'dateTo'], extra)
   const getWorkflowHistory = (workflow) => filteredRequest('workflow-history', ['version', 'dateFrom', 'dateTo'], { workflow })
   const getCompareRuns = (testSuite = '') => apiRequest(`${BASE}/compare-runs${buildQuery({ testSuite }, {})}`)
@@ -253,7 +255,7 @@ export function useWorkflowValidation() {
 
   return {
     getRecentRuns,
-    getFilters: initializeVersionFilter, getOverview, getCharts, getRuns, getRun, getBugs,
+    getFilters: initializeVersionFilter, getOverview, getCharts, getRuns, getRun, getBugs, getOpenPriorityBugs,
     getWorkflows, getWorkflowHistory,
     getCompareRuns, getRunCompare, getTestSuites, getTestSuite
   }

@@ -8,6 +8,7 @@
     </div>
 
     <JiraFilterBar v-model:ready="filtersReady" @change="reload" />
+    <OpenPriorityBugsPanel v-if="filtersReady" :summary="openPriority" :loading="priorityLoading" @refresh="loadPriority(true)" />
 
     <div v-if="filtersReady && unreachable" class="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-xl p-10 text-center">
       <ServerCrashIcon :size="28" class="mx-auto mb-3 text-amber-500" />
@@ -64,10 +65,11 @@ import { ServerCrash as ServerCrashIcon } from 'lucide-vue-next'
 import JiraFilterBar from '../components/JiraFilterBar.vue'
 import MetricCard from '../components/MetricCard.vue'
 import BugRow from '../components/BugRow.vue'
+import OpenPriorityBugsPanel from '../components/OpenPriorityBugsPanel.vue'
 import '../styles/mobile-menu.css'
 import { filterQueryValues, filters, hydrateFilters, syncQueryParams, useWorkflowValidation } from '../composables/useWorkflowValidation'
 
-const { getBugs } = useWorkflowValidation()
+const { getBugs, getOpenPriorityBugs } = useWorkflowValidation()
 const nav = inject('moduleNav')
 const FILTER_KEYS = ['jiraScope', 'jiraSuiteMode', 'version', 'testSuite', 'invocationId', 'workflow', 'q', 'datePreset', 'dateFrom', 'dateTo']
 const initialParams = nav?.params?.value || {}
@@ -91,6 +93,9 @@ const loading = ref(false)
 const unreachable = ref('')
 const kpis = reactive({ total: 0, opened: 0, distinctJira: 0 })
 const byAction = ref([])
+const openPriority = ref(null)
+const priorityLoading = ref(true)
+let priorityRequest
 let issueRequest
 
 const existingCount = computed(() => byAction.value
@@ -128,10 +133,33 @@ async function load() {
   }
 }
 
-function reload() { cursor.value = ''; cursorHistory.value = []; load() }
+async function loadPriority(refresh = false) {
+  if (!filtersReady.value) return
+  priorityRequest?.abort()
+  const request = new AbortController()
+  priorityRequest = request
+  priorityLoading.value = true
+  openPriority.value = null
+  try {
+    const data = await getOpenPriorityBugs(refresh, { signal: request.signal })
+    if (!request.signal.aborted) openPriority.value = data
+  } catch {
+    // The panel reports an unavailable count while the activity feed stays visible.
+  } finally {
+    if (!request.signal.aborted) priorityLoading.value = false
+  }
+}
+
+function reload() { cursor.value = ''; cursorHistory.value = []; load(); loadPriority() }
 function openTest(executionId) { nav.navigateTo('run-detail', { runKey: executionId }) }
 function next() { cursorHistory.value.push(cursor.value); cursor.value = nextCursor.value; load() }
 function previous() { cursor.value = cursorHistory.value.pop() || ''; load() }
-watch(filtersReady, ready => { if (!ready) issueRequest?.abort() }, { flush: 'sync' })
-onBeforeUnmount(() => issueRequest?.abort())
+function abortRequests() {
+  priorityRequest?.abort()
+  issueRequest?.abort()
+}
+watch(filtersReady, ready => {
+  if (!ready) abortRequests()
+}, { flush: 'sync' })
+onBeforeUnmount(abortRequests)
 </script>

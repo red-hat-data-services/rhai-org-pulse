@@ -89,6 +89,24 @@ async function mockTrendSuites(page) {
 }
 
 test.describe('Workflow Validation module @workflow-validation', () => {
+  test('shows recorded workflow outcomes beside separate task totals', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1440, height: 960 })
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await mockRecentData(page, [{ ...summaryRows[0], suite: 'release_gate', invocationId: 'example-release-gate',
+      rhoaiVersion: '3.7.0-ea.1', tasks: 116, passed: 105, failed: 5, skipped: 6, workflows: 15,
+      workflowOutcomes: { passed: 10, failed: 5, skipped: 0, errors: 0, unknown: 0 } }])
+    await page.goto('/#/workflow-validation/recent-runs?recentVersion=3.7.0-ea.1')
+    const summary = page.getByRole('region', { name: 'Version summary' })
+    await expect(summary.getByRole('heading', { level: 4 })).toHaveText(['Workflow outcomes', 'Task outcomes'])
+    await expect(summary.getByRole('img', { name: /15 recorded workflow executions.*Passed 10, Failed 5/ })).toBeVisible()
+    await expect(summary.getByRole('img', { name: '105 passed, 5 failed, 6 skipped tasks' })).toBeVisible()
+    await expect(summary.getByText('67% passed')).toBeVisible()
+    await expect(summary.getByText('91% passed')).toBeVisible()
+    const screenshot = testInfo.outputPath('workflow-outcomes.png')
+    await page.screenshot({ path: screenshot, animations: 'disabled' })
+    await testInfo.attach('workflow-outcomes', { path: screenshot, contentType: 'image/png' })
+  })
+
   test('keeps verified bug matches when a later Jira batch fails', async ({ page }) => {
     const { createBugTickets } = require('../../server/bug-tickets')
     const keys = Array.from({ length: 101 }, (_, index) => `RHOAIENG-${1000 + index}`)
@@ -249,7 +267,9 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(count('tasks')).toHaveText('48')
     const outcomes = await Promise.all(['passed', 'failed', 'skipped'].map(async key => Number(await count(key).innerText())))
     expect(outcomes.reduce((sum, value) => sum + value, 0)).toBe(48)
-    expect((await count('tasks').boundingBox()).y).toBeLessThan((await count('passed').boundingBox()).y)
+    const taskTotal = await count('tasks').boundingBox()
+    const passedTasks = await count('passed').boundingBox()
+    expect(taskTotal.y < passedTasks.y || (taskTotal.y === passedTasks.y && taskTotal.x < passedTasks.x)).toBe(true)
     await expect(page.getByTestId('summary-bugs').getByRole('link')).toHaveText('1')
     await page.reload()
     await expect(chips.getByRole('button')).toHaveCount(2)
@@ -268,14 +288,14 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await mockRecentData(page, summaryRows)
     await page.goto('/#/workflow-validation/recent-runs')
     const counts = page.getByLabel('Task outcomes', { exact: true }).locator('dd')
-    await expect(counts).toHaveText(['258', '9', '14'])
+    await expect(counts).toHaveText(['281', '258', '9', '14'])
     await expect(page.getByRole('button', { name: 'Menu', exact: true })).toBeVisible()
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
     expect(await counts.evaluateAll(elements => elements.map(element => {
       const range = document.createRange()
       range.selectNodeContents(element)
       return range.getClientRects().length
-    }))).toEqual([1, 1, 1])
+    }))).toEqual([1, 1, 1, 1])
   })
 
   test('appends API counts to the original Recent Runs table', async ({ page }) => {
@@ -1351,6 +1371,51 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     }).toBe(true)
   })
 
+  test('updates open priority bugs with the release and recovers independently of the activity list', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1440, height: 960 })
+    await page.emulateMedia({ colorScheme: 'dark' })
+    const issue = { key: 'EXAMPLE-101', priority: 'Blocker', workflows: ['Deploy a model'], assignee: 'Release QA',
+      createdAt: '2026-11-23T10:00:00Z', url: 'https://jira.example.test/browse/EXAMPLE-101' }
+    let state = 'ready'
+    await page.route('**/api/modules/workflow-validation/bugs?**', route => {
+      const scoped = new URL(route.request().url()).searchParams.get('version') === '3.6'
+      const total = scoped ? 1 : 0
+      return route.fulfill({ json: { total, size: 50, nextCursor: null, kpis: { total, opened: total, distinctJira: total },
+        byAction: [], byCategory: [], bugs: scoped ? [{ id: 'example-101', bug_key: issue.key, jira_url: issue.url,
+          workflow: 'Deploy a model', category: 'PRODUCT_BUG', action: 'FILED', opened: true,
+          error_summary: 'The model deployment did not complete.' }] : [] } })
+    })
+    await page.route('**/api/modules/workflow-validation/bugs/open-priority?**', route => {
+      const params = new URL(route.request().url()).searchParams
+      if (state === 'failed') return route.fulfill({ status: 502, json: { error: 'OpenSearch unavailable' } })
+      const scoped = params.get('version') === '3.6'
+      const issues = scoped ? [issue] : []
+      return route.fulfill({ json: { total: issues.length, blocker: issues.length, critical: 0,
+        incomplete: state === 'partial', issues } })
+    })
+    await page.goto('/#/workflow-validation/activity?jiraScope=release&version=3.6')
+    const panel = page.getByRole('region', { name: 'Open Blocker and Critical bugs' })
+    await expect(panel.getByText('1 Blocker · 0 Critical')).toBeVisible()
+    await expect(panel.getByRole('link', { name: /EXAMPLE-101/ })).toHaveCount(1)
+    await expect(panel.getByText('Deploy a model')).toBeVisible()
+    await expect(page.getByText('The model deployment did not complete.')).toBeVisible()
+    const screenshot = testInfo.outputPath('jira-open-priority.png')
+    await page.screenshot({ path: screenshot, animations: 'disabled' })
+    await testInfo.attach('jira-open-priority', { path: screenshot, contentType: 'image/png' })
+
+    await page.getByLabel('RHOAI Version').selectOption('3.5')
+    await expect(panel.getByText('No open Blocker or Critical bugs match these filters.')).toBeVisible()
+    await expect(panel.getByRole('link', { name: /EXAMPLE-101/ })).toHaveCount(0)
+
+    state = 'partial'
+    await page.getByLabel('RHOAI Version').selectOption('3.6')
+    await expect(panel.getByText('1 verified')).toBeVisible()
+    state = 'failed'
+    await panel.getByRole('button', { name: /Refresh high-priority Jira bugs/ }).click()
+    await expect(panel.getByText('Count unavailable. Use Refresh to retry.')).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Jira Issues', exact: true })).toBeVisible()
+  })
+
   test('keeps Jira run and issue filters on the latest suite when an older lookup finishes last', async ({ page }) => {
     const filters = { versions: [], workflows: [], testSuites: [
       { value: 'smoke', count: 2 }, { value: 'release_gate', count: 1 }
@@ -1404,9 +1469,11 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     let releaseFirstLookup
     const firstLookup = new Promise(resolve => { releaseFirstLookup = resolve })
     const issueQueries = []
+    const priorityQueries = []
     page.on('request', request => {
       const url = new URL(request.url())
       if (url.pathname.endsWith('/workflow-validation/bugs')) issueQueries.push(url.searchParams)
+      if (url.pathname.endsWith('/workflow-validation/bugs/open-priority')) priorityQueries.push(url.searchParams)
     })
     await page.route('**/api/modules/workflow-validation/filters', async route => {
       lookupCount += 1
@@ -1431,6 +1498,8 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(mode).toBeDisabled()
     await expect(page.getByRole('heading', { name: 'Jira Issues', exact: true })).toHaveCount(0)
     expect(issueQueries).toHaveLength(0)
+    expect(priorityQueries).toHaveLength(0)
+    await expect(page.getByRole('region', { name: 'Open Blocker and Critical bugs' })).toHaveCount(0)
 
     await page.getByRole('button', { name: 'Retry', exact: true }).click()
     await expect(mode).toBeEnabled()
@@ -1439,6 +1508,8 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(page.getByRole('alert')).toHaveCount(0)
     expect(lookupCount).toBe(2)
     expect(issueQueries.map(query => [query.get('testSuite'), query.get('invocationId')]))
+      .toEqual([['productization', 'invocation-1']])
+    await expect.poll(() => priorityQueries.map(query => [query.get('testSuite'), query.get('invocationId')]))
       .toEqual([['productization', 'invocation-1']])
   })
 
