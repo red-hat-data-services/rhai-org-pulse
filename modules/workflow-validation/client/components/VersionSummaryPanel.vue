@@ -142,7 +142,7 @@ const coverageNotice = computed(() => {
   const coverage = props.summary.workflowCoverage
   if (!coverage) return 'Suite coverage is unavailable.'
   const { unavailableRuns } = coverage
-  if (coverage.suiteRuns === 0 && !unavailableRuns) return 'No suite plans match these filters.'
+  if (coverage.suiteRuns === 0) return unavailableRuns ? 'Suite plans could not be verified.' : 'No suite plans match these filters.'
   if (!unavailableRuns) return ''
   return `Suite coverage is unavailable for ${formatCount(unavailableRuns)} ${unavailableRuns === 1 ? 'run' : 'runs'}.`
 })

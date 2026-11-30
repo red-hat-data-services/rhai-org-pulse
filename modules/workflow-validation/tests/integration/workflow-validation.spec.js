@@ -336,6 +336,9 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     for (const [key, value] of Object.entries({ suiteRuns: 4, workflows: 32, tasks: 137, passed: 117, failed: 8, skipped: 12, bugs: 4 })) {
       await expect(panel.getByTestId(`summary-${key}`).locator('dd').first()).toHaveText(String(value))
     }
+    const coverage = panel.getByRole('region', { name: 'Suite coverage', exact: true })
+    await expect(coverage.getByTestId('summary-workflow-missing').locator('dd').first()).toHaveText('—')
+    await expect(coverage.getByText('Suite plans could not be verified.', { exact: true })).toBeVisible()
     await expect(suites.locator('tbody tr')).toHaveCount(4)
     await expect(suites.getByRole('row', { name: /sample-aramco-001/ })).toContainText('29')
     const originalCells = suites.getByRole('row', { name: 'Open run sample-aramco-001', exact: true }).getByRole('cell')

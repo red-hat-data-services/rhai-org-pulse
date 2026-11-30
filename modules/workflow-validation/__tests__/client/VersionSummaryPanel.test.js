@@ -109,6 +109,7 @@ describe('Version summary panel', () => {
 
   it.each([
     [undefined, ['—', 'Suite coverage is unavailable.']],
+    [{ missing: null, unavailableRuns: 76, suiteRuns: 0 }, ['—', 'Suite plans could not be verified.']],
     [{ missing: null, unavailableRuns: 1 }, ['—', 'Suite coverage is unavailable for 1 run.']],
     [{ missing: 0, unavailableRuns: 0 }, ['0']],
     [{ missing: 8, unavailableRuns: 2 }, ['8 confirmed', 'Suite coverage is unavailable for 2 runs.']]
