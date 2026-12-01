@@ -607,6 +607,11 @@ test.describe('Releases Build Health @releases', () => {
 
     await page.goto('/#/releases/reports');
     await page.getByRole('button', { name: 'Build Health' }).click();
+    const overviewHistory = page.getByRole('region', { name: 'Daily build history' });
+    await expect(overviewHistory).toContainText('1 mixed day');
+    await expect(overviewHistory).toContainText('14 no-run days');
+    await expect(overviewHistory.getByRole('img', { name: /Oct 1, partial UTC day: mixed, 3 runs, 2 passed · 1 failed/ })).toBeVisible();
+    await expect(overviewHistory.getByRole('img', { name: /no runs/ })).toHaveCount(14);
     await page.getByRole('tab', { name: 'Trend' }).click();
     await expect(page.getByRole('heading', { name: 'Daily history' })).toBeVisible();
     await expect(page.getByRole('group', { name: 'History color legend' })).toBeVisible();
