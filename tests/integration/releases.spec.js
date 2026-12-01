@@ -260,52 +260,14 @@ test.describe('Releases Build Health @releases', () => {
     }
   });
 
-  test('enriches failed cases with runtime dashboard ownership and responsible individuals', async () => {
+  test('preserves supplied ownership without reading another module or enriching runs', async () => {
     const app = express();
     const router = express.Router();
     let stored = null;
-    const teamOwnership = {
-      teams: [{
-        name: 'Zaffre',
-        ci_tags: ['MaaSCI'],
-        path_patterns: ['maas/'],
-        slack_handle: '@openshift-ai-dashboard-zaffre-scrum'
-      }]
-    };
-    const teamsData = {
-      teams: {
-        team_123abc: {
-          id: 'team_123abc',
-          name: 'Zaffre',
-          managers: ['jhuff', 'dgutride'],
-          metadata: {
-            field_pm: ['abellusc'],
-            field_lead: ['aballant']
-          }
-        }
-      }
-    };
-    const registryData = {
-      people: {
-        jhuff: { uid: 'jhuff', name: 'Jessie Kaempf', email: 'jhuff@redhat.com' },
-        dgutride: { uid: 'dgutride', name: 'Dana Gutride', email: 'dgutride@redhat.com' },
-        abellusc: { uid: 'abellusc', name: 'Adam Bellusci', email: 'abellusc@redhat.com' },
-        aballant: { uid: 'aballant', name: 'Andrew Ballantyne', email: 'aballant@redhat.com' }
-      }
-    };
-    const fieldDefinitions = {
-      teamFields: [
-        { id: 'field_pm', label: 'Product Manager', deleted: false },
-        { id: 'field_lead', label: 'Engineering Lead', deleted: false }
-      ]
-    };
     const storage = {
       async readFromStorage(key) {
         if (key === 'releases/build-health/runs.json') return stored ? structuredClone(stored) : null;
-        if (key === 'team-data/teams.json') return structuredClone(teamsData);
-        if (key === 'team-data/registry.json') return structuredClone(registryData);
-        if (key === 'team-data/field-definitions.json') return structuredClone(fieldDefinitions);
-        return null;
+        throw new Error(`Unexpected storage read: ${key}`);
       },
       async writeToStorage(_key, data) { stored = structuredClone(data); }
     };
@@ -319,12 +281,7 @@ test.describe('Releases Build Health @releases', () => {
     const requireScope = scope => (req, res, next) => req.tokenScopes.includes(scope)
       ? next()
       : res.status(403).json({ error: 'Token scope insufficient', requiredScope: scope });
-    let fetchCount = 0;
-    const fetchTeamOwnership = async () => {
-      fetchCount++;
-      return structuredClone(teamOwnership);
-    };
-    registerBuildHealthRoutes(router, { storage, requireAuth, requireScope, fetchTeamOwnership });
+    registerBuildHealthRoutes(router, { storage, requireAuth, requireScope });
     app.use('/api/modules/releases', router);
     const server = await new Promise(resolve => {
       const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
@@ -362,27 +319,16 @@ test.describe('Releases Build Health @releases', () => {
               status: 'FAILED',
               filePath: 'packages/cypress/cypress/tests/e2e/maas/testApiKeys.cy.ts',
               area: 'maas',
-              tags: ['@MaaS', '@MaaSCI']
+              tags: ['@MaaS', '@MaaSCI'],
+              ownership: { teamId: 'team_123abc', teamName: 'Zaffre', source: 'producer', confidence: 'high' }
             }]
           }
         })
       });
 
       expect(response.status).toBe(200);
-      expect(fetchCount).toBe(1);
-      expect(stored.runs[0].tests.failedCases[0].ownership).toMatchObject({
-        teamId: 'team_123abc',
-        teamName: 'Zaffre',
-        source: 'dashboard-team-ownership',
-        confidence: 'high',
-        matchedBy: 'area',
-        slackHandle: '@openshift-ai-dashboard-zaffre-scrum',
-        individuals: [
-          { uid: 'jhuff', name: 'Jessie Kaempf', email: 'jhuff@redhat.com', role: 'manager' },
-          { uid: 'dgutride', name: 'Dana Gutride', email: 'dgutride@redhat.com', role: 'manager' },
-          { uid: 'abellusc', name: 'Adam Bellusci', email: 'abellusc@redhat.com', role: 'product-manager' },
-          { uid: 'aballant', name: 'Andrew Ballantyne', email: 'aballant@redhat.com', role: 'engineering-lead' }
-        ]
+      expect(stored.runs[0].tests.failedCases[0].ownership).toEqual({
+        teamId: 'team_123abc', teamName: 'Zaffre', source: 'producer', confidence: 'high'
       });
     } finally {
       await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
@@ -452,7 +398,8 @@ test.describe('Releases Build Health @releases', () => {
         officialRun(3, 'ROSA', '2026-09-30T12:00:00.000Z'),
         officialRun(4, 'AWS', '2026-09-01T12:00:00.000Z', 'FAILURE')
       ], '3.6', 14);
-      expect(staleFailure.status).toBe('failing');
+      expect(staleFailure.status).toBe('incomplete');
+      expect(makeReport([officialRun(4, 'AWS', '2026-09-01T12:00:00.000Z', 'FAILURE')], '3.6', 14).status).toBe('stale');
 
       const unknownEnvironment = makeReport([
         officialRun(5, null, '2026-09-30T12:00:00.000Z')
@@ -858,6 +805,24 @@ test.describe('Releases Build Health @releases', () => {
     const abortedStatus = page.getByTestId('environment-breakdown').getByText('ABORTED', { exact: true });
     await expect(abortedStatus).toBeVisible();
     await expect(abortedStatus).toHaveClass(/bg-amber-100/);
+  });
+
+  test('does not present missing failure counts as zero when area details exist', async ({ page }) => {
+    const run = {
+      runKey: 'jenkins/job#1', jenkins: { buildNumber: 1, buildUrl: 'https://jenkins.example.com/1/' },
+      run: { result: 'FAILURE', completedAt: '2026-10-01T12:00:00.000Z' },
+      environment: { name: 'AWS' }, stages: [],
+      tests: { collectionState: 'complete', counts: {}, failedCases: [], passedCases: [{ name: 'works', suite: 'Projects', area: 'projects' }] }
+    };
+    await page.route(url => url.pathname.endsWith('/build-health/versions'), route => route.fulfill({ json: { versions: [{ version: '3.6', label: '3.6', runCount: 1 }] } }));
+    await page.route(url => url.pathname.endsWith('/build-health/report'), route => route.fulfill({ json: {
+      version: '3.6', days: 14, status: 'failing', latestRun: run, recentRuns: [run],
+      rolling: { successful: 0, total: 1, rate: 0 }, environments: [{ name: 'AWS', latestRun: run, health: 'failing', rolling: { total: 1, successful: 0 } }], runCount: 1
+    } }));
+    await page.goto('/#/releases/reports?report=build-health');
+    const areas = page.getByRole('region', { name: 'Selected build product areas' });
+    await expect(areas.getByText('Failure count unavailable')).toBeVisible();
+    await expect(areas.getByText('0', { exact: true })).toHaveCount(0);
   });
 
   test('explains when a build has unavailable test results', async ({ page }) => {

@@ -124,7 +124,7 @@ describe('BuildHealthReport', () => {
     await flushPromises()
     await flushPromises()
 
-    const latestBuild = wrapper.get('section[aria-labelledby="release-health-title"]')
+    const latestBuild = wrapper.get('section[aria-label="Selected build"]')
     expect(latestBuild.text()).toContain('Root cause analysis')
     expect(latestBuild.text()).toContain('A missing service namespace caused the failures.')
     expect(latestBuild.text()).toContain('Four MaaS tests failed.')

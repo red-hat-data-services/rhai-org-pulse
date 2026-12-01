@@ -150,8 +150,8 @@
             </template>
             <template v-else>
               <div class="mt-5">
-                <p class="text-4xl font-black tracking-tight text-slate-900 dark:text-white">{{ failureCount(selectedRun) }}</p>
-                <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">failed tests in build #{{ selectedRun.jenkins.buildNumber }} · {{ resultLabel(selectedRun.run.result) }}</p>
+                <p class="text-4xl font-black tracking-tight text-slate-900 dark:text-white">{{ failureCount(selectedRun) ?? '—' }}</p>
+                <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">{{ failureCount(selectedRun) === null ? 'Failure count unavailable' : 'failed tests' }} in build #{{ selectedRun.jenkins.buildNumber }} · {{ resultLabel(selectedRun.run.result) }}</p>
               </div>
               <ul class="mt-4 space-y-3">
                 <li v-for="area in areaSummaries(selectedRun)" :key="area.key" class="rounded-lg border p-3 transition-all duration-150" :class="areaRowClass(area)">
@@ -657,7 +657,7 @@ function statusInfo(data) {
   if (data.status === 'healthy' && latestEnvironmentUnknown(data)) return 'The latest build passed, but its environment was not reported. Health for a named environment is not confirmed.'
   if (data.status === 'healthy' && hasUnknownEnvironment(data)) return 'The named environments have current passing runs, but some runs have no environment label. Coverage may be incomplete.'
   if (data.status === 'healthy') return 'Every reported environment has a current passing run in the selected window.'
-  if (data.status === 'failing') return 'At least one environment has a latest reported failure. A known failure stays visible even when its run is outside the selected window.'
+  if (data.status === 'failing') return 'At least one environment has a latest failure in the selected window.'
   if (data.status === 'needs-attention') return 'At least one environment has an unstable or aborted latest result.'
   if (data.status === 'incomplete' && hasUnknownEnvironment(data)) return 'Some builds lack an environment value, so health for each environment cannot be confirmed.'
   if (data.status === 'incomplete') return 'At least one reported environment has no run in the selected window, so health is not confirmed everywhere.'
@@ -668,8 +668,8 @@ function statusInfo(data) {
 function environmentSummary(data) {
   if (data.environments.every(item => item.name === 'Unknown environment')) return 'Environment unknown'
   const failing = data.environments.filter(item => item.health === 'failing').length
-  const attention = data.environments.filter(item => ['unstable', 'aborted'].includes(item.health)).length
-  const stale = data.environments.filter(item => item.latestRun && !item.rolling.total && !['failing', 'unstable', 'aborted'].includes(item.health)).length
+  const attention = data.environments.filter(item => item.rolling.total && ['unstable', 'aborted'].includes(item.health)).length
+  const stale = data.environments.filter(item => item.latestRun && !item.rolling.total).length
   if (failing) return `${failing} failing`
   if (attention) return `${attention} need attention`
   if (stale) return `${stale} stale`
@@ -689,15 +689,16 @@ function answerTitle(data) {
 
 function answerDetail(data) {
   if (data.status === 'failing') {
-    const failing = data.environments.filter(item => item.health === 'failing')
+    const failing = data.environments.filter(item => item.rolling.total && item.health === 'failing')
     const names = failing.map(item => item.name)
-    const failedTests = failing.reduce((total, item) => total + failureCount(item.latestRun), 0)
-    const result = failedTests ? `${failedTests} failed test${failedTests === 1 ? '' : 's'}` : 'Latest build did not complete cleanly'
+    const counts = failing.map(item => failureCount(item.latestRun))
+    const failedTests = counts.every(Number.isInteger) ? counts.reduce((total, count) => total + count, 0) : null
+    const result = failedTests === null ? 'Failure count unavailable' : failedTests ? `${failedTests} failed test${failedTests === 1 ? '' : 's'}` : 'Latest build did not complete cleanly'
     const ownerCoverage = failedTests ? [...new Set(failing.map(item => ownerCoverageSummary(item.latestRun)))].join('; ') : ''
     return `${names.join(', ')} · ${result}${ownerCoverage ? ` · ${ownerCoverage}` : ''}`
   }
   if (data.status === 'needs-attention') {
-    const names = data.environments.filter(item => ['unstable', 'aborted'].includes(item.health)).map(item => item.name)
+    const names = data.environments.filter(item => item.rolling.total && ['unstable', 'aborted'].includes(item.health)).map(item => item.name)
     return `${names.join(', ')} · latest result needs attention.`
   }
   if (data.status === 'stale') return `No builds for ${reportLabel(data)} in the last ${data.days} days.`
@@ -717,7 +718,7 @@ function hasFailure(run) {
 
 function failureCount(run) {
   if (Number.isInteger(run.tests?.counts?.failed)) return run.tests.counts.failed
-  return Array.isArray(run.tests?.failedCases) ? run.tests.failedCases.length : 0
+  return null
 }
 
 function selectedFailureSummary(run) {

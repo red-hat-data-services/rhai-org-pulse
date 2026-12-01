@@ -17,10 +17,6 @@ const PASSED_CASES_MAX_ITEMS = 500
 const ODH_NIGHTLY_GROUP = 'stream:odh-nightly'
 const UNVERSIONED_GROUP = 'unversioned'
 const AGENT_ANALYSIS_SUMMARY_MAX_LENGTH = 128 * 1024
-const TEAM_OWNERSHIP_URL = 'https://raw.githubusercontent.com/opendatahub-io/odh-dashboard/main/packages/cypress/cypress/tests/e2e/team-ownership.json'
-const TEAM_OWNERSHIP_CACHE_TTL_MS = 5 * 60 * 1000
-
-let teamOwnershipCache = null
 
 
 function isIsoDate(value) {
@@ -262,121 +258,6 @@ function normalizeTestCaseTags(tags) {
   return [...new Set(tags.map(tag => tag.trim()).filter(Boolean))].slice(0, TEST_CASE_TAGS_MAX_ITEMS)
 }
 
-async function fetchTeamOwnership() {
-  const now = Date.now()
-  if (teamOwnershipCache && now - teamOwnershipCache.fetchedAt < TEAM_OWNERSHIP_CACHE_TTL_MS) {
-    return teamOwnershipCache.data
-  }
-
-  try {
-    const response = await fetch(TEAM_OWNERSHIP_URL, { signal: AbortSignal.timeout(5000) })
-    if (!response.ok) throw new Error(`Failed to fetch dashboard team ownership: ${response.status}`)
-    const data = await response.json()
-    teamOwnershipCache = { data, fetchedAt: now }
-    return data
-  } catch (error) {
-    if (teamOwnershipCache) return teamOwnershipCache.data
-    throw error
-  }
-}
-
-function normalizeOwnershipPath(value) {
-  return String(value || '').trim().replace(/^\/+|\/+$/g, '').toLowerCase()
-}
-
-function normalizeOwnershipTag(value) {
-  return String(value || '').trim().replace(/^@/, '').toLowerCase()
-}
-
-function matchTeamForTestCase(testCase, teamOwnership) {
-  const teams = Array.isArray(teamOwnership?.teams) ? teamOwnership.teams : []
-  const area = normalizeOwnershipPath(testCase.area)
-  const filePathSegments = String(testCase.filePath || '')
-    .toLowerCase()
-    .split('/')
-    .filter(Boolean)
-  const tags = Array.isArray(testCase.tags) ? testCase.tags.map(normalizeOwnershipTag) : []
-  let bestMatch = null
-
-  for (const team of teams) {
-    const patterns = Array.isArray(team.path_patterns) ? team.path_patterns : []
-    const ciTags = Array.isArray(team.ci_tags) ? team.ci_tags : []
-    const areaMatched = Boolean(area) && patterns.some(pattern => normalizeOwnershipPath(pattern) === area)
-    const pathMatched = patterns.some(pattern => filePathSegments.includes(normalizeOwnershipPath(pattern)))
-    const tagMatched = tags.some(tag => ciTags.some(ciTag => normalizeOwnershipTag(ciTag) === tag))
-    const score = (areaMatched ? 3 : 0) + (pathMatched ? 2 : 0) + (tagMatched ? 1 : 0)
-    if (!score) continue
-    if (!bestMatch || score > bestMatch.score) {
-      bestMatch = {
-        team,
-        score,
-        matchedBy: areaMatched ? 'area' : pathMatched ? 'filePath' : 'tags',
-        confidence: areaMatched || pathMatched ? 'high' : 'medium'
-      }
-    }
-  }
-
-  return bestMatch
-}
-
-function resolveIndividuals(uids, registry, role) {
-  return [...new Set(uids)].map(uid => {
-    const person = registry?.people?.[uid]
-    return {
-      uid,
-      name: person?.name || null,
-      email: person?.email || null,
-      role
-    }
-  })
-}
-
-function teamFieldIdByLabel(fieldDefinitions, label) {
-  return (fieldDefinitions?.teamFields || []).find(field => !field.deleted && field.label === label)?.id || null
-}
-
-async function enrichRunOwnership(run, context) {
-  if (!run.tests?.failedCases?.length) return run
-
-  try {
-    const fetchOwnership = context.fetchTeamOwnership || fetchTeamOwnership
-    const [teamOwnership, teamsData, registryData, fieldDefinitions] = await Promise.all([
-      fetchOwnership(),
-      context.storage.readFromStorage('team-data/teams.json'),
-      context.storage.readFromStorage('team-data/registry.json'),
-      context.storage.readFromStorage('team-data/field-definitions.json')
-    ])
-    const teams = Object.values(teamsData?.teams || {})
-    const productManagerFieldId = teamFieldIdByLabel(fieldDefinitions, 'Product Manager')
-    const engineeringLeadFieldId = teamFieldIdByLabel(fieldDefinitions, 'Engineering Lead')
-
-    for (const testCase of run.tests.failedCases) {
-      const match = matchTeamForTestCase(testCase, teamOwnership)
-      if (!match) continue
-      const orgPulseTeam = teams.find(team => team.name?.toLowerCase() === match.team.name.toLowerCase())
-      const individuals = [
-        ...resolveIndividuals(orgPulseTeam?.managers || [], registryData, 'manager'),
-        ...resolveIndividuals(orgPulseTeam?.metadata?.[productManagerFieldId] || [], registryData, 'product-manager'),
-        ...resolveIndividuals(orgPulseTeam?.metadata?.[engineeringLeadFieldId] || [], registryData, 'engineering-lead')
-      ]
-
-      testCase.ownership = {
-        teamId: orgPulseTeam?.id || null,
-        teamName: match.team.name,
-        source: 'dashboard-team-ownership',
-        confidence: match.confidence,
-        matchedBy: match.matchedBy,
-        slackHandle: match.team.slack_handle || null,
-        individuals
-      }
-    }
-  } catch (error) {
-    console.warn('[releases] Failed to enrich build-health ownership:', error.message)
-  }
-
-  return run
-}
-
 function rateFor(runs, since) {
   const eligible = runs.filter(run => {
     const completed = Date.parse(run.run.completedAt)
@@ -443,8 +324,8 @@ function makeReport(runs, version, days) {
     })
     .sort((a, b) => Date.parse(b.run.completedAt) - Date.parse(a.run.completedAt))
   const unsuccessfulWindowRuns = windowRuns.filter(run => run.run.result !== 'SUCCESS')
-  const status = environments.some(env => env.health === 'failing') ? 'failing'
-    : environments.some(env => ['unstable', 'aborted'].includes(env.health)) ? 'needs-attention'
+  const status = environments.some(env => env.rolling.total && env.health === 'failing') ? 'failing'
+    : environments.some(env => env.rolling.total && ['unstable', 'aborted'].includes(env.health)) ? 'needs-attention'
       : !rolling.total ? (last ? 'stale' : 'no-data')
         : environments.some(env => env.latestRun && !env.rolling.total) || environments.some(env => env.name === 'Unknown environment') ? 'incomplete'
           : environments.length ? 'healthy' : 'no-data'
@@ -660,7 +541,6 @@ module.exports = function registerBuildHealthRoutes(router, context) {
     const validation = validatePayload(req.body)
     if (validation.errors.length) return res.status(400).json({ error: 'Invalid build health payload', details: validation.errors })
     const run = normalizedRun(req.body)
-    await enrichRunOwnership(run, context)
     const status = await upsertRun(run)
     return res.json({ status, runKey: run.runKey, version: run.release.version })
   })
@@ -796,4 +676,4 @@ module.exports = function registerBuildHealthRoutes(router, context) {
   })
 }
 
-module.exports._private = { dailyTrendFor, enrichRunOwnership, makeReport, matchTeamForTestCase, normalizedRun, rateFor, releaseVersion, reportGroup, runKeyFor, validateAnalysisPayload, validatePayload }
+module.exports._private = { dailyTrendFor, makeReport, normalizedRun, rateFor, releaseVersion, reportGroup, runKeyFor, validateAnalysisPayload, validatePayload }
