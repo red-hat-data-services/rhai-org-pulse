@@ -49,7 +49,7 @@
       <div v-if="activeView === 'overview'" role="tabpanel" class="space-y-4">
         <div class="grid gap-4 lg:grid-cols-[minmax(280px,0.6fr)_minmax(0,1.4fr)]">
           <div class="space-y-4">
-          <section aria-label="Selected build" class="relative rounded-xl border border-t-4 bg-white p-6 shadow-sm dark:bg-slate-800" :class="latestCardClass(report)" aria-labelledby="release-health-title">
+          <section aria-label="Selected build" class="relative rounded-xl border border-t-4 bg-white p-6 shadow-sm dark:bg-slate-800" :class="latestCardClass(report)">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <span class="text-[11px] font-extrabold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">{{ selectedRun?.runKey === report.latestRun?.runKey ? 'Latest build' : 'Selected build' }}</span>
             </div>

@@ -501,10 +501,10 @@ test.describe('Releases Build Health @releases', () => {
     await olderButton.focus();
     await page.keyboard.press('Enter');
     await expect(olderButton).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByRole('region', { name: 'Selected build' })).toContainText(`Build #${older}`);
+    await expect(page.getByRole('region', { name: 'Selected build', exact: true })).toContainText(`Build #${older}`);
     await nav.getByRole('button', { name: '3.6', exact: true }).click();
     await expect(nav.getByRole('button', { name: new RegExp(`Build #${older}.*Latest`) })).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByRole('region', { name: 'Selected build' })).toContainText(`Build #${older}`);
+    await expect(page.getByRole('region', { name: 'Selected build', exact: true })).toContainText(`Build #${older}`);
   });
 
   test('shows every published ODH nightly build in the report', async ({ page }) => {
@@ -529,7 +529,7 @@ test.describe('Releases Build Health @releases', () => {
     await expect(page.getByRole('button', { name: 'ODH nightly', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByRole('group', { name: 'Downstream product versions' })).toHaveCount(0);
     await expect(page.getByRole('heading', { name: 'At least one environment is failing' })).toBeVisible();
-    await expect(page.getByRole('region', { name: 'Selected build' })).toContainText('Build #8');
+    await expect(page.getByRole('region', { name: 'Selected build', exact: true })).toContainText(`Build #${report.latestRun.jenkins.buildNumber}`);
     await expect(page.getByText('50%', { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Open details for build #8' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Open details for build #10' })).toBeVisible();
@@ -846,7 +846,7 @@ test.describe('Releases Build Health @releases', () => {
       latestRun: unavailableRun,
       recentRuns: [unavailableRun],
       recentRunCount: 1,
-      environments: [{ name: 'IBM', latestRun: unavailableRun, health: 'failing' }],
+      environments: [{ name: 'IBM', latestRun: unavailableRun, health: 'failing', rolling: { total: 1, successful: 0 } }],
       runCount: 1
     };
 
@@ -954,7 +954,7 @@ test.describe('Releases Build Health @releases', () => {
     await expect(page.getByRole('tab', { name: 'Investigate' })).toHaveCount(0);
     const latestProductAreas = page.getByRole('region', { name: 'Selected build product areas' });
     await expect(latestProductAreas).toBeVisible();
-    const latestBuild = page.locator('section[aria-labelledby="release-health-title"]');
+    const latestBuild = page.getByRole('region', { name: 'Selected build', exact: true });
     const recentBuilds = page.getByRole('region', { name: 'Recent builds' });
     await expect(recentBuilds).toBeVisible();
     const latestBuildBox = await latestBuild.boundingBox();
@@ -1007,9 +1007,9 @@ test.describe('Releases Build Health @releases', () => {
     await expect(dialog).toContainText('The failure occurred before test setup completed.');
 
     await dialog.getByRole('tab', { name: 'Product areas' }).click();
-    const ownerInfo = dialog.getByRole('button', { name: 'How to interpret test ownership' });
+    const ownerInfo = dialog.getByRole('button', { name: 'How to interpret product areas' });
     await ownerInfo.click();
-    await expect(page.getByRole('note').getByText(/not proof that the team caused the build failure/)).toBeVisible();
+    await expect(page.getByRole('note').getByText(/not proof of responsibility/)).toBeVisible();
     await expect(dialog).toContainText('5 passed · 4 failed · 0 skipped');
     await expect(dialog.getByRole('heading', { name: 'Product area results' })).toBeVisible();
     await expect(dialog.getByText('Data Science Projects', { exact: true }).first()).toBeVisible();
