@@ -82,6 +82,8 @@
     },
     "vue": "3.5.43",
     "katex": "^0.18.11",
-    "mongoose": "9.11.4"
+    "mongoose": "9.11.4",
+    "cross-spawn": "7.1.2",
+    "fast-xml-parser": "5.12.1"
   }
 }
