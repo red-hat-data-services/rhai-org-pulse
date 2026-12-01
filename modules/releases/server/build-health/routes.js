@@ -305,6 +305,76 @@ module.exports = function registerBuildHealthRoutes(router, context) {
   /**
    * @openapi
    * /api/modules/releases/build-health/runs:
+   *   get:
+   *     summary: List E2E build health runs with optional stream and time-window filters
+   *     tags: [Releases - Build Health]
+   *     parameters:
+   *       - in: query
+   *         name: stream
+   *         schema: { type: string, enum: [odh-nightly, rhoai-nightly, release] }
+   *         description: Filter to a single reporting stream
+   *       - in: query
+   *         name: days
+   *         schema: { type: integer, minimum: 1, maximum: 90 }
+   *         description: Limit to runs completed within this many days (omit for all runs)
+   *     responses:
+   *       200:
+   *         description: Array of build health runs, newest first
+   *         content:
+   *           application/json:
+   *             schema:
+   *               type: object
+   *               properties:
+   *                 runs: { type: array, items: { type: object } }
+   */
+  router.get('/build-health/runs', requireAuth, async function (req, res) {
+    let runs = await readRuns()
+    const stream = req.query.stream
+    if (stream && VALID_STREAMS.has(stream)) {
+      runs = runs.filter(r => r.reporting.stream === stream)
+    }
+    const daysParam = req.query.days
+    if (daysParam) {
+      const days = Math.min(Math.max(parseInt(daysParam, 10) || 30, 1), 90)
+      const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString()
+      runs = runs.filter(r => r.run.completedAt >= cutoff)
+    }
+    res.json({ runs })
+  })
+
+  /**
+   * @openapi
+   * /api/modules/releases/build-health/run:
+   *   get:
+   *     summary: Get a single build health run by its runKey
+   *     tags: [Releases - Build Health]
+   *     parameters:
+   *       - in: query
+   *         name: key
+   *         required: true
+   *         schema: { type: string }
+   *         description: The run key (instance/job#buildNumber)
+   *     responses:
+   *       200:
+   *         description: Single build health run
+   *         content:
+   *           application/json:
+   *             schema: { type: object }
+   *       400: { description: Missing key parameter }
+   *       404: { description: Run not found }
+   */
+  router.get('/build-health/run', requireAuth, async function (req, res) {
+    const key = req.query.key
+    if (!key) return res.status(400).json({ error: 'key query parameter is required' })
+    const runs = await readRuns()
+    const run = runs.find(r => r.runKey === key)
+    if (!run) return res.status(404).json({ error: 'Run not found' })
+    res.json(run)
+  })
+
+  /**
+   * @openapi
+   * /api/modules/releases/build-health/runs:
    *   post:
    *     summary: Ingest a completed Jenkins build health record
    *     tags: [Releases - Build Health]

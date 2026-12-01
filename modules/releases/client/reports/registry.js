@@ -72,5 +72,13 @@ export const reports = [
     icon: 'ShieldCheck',
     tags: ['Security', 'CVE', 'Pre-Release'],
     component: defineAsyncComponent(() => import('./PreReleaseCveReport.vue'))
+  },
+  {
+    id: 'e2e-build-health',
+    label: 'E2E Build Health',
+    description: 'End-to-end test run results with failure investigation, agent analysis, and Jenkins links.',
+    icon: 'Activity',
+    tags: ['E2E', 'Build Health', 'Testing'],
+    component: defineAsyncComponent(() => import('./BuildHealthReport.vue'))
   }
 ]

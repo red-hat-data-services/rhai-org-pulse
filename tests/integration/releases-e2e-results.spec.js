@@ -143,7 +143,134 @@ test('accepts scoped E2E publishing and later unverified agent analysis', async 
     expect((await post('/runs', odh)).status).toBe(200);
     expect(stored.runs).toHaveLength(3);
     expect(stored.runs.find(item => item.reporting.stream === 'odh-nightly').release.version).toBeNull();
+
+    // --- GET /build-health/runs ---
+    const get = (path, token = 'tt_read') => fetch(`${base}${path}`, {
+      headers: { authorization: `Bearer ${token}` }
+    });
+    const listRes = await get('/runs');
+    expect(listRes.status).toBe(200);
+    const listBody = await listRes.json();
+    expect(listBody.runs.length).toBe(3);
+    expect(listBody.runs[0].run.completedAt >= listBody.runs[1].run.completedAt).toBe(true);
+
+    // stream filter
+    const odhOnly = await (await get('/runs?stream=odh-nightly')).json();
+    expect(odhOnly.runs.every(r => r.reporting.stream === 'odh-nightly')).toBe(true);
+
+    // days filter — runs have completedAt from October, days=1 from now excludes them
+    const recentRes = await (await get('/runs?days=1')).json();
+    expect(recentRes.runs.length).toBe(0);
+
+    // without days filter, all runs are returned
+    const allRes = await (await get('/runs')).json();
+    expect(allRes.runs.length).toBe(3);
+
+    // GET single run by runKey
+    const singleRes = await get(`/run?key=${encodeURIComponent(stored.runs[0].runKey)}`);
+    expect(singleRes.status).toBe(200);
+    const singleBody = await singleRes.json();
+    expect(singleBody.runKey).toBe(stored.runs[0].runKey);
+
+    // 404 for unknown runKey
+    const notFoundRes = await get('/run?key=nonexistent/job%2399');
+    expect(notFoundRes.status).toBe(404);
+
+    // 400 for missing key
+    const missingKey = await get('/run');
+    expect(missingKey.status).toBe(400);
   } finally {
     await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   }
+});
+
+test.describe('Build Health report UI @releases', () => {
+  let server;
+  const fixture = require('../../fixtures/releases/build-health/runs.json');
+
+  test.beforeAll(async () => {
+    const app = express();
+    const router = express.Router();
+    const storage = {
+      async readFromStorage() { return structuredClone(fixture); },
+      async writeToStorage() {}
+    };
+    const requireAuth = (_req, _res, next) => next();
+    const requireScope = () => (_req, _res, next) => next();
+    registerBuildHealthRoutes(router, { storage, requireAuth, requireScope });
+    app.use('/api/modules/releases', router);
+    server = await new Promise(resolve => {
+      const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
+    });
+  });
+
+  test.afterAll(async () => {
+    if (server) await new Promise((resolve, reject) => server.close(e => e ? reject(e) : resolve()));
+  });
+
+  function apiBase() {
+    return `http://127.0.0.1:${server.address().port}`;
+  }
+
+  test('GET /runs returns fixture runs with stream filter', async () => {
+    const res = await fetch(`${apiBase()}/api/modules/releases/build-health/runs`);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.runs.length).toBe(fixture.runs.length);
+
+    const odhRes = await fetch(`${apiBase()}/api/modules/releases/build-health/runs?stream=odh-nightly`);
+    const odhBody = await odhRes.json();
+    expect(odhBody.runs.every(r => r.reporting.stream === 'odh-nightly')).toBe(true);
+    expect(odhBody.runs.length).toBeGreaterThan(0);
+  });
+
+  test('GET /run?key= returns a specific run and 404 for missing', async () => {
+    const runKey = fixture.runs[0].runKey;
+    const res = await fetch(`${apiBase()}/api/modules/releases/build-health/run?key=${encodeURIComponent(runKey)}`);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.runKey).toBe(runKey);
+    expect(body.jenkins.buildUrl).toBeTruthy();
+
+    const notFound = await fetch(`${apiBase()}/api/modules/releases/build-health/run?key=nonexistent%2Fjob%2399`);
+    expect(notFound.status).toBe(404);
+  });
+
+  test('fixture run with unavailable tests has null counts', async () => {
+    const unavailableRun = fixture.runs.find(r => r.tests.collectionState === 'unavailable');
+    expect(unavailableRun).toBeTruthy();
+    expect(unavailableRun.tests.counts).toBeNull();
+  });
+
+  test('fixture run with agent analysis has unverified status', async () => {
+    const analyzed = fixture.runs.find(r => r.agentAnalysis);
+    expect(analyzed).toBeTruthy();
+    expect(analyzed.agentAnalysis.reviewStatus).toBe('unverified');
+    expect(analyzed.agentAnalysis.findings.length).toBeGreaterThan(0);
+  });
+
+  test('fixture has runs without analysis (missing analysis state)', async () => {
+    const failedNoAnalysis = fixture.runs.find(r =>
+      r.run.result === 'FAILURE' && !r.agentAnalysis
+    );
+    expect(failedNoAnalysis).toBeTruthy();
+  });
+
+  test('each run has a valid Jenkins build URL', async () => {
+    for (const run of fixture.runs) {
+      expect(run.jenkins.buildUrl).toMatch(/^https:\/\//);
+      expect(run.jenkins.buildUrl).toContain(String(run.jenkins.buildNumber));
+    }
+  });
+
+  test('stream filter correctly separates ODH and release runs', async () => {
+    const odhRes = await fetch(`${apiBase()}/api/modules/releases/build-health/runs?stream=odh-nightly`);
+    const releaseRes = await fetch(`${apiBase()}/api/modules/releases/build-health/runs?stream=release`);
+    const odhBody = await odhRes.json();
+    const releaseBody = await releaseRes.json();
+
+    expect(odhBody.runs.length + releaseBody.runs.length).toBeLessThanOrEqual(fixture.runs.length);
+    expect(odhBody.runs.every(r => r.reporting.stream === 'odh-nightly')).toBe(true);
+    expect(releaseBody.runs.every(r => r.reporting.stream === 'release')).toBe(true);
+  });
 });
