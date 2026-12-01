@@ -7,9 +7,16 @@ for (const [path, heading] of [
   ['ai%2Dcatalyst/report', 'Monthly Report'],
 ]) {
   test(`@ai-catalyst ${heading} honors normalized links and reports unavailable months`, async ({ page }) => {
-    await page.goto(`/#/${path}?month=2026-08`);
+    let failSeptember = true;
+    await page.route('**/api/modules/ai-catalyst/boards/2026-09*', route => failSeptember
+      ? route.fulfill({ status: 503, json: { error: 'September fetch failed' } })
+      : route.continue());
+    await page.goto(`/#/${path}?month=2026-09`);
     await expect(page.getByRole('heading', { name: heading })).toBeVisible();
+    await expect(page.getByText('September fetch failed')).toBeVisible();
+    await page.evaluate(() => { window.location.hash = window.location.hash.replace('2026-09', '2026-08'); });
     await expect(page.getByText('Board for 2026-08 is unavailable.')).toBeVisible();
+    failSeptember = false;
     await page.locator('main select').first().selectOption('2026-09');
     await expect(page).toHaveURL(/month=2026-09$/);
     await expect(page.getByText('Board for 2026-08 is unavailable.')).toHaveCount(0);

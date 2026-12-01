@@ -698,9 +698,14 @@ module.exports = function registerRoutes(router, context) {
    *     responses:
    *       200:
    *         description: Aggregate statistics
+   *       400:
+   *         description: Invalid month format
    */
   router.get('/stats', requireAuth, requireScope('ai-catalyst:read'), async function(req, res) {
     const { month } = req.query;
+    if (month !== undefined && (typeof month !== 'string' || !BOARD_MONTH_RE.test(month))) {
+      return res.status(400).json({ error: 'Month must be in YYYY-MM format' });
+    }
     const index = DEMO_MODE ? getDemoIndex() : await readIndex();
 
     if (month) {

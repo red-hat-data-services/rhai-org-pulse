@@ -160,6 +160,9 @@ describe('ai-catalyst server module', () => {
     }
     const diagnostics = context.registerDiagnostics.mock.calls[0][0]
     expect(await diagnostics()).toMatchObject({ boardCount: 1, boards: [{ month: '2026-12' }] })
+    const invalidStats = { json: vi.fn(), status: vi.fn().mockReturnThis() }
+    await handlers['/stats']({ query: { month: '2026-13' } }, invalidStats)
+    expect(invalidStats.status).toHaveBeenCalledWith(400)
     expect(storage.readFromStorage).not.toHaveBeenCalledWith('ai-catalyst/boards/2026-13.json')
   })
 

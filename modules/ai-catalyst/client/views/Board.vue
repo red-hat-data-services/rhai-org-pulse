@@ -34,6 +34,7 @@ async function loadBoards() {
 async function loadCandidates() {
   const requestId = ++candidateRequestId
   const month = selectedMonth.value
+  error.value = null
   if (!month) {
     candidates.value = []
     pillars.value = []
@@ -43,7 +44,6 @@ async function loadCandidates() {
   }
 
   loading.value = true
-  error.value = null
   try {
     const params = new URLSearchParams()
     if (selectedCategory.value) params.set('category', selectedCategory.value)

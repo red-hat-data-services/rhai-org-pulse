@@ -30,6 +30,7 @@ async function loadBoards() {
 async function loadCandidates() {
   const requestId = ++candidateRequestId
   const month = selectedMonth.value
+  error.value = null
   if (!month) {
     candidates.value = []
     pillars.value = []
@@ -38,7 +39,6 @@ async function loadCandidates() {
   }
 
   loading.value = true
-  error.value = null
   pillars.value = []
   try {
     const data = await apiRequest(`${MODULE_API}/boards/${month}`)
