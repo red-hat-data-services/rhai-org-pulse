@@ -16,6 +16,7 @@ const PASSED_CASES_MAX_ITEMS = 500
 
 const ODH_NIGHTLY_GROUP = 'stream:odh-nightly'
 const UNVERSIONED_GROUP = 'unversioned'
+const AGENT_ANALYSIS_SUMMARY_MAX_LENGTH = 128 * 1024
 const TEAM_OWNERSHIP_URL = 'https://raw.githubusercontent.com/opendatahub-io/odh-dashboard/main/packages/cypress/cypress/tests/e2e/team-ownership.json'
 const TEAM_OWNERSHIP_CACHE_TTL_MS = 5 * 60 * 1000
 
@@ -112,7 +113,7 @@ function validateAnalysisPayload(body) {
   if (!Number.isInteger(body.jenkins?.buildNumber) || body.jenkins.buildNumber < 1) errors.push('jenkins.buildNumber must be a positive integer')
   if (!body.analysis || typeof body.analysis !== 'object' || Array.isArray(body.analysis)) return { errors: [...errors, 'analysis must be an object'] }
   if (!isIsoDate(body.analysis.producedAt)) errors.push('analysis.producedAt must be an ISO timestamp')
-  if (typeof body.analysis.summary !== 'string' || !body.analysis.summary.trim() || body.analysis.summary.length > 4000) errors.push('analysis.summary must be 1–4000 characters')
+  if (typeof body.analysis.summary !== 'string' || !body.analysis.summary.trim() || body.analysis.summary.length > AGENT_ANALYSIS_SUMMARY_MAX_LENGTH) errors.push(`analysis.summary must be 1–${AGENT_ANALYSIS_SUMMARY_MAX_LENGTH} characters`)
   if (body.analysis.url != null && (typeof body.analysis.url !== 'string' || !/^https:\/\//i.test(body.analysis.url))) errors.push('analysis.url must be an https URL or null')
   if (!Array.isArray(body.analysis.findings) || body.analysis.findings.length > 100) errors.push('analysis.findings must be an array of at most 100 findings')
   else {
@@ -659,6 +660,7 @@ module.exports = function registerBuildHealthRoutes(router, context) {
     const validation = validatePayload(req.body)
     if (validation.errors.length) return res.status(400).json({ error: 'Invalid build health payload', details: validation.errors })
     const run = normalizedRun(req.body)
+    await enrichRunOwnership(run, context)
     const status = await upsertRun(run)
     return res.json({ status, runKey: run.runKey, version: run.release.version })
   })
@@ -692,7 +694,7 @@ module.exports = function registerBuildHealthRoutes(router, context) {
    *                 required: [producedAt, summary, findings]
    *                 properties:
    *                   producedAt: { type: string, format: date-time }
-   *                   summary: { type: string, minLength: 1, maxLength: 4000 }
+   *                   summary: { type: string, minLength: 1, maxLength: 131072, description: Full TFA Markdown report or concise analysis }
    *                   url: { type: string, format: uri, nullable: true }
    *                   findings:
    *                     type: array
