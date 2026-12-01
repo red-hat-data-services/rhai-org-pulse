@@ -5,6 +5,16 @@ export function formatDate(iso) {
   })
 }
 
+export function formatShortDate(iso) {
+  if (!iso) return ''
+  // Date-only values (YYYY-MM-DD) are calendar dates; format them in UTC so
+  // they do not shift a day in timezones behind UTC.
+  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(iso)
+  return new Date(iso).toLocaleDateString('en-US', {
+    month: 'short', day: 'numeric', year: 'numeric', ...(dateOnly ? { timeZone: 'UTC' } : {})
+  })
+}
+
 export function envBadgeClass(env) {
   if (env === 'production') return 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400'
   if (env === 'stage') return 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400'
@@ -58,6 +68,15 @@ export function formatDuration(start, end) {
   return `${s}s`
 }
 
+export function getCommitUrlForRepo(repoUrl, commit) {
+  if (!repoUrl || typeof repoUrl !== 'string' || !commit) return null
+  const baseUrl = repoUrl.replace(/\/+$/, '').replace(/\.git$/, '')
+  // GitHub commit URLs are /owner/repo/commit/<sha>;
+  // GitLab (and GitLab-style hosts) use /owner/repo/-/commit/<sha>.
+  const isGithub = /^https?:\/\/(www\.)?github\.com\//i.test(baseUrl)
+  return `${baseUrl}${isGithub ? '' : '/-'}/commit/${commit}`
+}
+
 export function getCommitUrl(artifact) {
   const commit = artifact?.commit || artifact?.labels?.['git.commit'] || artifact?.labels?.['org.opencontainers.image.revision'] || artifact?.labels?.['vcs-ref']
   if (!commit) return null
@@ -72,8 +91,7 @@ export function getCommitUrl(artifact) {
   }
   if (!repoUrl || typeof repoUrl !== 'string') return null
 
-  const baseUrl = repoUrl.replace(/\.git$/, '').replace(/\/$/, '')
-  return `${baseUrl}/-/commit/${commit}`
+  return getCommitUrlForRepo(repoUrl, commit)
 }
 
 export const CHI_GRADE_CLASSES = {

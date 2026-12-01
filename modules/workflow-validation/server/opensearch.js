@@ -6,6 +6,28 @@ const DEFAULT_TIMEOUT_MS = 15_000;
 const RUNS_INDEX = 'workflow-executions';
 const TASKS_INDEX = 'workflow-task-executions';
 const BUGS_INDEX = 'workflow-root-causes';
+const IMAGES_INDEX = 'workflow-execution-images';
+const SUITE_RUNS_INDEX = 'workflow-suite-runs';
+
+/** Read all hits in a stable sort order, rejecting incomplete results. */
+async function readAll(search, index, body, isClosed) {
+  const results = [];
+  let after;
+  do {
+    if (isClosed()) throw new Error('Request closed');
+    const response = await search(index, { ...body, size: 500, ...(after ? { search_after: after } : {}) });
+    if (response.timed_out || response._shards?.failed) throw new Error('Incomplete search');
+    const hits = response.hits?.hits;
+    if (!Array.isArray(hits)) throw new Error('Invalid search response');
+    const next = hits.length === 500 ? hits.at(-1)?.sort : null;
+    if (hits.length === 500 && (!Array.isArray(next) || !next.length || JSON.stringify(next) === JSON.stringify(after))) {
+      throw new Error('Missing or repeated OpenSearch search cursor');
+    }
+    results.push(...hits.map(hit => hit._source || {}));
+    after = next;
+  } while (after);
+  return results;
+}
 
 function getOpenSearchConfig(secrets = {}, env = process.env, settings = {}) {
   const url = validateHttpUrl(settings.url || env.WORKFLOW_VALIDATION_OPENSEARCH_URL || DEFAULT_URL,
@@ -66,6 +88,7 @@ function createOpenSearchClient(config = {}, fetchImpl = fetch) {
   const search = (index, body) => request(`/${index}/_search`, {
     method: 'POST', body: JSON.stringify(body)
   });
+  const fieldCaps = (index, fields) => request(`/${index}/_field_caps?fields=${fields.map(encodeURIComponent).join(',')}`);
 
   async function status() {
     const count = async (index) => (await request(`/${index}/_count`)).count;
@@ -75,7 +98,7 @@ function createOpenSearchClient(config = {}, fetchImpl = fetch) {
     return { executions, tasks, rootCauses };
   }
 
-  return { search, status };
+  return { search, fieldCaps, status };
 }
 
 function boolQuery(filter, must) {
@@ -133,8 +156,9 @@ function bugFilters(q = {}) {
   const must = [];
   if (q.version) filter.push({ term: { rhoai_version: q.version } });
   if (q.testSuite) filter.push({ term: { telemetry_suite: q.testSuite } });
-  if (q.category) filter.push({ term: { category: q.category } });
-  if (q.category === 'PRODUCT_BUG') filter.push({ exists: { field: 'bug_key' } });
+  const categories = String(q.category || '').split(',').map((value) => value.trim()).filter(Boolean);
+  if (categories.length === 1) filter.push({ term: { category: categories[0] } });
+  if (categories.length > 1) filter.push({ terms: { category: categories } });
   if (q.action) filter.push({ term: { action: q.action } });
   if (q.opened === 'true' || q.opened === 'false') filter.push({ term: { opened: q.opened === 'true' } });
   if (q.workflow) {
@@ -168,7 +192,7 @@ function taskFilters(q = {}) {
 }
 
 module.exports = {
-  RUNS_INDEX, TASKS_INDEX, BUGS_INDEX,
-  getOpenSearchConfig, createOpenSearchClient,
+  RUNS_INDEX, TASKS_INDEX, BUGS_INDEX, IMAGES_INDEX, SUITE_RUNS_INDEX,
+  getOpenSearchConfig, createOpenSearchClient, readAll,
   runFilters, taskFilters, bugFilters, timestampRange
 };

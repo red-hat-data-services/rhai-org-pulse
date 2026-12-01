@@ -10,7 +10,7 @@
       <div class="flex items-start justify-between gap-4 mb-4 flex-wrap">
         <div>
           <div class="flex items-center gap-3 mb-1">
-            <StatusBadge :value="displayedTestOutcome({ ...run, productBugs: bugs })" />
+            <StatusBadge :value="recordedTestOutcome(run)" />
             <h2 class="text-2xl font-bold text-gray-900 dark:text-gray-100">{{ run.workflow_label || run.workflow || 'Unknown test' }}</h2>
           </div>
           <p class="text-sm text-gray-500 dark:text-gray-400 font-mono break-all">{{ run.execution_id }}</p>
@@ -61,7 +61,7 @@
           </div>
           <div v-else class="px-6 py-10 text-center">
             <p class="text-sm text-gray-500 dark:text-gray-400">
-              {{ run.verdict === 'PASS' ? 'Clean test — no root-cause findings recorded.' : 'No root-cause findings recorded for this test.' }}
+              No visible root-cause findings for this test.
             </p>
             <div v-if="run.classification" class="mt-3 inline-flex items-center gap-2">
               <span class="text-xs text-gray-500 dark:text-gray-400">Test classification:</span>
@@ -110,7 +110,7 @@ import BugRow from '../components/BugRow.vue'
 import MarkdownContent from '../components/MarkdownContent.vue'
 import { isVisibleFinding } from '../utils/product-bugs'
 import { useCostVisibility } from '../composables/useCostVisibility'
-import { displayedTestOutcome, useWorkflowValidation, formatUsd, formatDuration, formatDate, formatRatio } from '../composables/useWorkflowValidation'
+import { recordedTestOutcome, useWorkflowValidation, formatUsd, formatDuration, formatDate, formatRatio } from '../composables/useWorkflowValidation'
 
 const nav = inject('moduleNav')
 const { getRun } = useWorkflowValidation()

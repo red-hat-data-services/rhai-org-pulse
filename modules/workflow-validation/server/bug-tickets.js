@@ -1,0 +1,181 @@
+/** Resolve recorded run associations and exclude Jira tickets labelled Internal. */
+const { readAll } = require('./opensearch');
+const INTERNAL_LABEL = 'rca-scope-internal';
+const LABEL_FILTER = `(labels IS EMPTY OR labels NOT IN ("${INTERNAL_LABEL}"))`;
+const CACHE_MS = 60_000;
+const MAX_CACHE_KEYS = 2000;
+const JIRA_BATCH_SIZE = 100;
+const LOOKUP_TIMEOUT_MS = 10_000;
+const PRIORITY_FIELDS = ['labels', 'issuetype', 'status', 'priority', 'assignee', 'created'];
+
+const identity = (row) => JSON.stringify([row.suite, row.invocationId]);
+
+/** Build the same Jira search for a row or a summary of verified keys. */
+function bugSearchUrl(host, keys) {
+  if (!keys.length) return null;
+  try {
+    const url = new URL('/issues/', host);
+    if (url.protocol !== 'https:' || url.username || url.password) return null;
+    url.searchParams.set('jql', `key IN (${keys.join(', ')}) AND ${LABEL_FILTER}`);
+    return url.href;
+  } catch { return null; }
+}
+
+/** Bound the page's wait for Jira, including shared-client retries. */
+async function withinDeadline(task) {
+  let timer;
+  try {
+    return await Promise.race([
+      task,
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Jira lookup timed out')), LOOKUP_TIMEOUT_MS); })
+    ]);
+  } finally { clearTimeout(timer); }
+}
+
+/** Cache verified Jira metadata, isolated to the configured Jira client. */
+function createBugTickets({ getJiraClient }) {
+  const cache = new Map();
+  let cachedClient;
+  let generation = 0;
+
+  /** Fetch labels in bounded batches; missing or inaccessible tickets stay unknown. */
+  async function issuesFor(keys, refresh, lookup, includeDetails) {
+    const client = getJiraClient();
+    if (client !== cachedClient) { cache.clear(); cachedClient = client; }
+    lookup.host = client.JIRA_HOST;
+    const { decisions } = lookup;
+    const pending = [];
+    for (const key of keys) {
+      const entry = !refresh && cache.get(key);
+      if (entry && entry.expiresAt > Date.now() && (!includeDetails || !entry.eligible || entry.details)) decisions.set(key, entry);
+      else pending.push(key);
+    }
+    const current = ++generation;
+    for (let offset = 0; offset < pending.length; offset += JIRA_BATCH_SIZE) {
+      if (lookup.stopped) return;
+      const batch = pending.slice(offset, offset + JIRA_BATCH_SIZE);
+      const wanted = new Set(batch);
+      const verified = new Map();
+      const seenTokens = new Set();
+      let token;
+      do {
+        const page = await client.jiraRequest('/rest/api/3/search/jql', {
+          method: 'POST',
+          body: {
+            jql: `key IN (${batch.join(', ')})`, fields: includeDetails ? PRIORITY_FIELDS : ['labels'], maxResults: JIRA_BATCH_SIZE,
+            ...(token ? { nextPageToken: token } : {})
+          }
+        });
+        // A timed-out lookup must not publish late results or start more requests.
+        if (lookup.stopped) return;
+        if (!Array.isArray(page.issues)) throw new Error('Invalid Jira response');
+        for (const issue of page.issues) {
+          const key = issue.key;
+          const labels = issue.fields?.labels;
+          if (wanted.has(key) && Array.isArray(labels) && labels.every(label => typeof label === 'string')) {
+            const eligible = !labels.includes(INTERNAL_LABEL);
+            const details = includeDetails && eligible ? {
+              type: issue.fields.issuetype?.name,
+              status: issue.fields.status?.statusCategory?.key,
+              priority: issue.fields.priority === null ? null : issue.fields.priority?.name,
+              assignee: issue.fields.assignee === null ? null : issue.fields.assignee?.displayName,
+              created: issue.fields.created
+            } : undefined;
+            verified.set(key, { eligible, details });
+          }
+        }
+        token = page.isLast === true ? null : page.nextPageToken;
+        if (token ? typeof token !== 'string' || seenTokens.has(token) : page.isLast === false) throw new Error('Incomplete Jira pagination');
+        if (token) seenTokens.add(token);
+      } while (token);
+      for (const [key, decision] of verified) {
+        decisions.set(key, decision);
+        if ((cache.get(key)?.generation || 0) <= current && cachedClient === client) {
+          cache.delete(key);
+          cache.set(key, { ...decision, generation: current, expiresAt: Date.now() + CACHE_MS });
+        }
+      }
+      while (cache.size > MAX_CACHE_KEYS) cache.delete(cache.keys().next().value);
+    }
+  }
+
+  async function lookupKeys(keys, { refresh, includeDetails } = {}) {
+    const lookup = { decisions: new Map(), stopped: false };
+    // Completed batches and cache hits remain readable if a later batch fails.
+    if (keys.length) {
+      try { await withinDeadline(issuesFor(keys, refresh, lookup, includeDetails)); }
+      catch { /* Unverified tickets stay unknown. */ }
+      finally { lookup.stopped = true; }
+    }
+    return lookup;
+  }
+
+  /** Resolve a bounded set of runs; never infer Internal scope from RCA category. */
+  async function bugTickets(rows, { search, refresh = false, isClosed = () => false, includeKeys = false }) {
+    if (!rows.length) return rows;
+    const result = (row, bugTickets, keys) => {
+      const complete = bugTickets.status !== 'unavailable';
+      return { ...row, bugTickets, ...(includeKeys ? { bugs: complete ? keys.length : null,
+        hasBugs: keys.length ? true : complete ? false : null, _bugKeys: keys, _bugKeysIncomplete: !complete } : {}) };
+    };
+    const unavailable = (row, keys = []) => result(row, { status: 'unavailable' }, keys);
+    try {
+      const executionRows = await readAll(search, 'workflow-executions', {
+        query: { bool: { should: rows.map(row => ({ bool: { filter: [
+          { term: { telemetry_suite: row.suite } }, { term: { invocation_id: row.invocationId } }
+        ] } })), minimum_should_match: 1 } },
+        sort: [{ timestamp: 'asc' }, { execution_id: 'asc' }],
+        _source: ['telemetry_suite', 'invocation_id', 'workflow']
+      }, isClosed);
+      const scopes = new Map(rows.map(row => [identity(row), { workflows: new Set(), keys: new Set(), unknown: false }]));
+      const byInvocation = new Map();
+      for (const row of rows) {
+        if (!byInvocation.has(row.invocationId)) byInvocation.set(row.invocationId, []);
+        byInvocation.get(row.invocationId).push(row);
+      }
+      for (const execution of executionRows) {
+        const scope = scopes.get(identity({ suite: execution.telemetry_suite, invocationId: execution.invocation_id }));
+        if (!scope) continue;
+        if (typeof execution.workflow === 'string' && execution.workflow) scope.workflows.add(execution.workflow);
+        else scope.unknown = true;
+      }
+      const findings = await readAll(search, 'workflow-root-causes', {
+        query: { bool: { filter: [
+          { terms: { run_id: [...new Set(rows.map(row => row.invocationId))] } },
+          { exists: { field: 'bug_key' } }
+        ] } },
+        sort: [{ timestamp: 'asc' }, { root_cause_id: 'asc' }],
+        _source: ['run_id', 'workflow', 'impacted_workflows', 'bug_key']
+      }, isClosed);
+      for (const finding of findings) {
+        const workflows = [finding.workflow, ...(Array.isArray(finding.impacted_workflows) ? finding.impacted_workflows : [])]
+          .filter(value => typeof value === 'string' && value);
+        for (const row of byInvocation.get(finding.run_id) || []) {
+          const scope = scopes.get(identity(row));
+          if (!workflows.length) { scope.unknown = true; continue; }
+          if (!workflows.some(workflow => scope.workflows.has(workflow))) continue;
+          const key = typeof finding.bug_key === 'string' ? finding.bug_key.trim().toUpperCase() : '';
+          if (!key) continue;
+          if (!/^[A-Z][A-Z0-9_]*-\d+$/.test(key)) { scope.unknown = true; continue; }
+          scope.keys.add(key);
+        }
+      }
+      const keys = [...new Set([...scopes.values()].flatMap(scope => [...scope.keys]))].sort();
+      const { decisions, host } = await lookupKeys(keys, { refresh });
+      if (isClosed()) return rows.map(row => unavailable(row));
+      return rows.map(row => {
+        const scope = scopes.get(identity(row));
+        const eligible = [...scope.keys].filter(key => decisions.get(key)?.eligible).sort();
+        if (!scope.workflows.size || scope.unknown || [...scope.keys].some(key => !decisions.has(key))) return unavailable(row, eligible);
+        if (!eligible.length) return result(row, { status: 'empty' }, []);
+        const url = bugSearchUrl(host, eligible);
+        if (!url) return unavailable(row);
+        return result(row, { status: 'ready', url }, eligible);
+      });
+    } catch { return rows.map(row => unavailable(row)); }
+  }
+  bugTickets.lookupPriorityIssues = (keys, refresh) => lookupKeys(keys, { refresh, includeDetails: true });
+  return bugTickets;
+}
+
+module.exports = { createBugTickets, bugSearchUrl };

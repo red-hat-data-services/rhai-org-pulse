@@ -5,7 +5,7 @@
  * verifies the related Jira issue, checks for recent duplicates, validates
  * PyPI sources, warns when the package is already in a production index,
  * files an Epic in the configured Jira project (PACKAGE_REQUEST_JIRA_PROJECT,
- * default AIPCC), and triggers the package onboarding GitLab pipeline.
+ * default RHAI), and triggers the package onboarding GitLab pipeline.
  *
  * All external operations (Jira, PyPI, package indexes, GitLab) go through
  * small module-level functions. The register function accepts an optional
@@ -24,13 +24,45 @@ const {
   pMap,
   MAX_CONCURRENT_FETCHES
 } = require('./package-index');
+const {
+  DEFAULT_JIRA_PROJECT,
+  JIRA_KEY_RE,
+  SECURITY_NAME,
+  EPIC_NAME_FIELD,
+  RATE_LIMIT_WINDOW_MS,
+  TEAM_OPTIONS_CACHE_TTL_MS,
+  TEAM_PROJECTS,
+  FILING_PROJECTS,
+  DEMO_TEAM_OPTIONS,
+  earliestBusinessDate,
+  isCalendarDate,
+  isOnOrAfterBusinessDays,
+  sanitizeTeamLabel,
+  adfText,
+  adfLink,
+  adfLabel,
+  adfParagraph,
+  normalizeRequesterEmail,
+  findAccountIdByEmail,
+  isReporterRejection,
+  createIssueWithReporterFallback,
+  validateRelatedIssue,
+  resolveJiraProjectConfig,
+  resolveJiraProject,
+  selectFilingProject,
+  getTeamOptions,
+  _teamOptionsCache,
+  checkRateLimit,
+  recordSubmission,
+  beginSubmission,
+  endSubmission,
+  _lastSubmission,
+  _pendingSubmissions,
+  isDemoMode
+} = require('./request-common');
 
-const DEFAULT_JIRA_PROJECT = 'AIPCC';
-const JIRA_PROJECT_KEY_RE = /^[A-Z][A-Z0-9]+$/;
 const EPIC_LABELS = ['package', 'dashboard-filed'];
-const SECURITY_NAME = 'Red Hat Employee';
-const COMPONENT_NAME = 'Accelerator Enablement';
-const EPIC_NAME_FIELD = 'customfield_10011';
+const COMPONENT_NAME = 'AIPCC Ecosystems';
 const DEFAULT_TARGET_VERSION_FIELD = 'customfield_10855';
 // Numeric id of redhat/rhel-ai/core/package-onboarding. GitLab answers 404 for
 // private projects the token cannot see, so a 404 here means the token owner
@@ -38,42 +70,19 @@ const DEFAULT_TARGET_VERSION_FIELD = 'customfield_10855';
 const PACKAGE_ONBOARDING_PROJECT = '78041351';
 const PACKAGE_ONBOARDING_BASE_URL = 'https://gitlab.com';
 
-const JIRA_KEY_RE = /^[A-Z][A-Z0-9]+-\d+$/;
 const SAFE_IDENTIFIER_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const PACKAGE_SOURCES = ['pypi', 'git', 'other'];
-const MIN_LEAD_TIME_DAYS = 8;
+// Delivery SLA: the earliest due date is this many business days (Mon-Fri,
+// UTC) after today. Public holidays are not excluded.
+const SLA_BUSINESS_DAYS = 10;
 const DUPLICATE_LOOKBACK_DAYS = 30;
-const RATE_LIMIT_WINDOW_MS = 60_000;
-const TEAM_OPTIONS_CACHE_TTL_MS = 5 * 60_000;
 const EXTERNAL_TIMEOUT_MS = 30_000;
 const PYPI_JSON_BASE = 'https://pypi.org/pypi';
-const TEAM_PROJECTS = ['RHAISTRAT', 'AIPCC', 'RHAI'];
-// Projects that expose the Epic issue type on their create screen. RHAISTRAT
-// does not, so requests for RHAISTRAT teams fall back to the default project.
-const FILING_PROJECTS = ['AIPCC', 'RHAI'];
-const AIPCC_TEAM_OPTIONS = [
-  'Accelerator Enablement',
-  'AIPCC Ecosystems',
-  'AIPCC Productization',
-  'Development Platform',
-  'Model Validation'
-].map(name => ({ value: name, label: name }));
-const DEMO_TEAM_OPTIONS = {
-  RHAISTRAT: [{ value: 'AI Core Platform', label: 'AI Core Platform' }],
-  AIPCC: AIPCC_TEAM_OPTIONS,
-  RHAI: AIPCC_TEAM_OPTIONS
-};
 
 // --- Validation ---
 
-function isAtLeastDaysFromToday(dateStr, minDays, now = new Date()) {
-  const today = new Date(now);
-  today.setUTCHours(0, 0, 0, 0);
-  const target = new Date(dateStr + 'T00:00:00Z');
-  if (isNaN(target.getTime())) return false;
-  return Math.round((target - today) / 86_400_000) >= minDays;
-}
+const earliestSlaDate = earliestBusinessDate;
+const meetsSla = isOnOrAfterBusinessDays;
 
 /**
  * Validate a package request body.
@@ -170,10 +179,11 @@ function validateRequest(body, opts = {}) {
   }
 
   const deliveryTimeline = typeof body.delivery_timeline === 'string' ? body.delivery_timeline.trim() : '';
-  if (!DATE_RE.test(deliveryTimeline)) {
-    errors.delivery_timeline = 'Delivery timeline must be a date in YYYY-MM-DD format';
-  } else if (!isAtLeastDaysFromToday(deliveryTimeline, MIN_LEAD_TIME_DAYS, now)) {
-    errors.delivery_timeline = `Delivery timeline must be at least ${MIN_LEAD_TIME_DAYS} calendar days from today`;
+  if (!isCalendarDate(deliveryTimeline)) {
+    errors.delivery_timeline = 'Delivery timeline must be a valid date in YYYY-MM-DD format';
+  } else if (!meetsSla(deliveryTimeline, SLA_BUSINESS_DAYS, now)) {
+    errors.delivery_timeline = `Delivery timeline must be at least ${SLA_BUSINESS_DAYS} business days from today ` +
+      `(earliest ${earliestSlaDate(SLA_BUSINESS_DAYS, now)})`;
   }
 
   let releaseTarget = null;
@@ -241,27 +251,6 @@ function buildEpicSummary(packageName, extras) {
 
 function buildEpicName(packageName) {
   return packageName + ' package update request';
-}
-
-function sanitizeTeamLabel(team) {
-  const slug = String(team || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
-  return 'team-' + (slug || 'unknown');
-}
-
-function adfText(t) {
-  return { type: 'text', text: String(t) };
-}
-
-function adfLink(text, href) {
-  return { type: 'text', text: String(text), marks: [{ type: 'link', attrs: { href: String(href) } }] };
-}
-
-function adfLabel(t) {
-  return { type: 'text', text: String(t), marks: [{ type: 'strong' }] };
-}
-
-function adfParagraph(content) {
-  return { type: 'paragraph', content };
 }
 
 /**
@@ -368,7 +357,7 @@ function buildAdfDescription(request, requesterEmail, jiraHost) {
 }
 
 /**
- * Build the fields payload for creating the AIPCC Epic.
+ * Build the fields payload for creating the package request Epic.
  */
 function buildEpicFields(request, requesterEmail, { jiraHost, reporterAccountId, epicNameField, jiraProject } = {}) {
   const fields = {
@@ -397,34 +386,8 @@ function buildDuplicateJql(packageName, jiraProject = DEFAULT_JIRA_PROJECT) {
 
 // --- External operations (injectable for tests) ---
 
-/**
- * Resolve the requester's Jira accountId via user search.
- * Non-fatal: returns null when the user cannot be resolved.
- */
-async function findReporterAccountId(jira, email) {
-  try {
-    const params = new URLSearchParams({ query: email, maxResults: '10' });
-    const data = await jira.jiraRequest(`/rest/api/3/user/search?${params}`);
-    const users = Array.isArray(data) ? data : [];
-    const match = users.find(u => u && u.emailAddress &&
-      u.emailAddress.toLowerCase() === email.toLowerCase());
-    return match ? match.accountId : null;
-  } catch (err) {
-    console.warn('[package-requests] Jira user search failed:', err.message);
-    return null;
-  }
-}
-
-/**
- * Verify the related Jira issue exists.
- * @returns {Promise<{key: string, summary: string}|null>}
- */
-async function validateRelatedIssue(jira, jiraId) {
-  const data = await jira.jiraRequest(
-    `/rest/api/3/issue/${encodeURIComponent(jiraId)}?fields=summary,status`
-  );
-  if (!data || !data.key) return null;
-  return { key: data.key, summary: (data.fields && data.fields.summary) || '' };
+function findReporterAccountId(jira, email) {
+  return findAccountIdByEmail(jira, email, { logPrefix: '[package-requests]', purpose: 'requester' });
 }
 
 /**
@@ -555,39 +518,6 @@ function getGitlabToken(secrets) {
   return (secrets && secrets.PACKAGE_ONBOARDING_GITLAB_TOKEN) || null;
 }
 
-/**
- * Jira project that receives package request Epics. Read from the
- * PACKAGE_REQUEST_JIRA_PROJECT secret declared in module.json; falls back to
- * AIPCC when unset or not a valid project key.
- */
-function resolveJiraProjectConfig(secrets) {
-  const raw = secrets && secrets.PACKAGE_REQUEST_JIRA_PROJECT;
-  const value = typeof raw === 'string' ? raw.trim().toUpperCase() : '';
-  if (!value) return { project: DEFAULT_JIRA_PROJECT, locked: false };
-  if (!JIRA_PROJECT_KEY_RE.test(value)) {
-    console.warn(`[package-requests] Ignoring invalid PACKAGE_REQUEST_JIRA_PROJECT "${raw}"; using ${DEFAULT_JIRA_PROJECT}`);
-    return { project: DEFAULT_JIRA_PROJECT, locked: false };
-  }
-  // An explicit value pins every request to that project (test projects,
-  // reorganisations) regardless of the project chosen in the form.
-  return { project: value, locked: true };
-}
-
-function resolveJiraProject(secrets) {
-  return resolveJiraProjectConfig(secrets).project;
-}
-
-/**
- * Pick the project an Epic is filed in: the operator-pinned project when
- * PACKAGE_REQUEST_JIRA_PROJECT is set, otherwise the project chosen in the
- * form when it can hold Epics, otherwise the default.
- */
-function selectFilingProject(requestProject, config) {
-  if (config && config.locked) return config.project;
-  if (requestProject && FILING_PROJECTS.includes(requestProject)) return requestProject;
-  return (config && config.project) || DEFAULT_JIRA_PROJECT;
-}
-
 function buildPipelineVariables(request, epicKey) {
   const packageName = request.extras && request.extras.length > 0
     ? request.packageName + '[' + request.extras.join(',') + ']'
@@ -598,29 +528,6 @@ function buildPipelineVariables(request, epicKey) {
   };
   if (request.version) variables.PACKAGE_VERSION = request.version;
   return variables;
-}
-
-const _teamOptionsCache = new Map();
-
-async function getTeamOptions(jira, project, now = Date.now()) {
-  const cached = _teamOptionsCache.get(project);
-  if (cached && now - cached.fetchedAt < TEAM_OPTIONS_CACHE_TTL_MS) {
-    return cached.options;
-  }
-
-  const data = await jira.jiraRequest(
-    `/rest/api/3/project/${encodeURIComponent(project)}/components`
-  );
-  const names = new Set();
-  for (const component of Array.isArray(data) ? data : []) {
-    const name = String((component && component.name) || '').trim();
-    if (name) names.add(name);
-  }
-  const options = Array.from(names)
-    .sort((a, b) => a.localeCompare(b))
-    .map(name => ({ value: name, label: name }));
-  _teamOptionsCache.set(project, { fetchedAt: now, options });
-  return options;
 }
 
 /**
@@ -653,49 +560,6 @@ async function triggerOnboardingPipeline({ gitlabBaseUrl, gitlabProject, token, 
   }
   const data = await response.json();
   return { triggered: true, pipeline_id: data.id || null, web_url: data.web_url || null };
-}
-
-// --- In-memory rate limiting: one submission per user per 60 seconds ---
-
-const _lastSubmission = new Map();
-const _pendingSubmissions = new Set();
-
-function checkRateLimit(email, now = Date.now()) {
-  const key = String(email).toLowerCase();
-  const last = _lastSubmission.get(key);
-  if (last !== undefined && now - last < RATE_LIMIT_WINDOW_MS) {
-    return {
-      allowed: false,
-      retryAfterSeconds: Math.ceil((RATE_LIMIT_WINDOW_MS - (now - last)) / 1000)
-    };
-  }
-  return { allowed: true, retryAfterSeconds: 0 };
-}
-
-function recordSubmission(email, now = Date.now()) {
-  _lastSubmission.set(String(email).toLowerCase(), now);
-  if (_lastSubmission.size > 1000) {
-    for (const [key, ts] of _lastSubmission) {
-      if (now - ts >= RATE_LIMIT_WINDOW_MS) _lastSubmission.delete(key);
-    }
-  }
-}
-
-function beginSubmission(email) {
-  const key = String(email).toLowerCase();
-  if (_pendingSubmissions.has(key)) return false;
-  _pendingSubmissions.add(key);
-  return true;
-}
-
-function endSubmission(email) {
-  _pendingSubmissions.delete(String(email).toLowerCase());
-}
-
-function isDemoMode(deps) {
-  if (deps && typeof deps.isDemoMode === 'function') return deps.isDemoMode() === true;
-  if (deps && typeof deps.isDemoMode === 'boolean') return deps.isDemoMode;
-  return process.env.DEMO_MODE === 'true';
 }
 
 // --- Route registration ---
@@ -733,13 +597,13 @@ module.exports = function registerPackageRequestRoutes(router, context, deps = {
    *     description: >-
    *       Returns a cached, alphabetically sorted list of Jira project
    *       components shaped as value/label options. The project defaults to
-   *       RHAISTRAT and is restricted to RHAISTRAT, AIPCC, or RHAI.
+   *       RHAISTRAT and is restricted to RHAISTRAT or RHAI.
    *     parameters:
    *       - in: query
    *         name: project
    *         schema:
    *           type: string
-   *           enum: [RHAISTRAT, AIPCC, RHAI]
+   *           enum: [RHAISTRAT, RHAI]
    *           default: RHAISTRAT
    *     responses:
    *       200:
@@ -803,10 +667,9 @@ module.exports = function registerPackageRequestRoutes(router, context, deps = {
    *       verifies the related Jira issue, checks for recent duplicate
    *       requests, validates PyPI sources, and warns when the package is
    *       already present in a production index. On success it files an Epic
-   *       in the project chosen in the form (AIPCC or RHAI; RHAISTRAT falls back
-   *       to the default), or in PACKAGE_REQUEST_JIRA_PROJECT when that is set,
+   *       in the RHAI project, or in PACKAGE_REQUEST_JIRA_PROJECT when that is set,
    *       with its required Epic Name field, due date, team label, Red
-   *       Hat Employee security, and Accelerator Enablement component, sets the
+   *       Hat Employee security, and AIPCC Ecosystems component, sets the
    *       release target field when provided, and triggers the
    *       redhat/rhel-ai/core/package-onboarding GitLab pipeline using
    *       PACKAGE_ONBOARDING_GITLAB_TOKEN. Pipeline failure, or a missing
@@ -828,11 +691,11 @@ module.exports = function registerPackageRequestRoutes(router, context, deps = {
    *                 description: Requesting team name
    *               project:
    *                 type: string
-   *                 enum: [RHAISTRAT, AIPCC, RHAI]
+   *                 enum: [RHAISTRAT, RHAI]
    *                 nullable: true
    *                 description: >-
-   *                   Jira project chosen in the form. AIPCC and RHAI receive the
-   *                   Epic directly; RHAISTRAT has no Epic type, so its requests
+   *                   Jira project chosen in the form. RHAI receives the Epic
+   *                   directly; RHAISTRAT has no Epic type, so its requests
    *                   are filed in the default project. Ignored when
    *                   PACKAGE_REQUEST_JIRA_PROJECT pins a project.
    *               package_name:
@@ -867,7 +730,10 @@ module.exports = function registerPackageRequestRoutes(router, context, deps = {
    *               delivery_timeline:
    *                 type: string
    *                 format: date
-   *                 description: Desired delivery date (YYYY-MM-DD), at least 8 calendar days out
+   *                 description: >-
+   *                   Desired delivery date (YYYY-MM-DD). Must be at least 10
+   *                   business days (Monday to Friday, UTC) from today to meet
+   *                   the delivery SLA.
    *               release_target:
    *                 type: array
    *                 items:
@@ -893,7 +759,12 @@ module.exports = function registerPackageRequestRoutes(router, context, deps = {
    *       200:
    *         description: Warning when the package is already in a production index (no Epic created), or deterministic demo-mode success
    *       201:
-   *         description: Epic created; onboarding pipeline triggered (or failure reported non-fatally)
+   *         description: >-
+   *           Epic created; onboarding pipeline triggered (or failure reported
+   *           non-fatally). reporter_set reports whether the Epic reporter was
+   *           set to the requester. The requester is mapped onto @redhat.com
+   *           before the Jira user lookup, so identities presented under
+   *           AUTH_EMAIL_DOMAIN (e.g. user@cluster.local) still resolve.
    *       400:
    *         description: Request body is not a JSON object
    *       401:
@@ -916,10 +787,14 @@ module.exports = function registerPackageRequestRoutes(router, context, deps = {
   router.post('/package-requests', requireAuth, async function(req, res) {
     let pendingEmail = null;
     try {
-      const email = String(req.userEmail || (req.user && req.user.email) || '').toLowerCase().trim();
-      if (!email) {
+      const authEmail = String(req.userEmail || (req.user && req.user.email) || '').toLowerCase().trim();
+      if (!authEmail) {
         return res.status(401).json({ error: 'Authentication required. No user email available.' });
       }
+      // The normalized email is used for everything that follows: rate
+      // limiting, Jira lookups, and the Epic description. Mapping onto the Jira
+      // domain also keeps one person on one cooldown regardless of domain.
+      const email = normalizeRequesterEmail(authEmail);
 
       if (req.body !== undefined && req.body !== null &&
           (typeof req.body !== 'object' || Array.isArray(req.body))) {
@@ -963,6 +838,7 @@ module.exports = function registerPackageRequestRoutes(router, context, deps = {
           requester: email,
           summary: buildEpicSummary(request.packageName, request.extras),
           jira: { key: jiraProject + '-DEMO', url: null, project: jiraProject },
+          reporter_set: false,
           pipeline: { triggered: false, reason: 'demo mode' }
         });
       }
@@ -1042,19 +918,26 @@ module.exports = function registerPackageRequestRoutes(router, context, deps = {
         }
       }
 
-      // Resolve the reporter from the authenticated email (non-fatal).
+      // Resolve the reporter from the requester email (non-fatal).
       const reporterAccountId = await findReporterAccountId(jira, email);
 
-      // Create the Epic in the configured Jira project.
-      const fields = buildEpicFields(request, email, { jiraHost, reporterAccountId, jiraProject });
+      // Create the Epic in the configured Jira project. If Jira rejects the
+      // reporter field, retry once without it so the request is still filed.
+      let fields;
       let created;
       try {
-        created = await jira.jiraRequest('/rest/api/3/issue', { method: 'POST', body: { fields } });
+        ({ created, fields } = await createIssueWithReporterFallback(
+          jira,
+          reporter => buildEpicFields(request, email, { jiraHost, reporterAccountId: reporter, jiraProject }),
+          reporterAccountId,
+          '[package-requests]'
+        ));
       } catch (err) {
         console.error('[package-requests] Jira Epic creation failed:', err.message);
         return res.status(502).json({ error: 'Failed to create Jira Epic: ' + err.message });
       }
       const epicKey = created.key;
+      const reporterSet = Boolean(fields.reporter);
 
       // Jira confirmed creation. Start the cooldown before optional follow-up
       // work so non-fatal release-target or pipeline failures retain it.
@@ -1110,6 +993,7 @@ module.exports = function registerPackageRequestRoutes(router, context, deps = {
           project: jiraProject
         },
         related_issue: related,
+        reporter_set: reporterSet,
         release_target_set: releaseTargetSet,
         pipeline
       });
@@ -1124,7 +1008,9 @@ module.exports = function registerPackageRequestRoutes(router, context, deps = {
 
 module.exports._testExports = {
   validateRequest,
-  isAtLeastDaysFromToday,
+  earliestSlaDate,
+  meetsSla,
+  SLA_BUSINESS_DAYS,
   buildEpicSummary,
   buildEpicName,
   sanitizeTeamLabel,
@@ -1139,6 +1025,8 @@ module.exports._testExports = {
   findDuplicateRequests,
   validateRelatedIssue,
   findReporterAccountId,
+  normalizeRequesterEmail,
+  isReporterRejection,
   triggerOnboardingPipeline,
   getGitLabConfig,
   getGitlabToken,

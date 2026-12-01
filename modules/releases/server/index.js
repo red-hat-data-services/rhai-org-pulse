@@ -16,6 +16,7 @@ const registerHygieneRoutes = require('./hygiene/routes');
 const registerTvFvDeltaRoutes = require('./tv-fv-delta/routes');
 const registerFeaturePressureRoutes = require('./feature-pressure/routes');
 const registerPmHubRoutes = require('./pm-hub/routes');
+const registerTechDebtRoutes = require('./tech-debt/routes');
 const registerDraftPlanRoutes = require('./draft-plans/routes');
 const registerReleaseReadinessRoutes = require('./release-readiness/routes');
 const { registerCveSustainingRoutes, registerFixAvailabilityRoutes } = require('./cve-sustaining/routes');
@@ -24,6 +25,7 @@ const registerRhoaiComponentArchitecturesRoutes = require('./rhoai-component-arc
 const registerPreReleaseCveRoutes = require('./pre-release-cve/routes');
 const registerBuildHealthRoutes = require('./build-health/routes');
 const registerAipccMilestonesRoutes = require('./aipcc-milestones');
+const { registerChiHierarchyRoutes } = require('./chi-hierarchy/routes');
 const { getAuditLog } = require('./planning/audit-log');
 
 /**
@@ -295,6 +297,16 @@ module.exports = async function registerRoutes(router, context) {
   });
   router.use('/pm-hub', pmHubRouter);
 
+  // Tech Debt Prioritization read-only Jira routes
+  var techDebtRouter = express.Router();
+  registerTechDebtRoutes(techDebtRouter, {
+    requireAuth,
+    requireScope,
+    jira,
+    storage
+  });
+  router.use('/tech-debt', techDebtRouter);
+
   // Draft Plans sub-router (mounted at /api/modules/releases/draft-plans/)
   var draftPlansRouter = express.Router();
   registerDraftPlanRoutes(draftPlansRouter, {
@@ -365,6 +377,15 @@ module.exports = async function registerRoutes(router, context) {
     resolveSecret: context.resolveSecret || null
   });
   router.use('/pre-release-cve', preReleaseCveRouter);
+
+  // CHI Hierarchy sub-router (mounted at /api/modules/releases/chi-hierarchy/)
+  const chiHierarchyRouter = express.Router();
+  registerChiHierarchyRoutes(chiHierarchyRouter, {
+    storage,
+    requireAuth,
+    requireScope
+  });
+  router.use('/chi-hierarchy', chiHierarchyRouter);
 
   // ─── Unified Audit Routes ───
 

@@ -13,22 +13,18 @@ import {
 describe('fpdor-severity', function() {
   it('maps Confluence item names to Critical–Soft', function() {
     expect(fpdorItemSeverity('Target Version')).toBe('critical')
-    expect(fpdorItemSeverity('Delivery Owner')).toBe('critical')
-    expect(fpdorItemSeverity('Child epics')).toBe('critical')
-    expect(fpdorItemSeverity('Docs impact')).toBe('high')
-    expect(fpdorItemSeverity('RICE')).toBe('high')
-    expect(fpdorItemSeverity('Acceptance criteria')).toBe('medium')
-    expect(fpdorItemSeverity('UXD')).toBe('soft')
-    expect(fpdorItemSeverity('Source RFE / AI SDLC')).toBe('soft')
+    expect(fpdorItemSeverity('Assignee')).toBe('critical')
+    expect(fpdorItemSeverity('Components')).toBe('critical')
+    expect(fpdorItemSeverity('Product Documentation Required')).toBe('high')
+    expect(fpdorItemSeverity('Release Type')).toBe('high')
+    expect(fpdorItemSeverity('PM')).toBe('medium')
+    expect(fpdorItemSeverity('Feature Human Signoff')).toBe('medium')
   })
 
   it('covers all Confluence checklist names', function() {
     var expected = [
-      'Target Version', 'Release Type', 'Components', 'PM', 'Delivery Owner',
-      'Priority', 'RICE', 'Docs impact',
-      'Source RFE / AI SDLC', 'Requirements clarity', 'Acceptance criteria',
-      'Risks & assumptions', 'Architectural alignment', 'UXD', 'Cross-team deps',
-      'Feature human sign-off', 'Child epics'
+      'Target Version', 'Release Type', 'Components', 'PM', 'Assignee',
+      'Product Documentation Required', 'Feature Human Signoff'
     ]
     expected.forEach(function(name) {
       expect(FPDOR_SEVERITY_BY_NAME[name]).toBeTruthy()
@@ -47,23 +43,23 @@ describe('fpdor-severity', function() {
   it('picks worst failed severity', function() {
     expect(worstFailedSeverity({
       items: [
-        { name: 'UXD', pass: false },
-        { name: 'Acceptance criteria', pass: false },
+        { name: 'PM', pass: false },
+        { name: 'Feature Human Signoff', pass: false },
         { name: 'Target Version', pass: false }
       ]
     })).toBe('critical')
 
     expect(worstFailedSeverity({
       items: [
-        { name: 'UXD', pass: false },
-        { name: 'Docs impact', pass: false }
+        { name: 'PM', pass: false },
+        { name: 'Product Documentation Required', pass: false }
       ]
     })).toBe('high')
   })
 
   it('accepts feature wrapper with fpdor', function() {
     expect(worstFailedSeverity({
-      fpdor: { items: [{ name: 'Priority', pass: false }] }
+      fpdor: { items: [{ name: 'Release Type', pass: false }] }
     })).toBe('high')
   })
 

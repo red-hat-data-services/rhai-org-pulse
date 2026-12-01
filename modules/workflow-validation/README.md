@@ -25,6 +25,91 @@ step through each filter edit. Empty values are intentional: they preserve
 explicit choices such as “All versions” and “All time” instead of allowing
 future defaults to change a saved view.
 
+## Version summary
+
+Recent Runs summarizes workflow executions, task outcomes, and total bugs for
+all matching runs across pages. Version, Test suites, Run ID, Date Range,
+**Contains bugs only**, and **Suite runs only** apply to the table and summary.
+Only records with a suite and invocation ID belong to this view.
+
+Repeated workflow executions count separately in **Recorded workflows** and
+its outcome chart. **Suite coverage** counts each planned workflow once per
+verified suite run. It shows how many planned workflows have a result and how
+many have no recorded result. The **Runs** card counts all matching runs and
+shows how many have a suite plan.
+The summary labels a partial count as confirmed and reports how many runs
+have unavailable coverage. If coverage is unavailable for every applicable
+run, the count is unavailable. The workflow outcome chart uses recorded executions.
+Task counts come from execution counters. A missing counter makes that total
+unavailable. The task outcome chart requires complete task outcome counts.
+
+Bug totals count distinct linked Jira issues across the matching runs.
+Per-run counts deduplicate tickets within that run. Both use the existing Jira
+association rules and exclude issues labelled `rca-scope-internal`. A bug seen
+in multiple runs counts once in the summary. Unverified associations or labels
+show an unavailable count. The bug filter includes a run with any verified
+eligible issue, even when other keys in that run remain unresolved. Its exact
+count stays unavailable in that case. The filter runs before pagination and
+reports incomplete coverage.
+Verified labels from completed Jira batches or the cache remain available if a
+later batch fails or times out. Runs with unresolved keys keep unavailable exact
+counts, while a verified eligible issue still keeps the run in the bug filter.
+
+The original table retains suite/run ID, version, build time, execution time,
+Jira links, filters, sorting, and pagination. Workflow, task, passed, failed,
+skipped, and bug counts follow those columns. The suite column uses 20% of the
+table. Date columns have equal widths. Narrow screens can scroll the table.
+
+The client requests `includeSummary=true` on the existing paged `/test-suites`
+API. Execution counts are aggregated in OpenSearch. Metadata and counts share
+a 10-second cache. Suite coverage and bug associations for the summary are
+read in batches of at most 200 runs. Jira label decisions retain their
+existing one-minute cache. Refresh bypasses these caches. All database
+operations are searches.
+
+## Suite runs and ad hoc runs
+
+A **suite run** was scheduled by name in CI (`SUITE=<name>`) for a test suite
+defined in the specs repository. Before it starts, CI writes one
+announcement to the `workflow-suite-runs` index: the run's `telemetry_suite`,
+its `invocation_id`, and the workflows the suite is expected to run. Every
+other run is **ad hoc**: a merge request run, a single workflow, or a custom
+selection. Carrying a suite's label is not enough; only the announcement makes
+a run a suite run.
+
+Recent Runs marks each row `Suite run` or `Ad hoc`. Ad hoc runs stay in the
+list with all their results. Announced suite runs with zero execution records
+also appear in the list. Their announcement time applies to sorting and
+date filters. A version filter requires a known matching version.
+For a suite run the Workflows column shows
+planned workflows with a result / planned workflows, for example `28 / 30`,
+and the count without a result. Its tooltip names the workflows without a
+result. **Suite runs only** hides ad hoc runs. Opening a suite run shows the
+planned workflow count, the recorded result count, and, when coverage is
+available, the number and IDs of planned workflows with no result. Their
+execution outcomes are unknown.
+
+How the numbers are derived:
+
+- **Expected** is the announcement's distinct `expected_workflows`, as the
+  suite was defined when the run started.
+- **Workflows with a result** counts the expected workflows that have at least one execution in
+  the run, matched by `workflow_id`. A workflow executed twice counts once. A
+  workflow that ran but is not expected is not counted.
+- **Coverage is unavailable** unless every execution of the run recorded a
+  `workflow_id`. Runs made before the Director sent that field show
+  `— / 30`, never a misleading `0 / 30`.
+- **No mark is shown** when the announcement index cannot be read. A suite
+  run whose expected workflows cannot be read keeps its mark and shows its
+  plain workflow count. A missing
+  index means no suite runs exist yet, so every run is ad hoc.
+
+The run-list scan reads announcement identities and times and caches them
+with the run metadata. Requests with `includeSummary` read coverage across
+the filtered runs. Other requests read coverage for the returned page. Each
+batch uses one announcement lookup and one execution aggregation. Verified
+counts require complete search results.
+
 ## Runtime configuration
 
 | Variable | Sensitive | Description |
@@ -60,9 +145,13 @@ The module reads three strict-mapping indices:
 
 | Index | Identity | Correlation |
 |-------|----------|-------------|
-| `workflow-executions` | `execution_id` | `run_id`, `invocation_id`, `workflow` |
+| `workflow-executions` | `execution_id` | Test runs group by `invocation_id`; tests within them use `workflow` |
 | `workflow-task-executions` | `task_execution_id` | Join to an execution using `execution_id` |
-| `workflow-root-causes` | `root_cause_id` | Correlate using `run_id` and `workflow`/`impacted_workflows` |
+| `workflow-root-causes` | `root_cause_id` | `run_id` joins to execution `invocation_id`, then `workflow`/`impacted_workflows` |
+
+It also reads the optional `workflow-suite-runs` index (identity `suite_run_id`), which joins to a test run by
+`telemetry_suite` and `invocation_id`. The read-only account needs search access to it; without access, or
+without the index, runs are listed as before. See [Suite runs and ad hoc runs](#suite-runs-and-ad-hoc-runs).
 
 Important rules:
 
@@ -79,15 +168,23 @@ Important rules:
 - `rhods_operator_digest` is displayed as the RHODS Build ID. The UI abbreviates
   a known SHA digest to eight characters while preserving the complete value as
   hover text, and reports missing or `unknown` values honestly.
-- Execution verdict filters are joined to tasks by `execution_id` and to root
-  causes by `run_id` plus `workflow`; a run verdict is never treated as a task
-  status.
+- Execution verdict filters are joined to tasks by `execution_id`. RCA uses an
+  unfortunate naming mismatch: root-cause `run_id` joins to execution
+  `invocation_id`, then `workflow`/`impacted_workflows` narrows the affected
+  tests. Execution `run_id` is obsolete historical ETL data, is no longer
+  published, and is never used for RCA correlation. A run verdict is never
+  treated as a task status.
 - `cost_usd` is per execution and may be summed normally.
-- `infra_cost_usd` can repeat across executions and must be deduplicated by
-  `run_id` before summing.
+- `infra_cost_usd` can repeat across executions and is deduplicated by
+  `invocation_id` before summing. Historical ETL documents fall back to
+  `run_id` only when `invocation_id` is absent.
 - Root causes may not have a Jira key.
-- Product-bug findings without a Jira ID are not surfaced in stakeholder-facing
-  bug lists, charts, or counts. Other root-cause categories remain visible.
+- Stakeholder-facing issue lists, charts, and issue counts
+  include Jira-linked root causes of any category except `ENVIRONMENT`,
+  `CREDENTIAL_EXPOSURE`, `MISSING_PRECONDITION`, and `AUTOMATION_BUG`. This
+  includes `FEATURE_REQUEST` findings (RFEs), and new categories are included
+  automatically when they have a Jira key. Run detail and workflow history
+  retain non-Jira root-cause findings except those four hidden categories.
 - Missing fields mean unknown unless their documented business meaning says
   otherwise.
 - The dashboard always presents one bounded test run. It defaults to
@@ -96,21 +193,44 @@ Important rules:
   can select another cohort; the dashboard never defaults to an aggregation
   of historical executions.
 - Dashboard metrics and the complete test-results table are scoped to that one
-  `rhoai_version`, `telemetry_suite`, and `invocation_id`. Product bugs from
-  the same execution are separated into newly opened Jira issues and known
-  bugs encountered without opening another issue.
-- Stakeholder-facing test outcomes distinguish `PASS` from product failures
-  (`FAIL`, when a product-bug finding is linked) and environmental failures
-  (`SKIP`, when an unsuccessful test has no product-bug finding). Raw task
-  verdicts remain unchanged.
-- Jira defaults to one exact test-suite run and can switch explicitly to all
-  product bugs for a RHOAI release, a date range, or all recorded time.
-- Trends defaults to the most recently active test suite across all RHOAI
-  versions. It charts pass rate, test volume, newly opened product bugs, and
-  known product bugs per invocation, with version rollups and exact-run links
+  `rhoai_version`, `telemetry_suite`, and `invocation_id`, except exact-run links
+  from Recent Runs. Those links select `telemetry_suite` and `invocation_id`
+  across versions. Jira-linked issues
+  from the same execution are separated into newly opened issues and existing
+  issues encountered without opening another issue.
+- The dashboard table omits task counts; task outcomes remain available in the
+  execution detail and workflow history views.
+- The run overview and execution detail show recorded verdicts. The Failed count includes
+  `FAIL` and `ERROR`. Skipped counts explicit skips. Jira findings appear
+  beside the verdict. The Recorded workflows doughnut shows the outcomes of recorded
+  executions, including records with unknown verdicts. Its pass rate divides
+  passed results by all recorded results. The chart header shows how many
+  executions the run recorded. The **Suite coverage** section shows how many planned
+  workflows have a recorded result when coverage is available.
+  No recorded results counts planned workflows without a result. It subtracts
+  the distinct planned workflows with a result from the planned total. The
+  Suite coverage list names those workflows.
+- Overview shows issue counts for the selected run. The new and existing Jira
+  issue panels each appear when they have linked issues to show.
+- No-issue table cells show an em dash. Keyboard focus and hover explain that
+  no Jira-linked issue was recorded.
+- Jira opens in All Issues with All versions selected. The RHOAI Version
+  filter matches versions on linked workflow executions for both the issue
+  list and the open priority bugs panel. View By also supports test suites,
+  individual runs, releases, and date ranges. The issue cards display the
+  linked execution version when available.
+- The Jira issue list shows one row per Jira key by default, using the latest
+  matching occurrence as its representative and showing the number of matching
+  occurrences. The checkbox switches to every occurrence; its state is shareable
+  in the URL. Distinct pages are ordered by Jira key and use OpenSearch composite
+  aggregation cursors. KPI cards continue to summarize all matching occurrences.
+- Trends defaults to Release Gate when it is available and the URL does not
+  specify a suite. Otherwise it uses the most recently active test suite across
+  all RHOAI versions. It charts pass rate, test volume, newly opened Jira issues,
+  and existing issues per invocation, with version rollups and exact-run links
   back to the dashboard. Date and release filters remain shareable in the URL.
 - Compare requires a test-run group and two dated invocations. Each side is one
-  exact test run, and product-bug linkage remains constrained to its run IDs.
+  exact test run, and Jira issue linkage remains constrained to its run IDs.
 
 The source mappings maintained by the workflow-validation Director are the
 authoritative schema. When mappings change, update backend queries, this
@@ -128,3 +248,73 @@ contract, representative tests, and affected Vue transformations together.
   `search_after`; callers must not inspect or construct cursor contents.
 - Searches are read-only and use bounded cursor pages, `search_after`, or
   composite aggregation pagination as appropriate.
+
+## Recent Runs landing page
+
+Dashboard opens Recent Runs with Aramco and Release Gate selected on a fresh URL.
+Each page shows up to 20 matching suite/invocation groups. Each row shows the suite, version, RHOAI
+build date and time (`RHOAI build (UTC)`), and execution time (`Executed at (UTC)`). Select a row or press Enter to open its exact run.
+Build and execution timestamps use the same single-line date/time format.
+The column headings identify UTC; individual cells do not repeat the label.
+Select up to 50 versions and up to 50 suites. You can also filter by Run ID and
+Date Range, or show only runs with bugs. Date Range
+supports All time, Last 7/30/90 days, and Custom dates. Choices update results
+immediately. Run ID search waits for a 300 ms typing pause. Click a column heading to sort all matching runs immediately. Click the active
+heading again to reverse its order. Switching columns starts with A–Z for suites,
+highest first for versions, and newest first for RHOAI build and execution time.
+Rows show `unavailable` when the verified build date is missing.
+Versions use numeric release order, with GA above EA for the same release.
+The legacy `3.6` label shares the `3.6.0` choice and display. EA releases remain
+separate. Other partial versions keep their recorded label.
+
+Applied filters appear below the filter controls. Use × to remove one filter
+and return to the first page. The summary covers all matching pages and groups
+the task total with its Passed, Failed, and Skipped counts.
+
+Clear filters restores the unfiltered, newest-first first page. Shareable URLs
+retain the filters, sort, and page. Execution dates use existing execution
+metadata. Build values join the existing `workflow-execution-images` index by
+`invocation_id`. Duplicate image documents use the newest verified build date.
+The image lookup uses `invocation_id.keyword` when the image index maps
+`invocation_id` as text with a keyword subfield, or `invocation_id` when it is
+already a keyword field.
+Build dates must include a timezone and are normalized to UTC. The page uses
+`/test-suites?pageSize=20&includeBugs=false&includeBugTickets=true` and ignores shared detail filters.
+Run and build metadata share one cache for up to 10 seconds. Image queries use
+batches of at most 500 invocation IDs. Refresh bypasses the cache.
+
+Each row also shows **Jira issues**, **No issues recorded**, or **Issues
+unavailable**. The link opens a Jira search in a new tab without opening the
+run details. Recorded associations supply the keys. Jira labels determine
+eligibility: exclude `rca-scope-internal`, regardless of RCA category. The
+backend requests labels only and caches verified decisions for up to one minute.
+Refresh bypasses that cache. Runs with only Internal-labelled tickets show
+**No issues recorded**. Missing credentials, inaccessible tickets, incomplete
+associations, and service failures show **Issues unavailable**.
+
+The module consumes the platform `jira` secret group (`JIRA_EMAIL` and
+`JIRA_TOKEN`) through `context.secrets`. Credentials stay on the backend.
+See [RHAI-10569 details](docs/rhai-10569-bug-ticket-links.md).
+
+See the [Recent Runs contract](docs/rhai-10567-recent-runs-contract.md),
+[RHAI-20044 details](docs/rhai-20044-recent-runs-ux.md), and
+[API response format](docs/DATA-FORMATS.md). The
+[unit-test fixture](__tests__/fixtures/recent-runs.json) is synthetic.
+
+## Browser integration tests
+
+The Workflow Validation browser suite lives in
+[`tests/integration/workflow-validation.spec.js`](tests/integration/workflow-validation.spec.js).
+Run it from the repository root:
+
+```bash
+npx playwright test --config modules/workflow-validation/playwright.config.cjs
+```
+
+The configuration starts the frontend locally. Start `npm run dev:server`
+separately for the backend route check. CI uses its existing app containers.
+The existing shared entrypoint, `tests/integration/workflow-validation.spec.js`
+at the repository root, loads this suite with one `require`. The existing CI
+command therefore runs the same 27 tests. Test implementations stay inside the
+module. This shared entrypoint is the only changed file outside the module;
+CODEOWNERS explicitly lists `@adamrdrew` for it, as in PR #1792.

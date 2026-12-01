@@ -49,7 +49,17 @@ build number. Retrying either call does not create a second run.
     "collectionState": "complete",
     "suiteCount": 1,
     "counts": { "passed": 52, "failed": 0, "skipped": 0 },
-    "failedCases": []
+    "failedCases": [],
+    "passedCases": [
+      {
+        "suite": "A user can view subscriptions and manage API keys on the Keys and Subscriptions page",
+        "name": "Verify subscriptions tab and API keys",
+        "status": "PASSED",
+        "filePath": "packages/cypress/cypress/tests/e2e/maas/testApiKeys.cy.ts",
+        "area": "maas",
+        "tags": ["@Smoke", "@Dashboard", "@MaaS"]
+      }
+    ]
   }
 }
 ```
@@ -57,39 +67,23 @@ build number. Retrying either call does not create a second run.
 `reporting.stream` is one of `odh-nightly`, `rhoai-nightly`, or `release`.
 For a RHOAI stream, send the canonical release version, such as `3.6`, rather
 than the `rhoai-nightly` matrix label. An ODH nightly run can set
-`release.version` to `null`; it appears in the selectable `ODH nightly` group
-alongside version-filtered RHOAI health. Every published build contributes to
-its report group regardless of trigger. The publisher can omit `trigger`,
-`stages`, and `tests` when unavailable.
+`release.version` to `null`; it remains separate from version-filtered RHOAI
+health. The publisher can omit `trigger`, `stages`, and `tests` when unavailable.
 If a build fails before tests run, send its Jenkins result and omit `tests` or
 send `tests.collectionState: "unavailable"` with null counts. Never replace
 missing counts with zero.
 
-Failed cases can include source metadata so Org Pulse can group failures by
-application area instead of relying only on human-readable suite titles:
+Each entry in `tests.failedCases` and `tests.passedCases` may include source
+metadata: `filePath` is the repository-relative Cypress spec path (at most 512
+characters), `area` is the application area derived from the Cypress directory
+or a stable tag (at most 80 characters), and `tags` preserves the Cypress tags
+(at most 20 tags of 80 characters each). All three fields are optional and may
+be `null`.
 
-```json
-{
-  "suite": "A user can view subscriptions and manage API keys on the Keys and Subscriptions page",
-  "name": "Verify subscriptions tab, API keys, filtering, and revoke all keys for a user",
-  "status": "FAILED",
-  "filePath": "packages/cypress/cypress/tests/e2e/maas/testApiKeys.cy.ts",
-  "area": "maas",
-  "tags": ["@Smoke", "@SmokeSet5", "@Dashboard", "@MaaS", "@MaaSCI"]
-}
-```
-
-`filePath`, `area`, and `tags` are optional and nullable. Paths are limited to
-512 characters, areas to 80 characters, and tags to 20 unique non-empty values of
-80 characters each. The publisher should derive `area` from the test directory
-or a stable tag when possible.
-
-When a run contains failed cases, the server fetches the dashboard’s
-`team-ownership.json` mapping and enriches each case with the owning Org Pulse
-team and the responsible managers, product managers, and engineering leads.
-The enrichment is best-effort: if the upstream mapping or Team Tracker data is
-temporarily unavailable, the run is still stored and the case’s ownership stays
-`null`.
+Passed-case details are optional. The API stores at most 500 passed cases per
+run and sets `passedCasesTruncated` when the publisher sends more. The
+`counts.passed` value remains authoritative. Reposting a run replaces both the
+failed-case and passed-case lists rather than appending to them.
 
 The response contains `status` (`created` or `updated`), `runKey`, and the
 normalized version. Invalid data returns `400`; missing or invalid API token
@@ -130,11 +124,28 @@ returns `401`; a token without `releases:e2e:write` returns `403`.
 Analysis is stored with `source: "agent"` and
 `reviewStatus: "unverified"`. A suggested team or Jira issue is not a
 confirmed assignment. A later human triage workflow can record verified
-conclusions separately. `analysis.summary` accepts Markdown up to 131,072
-characters and should contain the complete TFA Markdown report; `analysis.url`
-should link directly to the published TFA report. The analysis endpoint
-returns `404` if the base run has not arrived yet; retry after publishing the
-run. A retry of the base run preserves its agent analysis.
+conclusions separately. The analysis endpoint returns `404` if the base run
+has not arrived yet; retry after publishing the run. A retry of the base run
+preserves its agent analysis.
 
 The full request schemas and responses are available in the Org Pulse OpenAPI
 documentation at `/api/docs`.
+
+## Try the publisher locally
+
+Start the API with `npm run dev:server` (or `npm run dev:full`), then create a
+local API token in Settings → API Tokens with only the `releases:e2e:write`
+scope. Save that token in a private file and run the standalone Groovy
+simulator:
+
+```bash
+ORG_PULSE_URL=http://127.0.0.1:3001 \
+ORG_PULSE_API_TOKEN_FILE=/path/to/local-token \
+groovy scripts/simulate-e2e-publisher.groovy
+```
+
+This needs a Groovy runtime and does not contact Jenkins. It posts a clearly
+synthetic failed release run, posts unverified agent analysis, and retries the
+base run to check idempotency. The default run key ends in `#900001`; override
+it with `SIM_BUILD_NUMBER` to create another record. The saved record is in
+local storage at `data/releases/build-health/runs.json`.
