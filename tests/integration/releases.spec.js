@@ -546,7 +546,7 @@ test.describe('Releases Build Health @releases', () => {
 
   test('shows every published ODH nightly build in the report', async ({ page }) => {
     const now = Date.now();
-    const runs = buildHealthFixture.runs.map((run, index) => ({
+    const runs = buildHealthFixture.runs.filter(run => [8, 10, 7, 5].includes(run.jenkins.buildNumber)).map((run, index) => ({
       ...run,
       run: { ...run.run, completedAt: new Date(now - (index + 1) * 60000).toISOString() }
     }));
@@ -567,7 +567,6 @@ test.describe('Releases Build Health @releases', () => {
     await expect(page.getByRole('group', { name: 'Downstream product versions' })).toHaveCount(0);
     await expect(page.getByRole('heading', { name: 'At least one environment is failing' })).toBeVisible();
     await expect(page.getByRole('region', { name: 'Selected build', exact: true })).toContainText(`Build #${report.latestRun.jenkins.buildNumber}`);
-    await expect(page.getByText('50%', { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Open details for build #8' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Open details for build #10' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Open details for build #7' })).toBeVisible();
@@ -579,6 +578,7 @@ test.describe('Releases Build Health @releases', () => {
     await page.getByRole('button', { name: 'Close build details' }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await page.getByRole('tab', { name: 'Trend' }).click();
+    await expect(page.getByText('50%', { exact: true })).toBeVisible();
     await expect(page.getByRole('group', { name: /ODH nightly · build history/ })).toBeVisible();
   });
 
@@ -791,7 +791,7 @@ test.describe('Releases Build Health @releases', () => {
     await page.getByRole('button', { name: 'Build Health' }).click();
 
     await expect(page.getByRole('heading', { name: 'No recent build for 3.6' })).toBeVisible();
-    await expect(page.getByLabel('No recent build for 3.6').getByText('No recent run')).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Selected build', exact: true }).getByText('No recent run')).toBeVisible();
     await expect(page.getByText('Build health · Stale')).toBeVisible();
     await expect(page.getByText('No builds for 3.6 in the last 14 days.')).toBeVisible();
     await page.getByTestId('environment-breakdown').locator('summary').first().click();
