@@ -297,6 +297,110 @@ module.exports = function registerBuildHealthRoutes(router, context) {
     })
   }
 
+  /**
+   * @openapi
+   * /api/modules/releases/build-health/runs:
+   *   get:
+   *     summary: List E2E build health runs, grouped by stream
+   *     tags: [Releases - Build Health]
+   *     parameters:
+   *       - in: query
+   *         name: stream
+   *         schema: { type: string, enum: [odh-nightly, rhoai-nightly, release] }
+   *         description: Filter by reporting stream
+   *       - in: query
+   *         name: version
+   *         schema: { type: string }
+   *         description: Filter release runs by version (e.g. "3.6")
+   *       - in: query
+   *         name: limit
+   *         schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+   *         description: Maximum runs to return per stream
+   *     responses:
+   *       200:
+   *         description: Streams with their recent runs
+   *         content:
+   *           application/json:
+   *             schema:
+   *               type: object
+   *               properties:
+   *                 streams:
+   *                   type: array
+   *                   items:
+   *                     type: object
+   *                     properties:
+   *                       id: { type: string }
+   *                       label: { type: string }
+   *                       kind: { type: string, enum: [nightly, release] }
+   *                       version: { type: string, nullable: true }
+   *                       runs:
+   *                         type: array
+   *                         items:
+   *                           type: object
+   *                           properties:
+   *                             runKey: { type: string }
+   *                             result: { type: string }
+   *                             completedAt: { type: string, format: date-time }
+   *                 updatedAt: { type: string, format: date-time, nullable: true }
+   */
+  router.get('/build-health/runs', requireAuth, async function (req, res) {
+    const runs = await readRuns()
+    const streamFilter = req.query.stream || null
+    const versionFilter = req.query.version || null
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 200)
+
+    const streamMap = new Map()
+
+    for (const run of runs) {
+      const stream = run.reporting?.stream
+      if (!stream) continue
+      if (streamFilter && stream !== streamFilter) continue
+
+      let streamId
+      if (stream === 'odh-nightly') {
+        streamId = 'odh-nightly'
+      } else if (stream === 'rhoai-nightly') {
+        streamId = 'rhoai-nightly'
+      } else if (stream === 'release') {
+        const version = run.release?.version
+        if (!version) continue
+        if (versionFilter && version !== versionFilter) continue
+        streamId = `release-${version}`
+      } else {
+        continue
+      }
+
+      if (!streamMap.has(streamId)) {
+        const info = stream === 'odh-nightly'
+          ? { id: streamId, label: 'ODH Nightly', kind: 'nightly', version: null }
+          : stream === 'rhoai-nightly'
+            ? { id: streamId, label: 'RHOAI Nightly', kind: 'nightly', version: null }
+            : { id: streamId, label: `RHOAI ${run.release.version}`, kind: 'release', version: run.release.version }
+        streamMap.set(streamId, { ...info, runs: [] })
+      }
+
+      const entry = streamMap.get(streamId)
+      if (entry.runs.length < limit) {
+        entry.runs.push(run)
+      }
+    }
+
+    const streams = [...streamMap.values()].sort((a, b) => {
+      if (a.kind !== b.kind) return a.kind === 'nightly' ? -1 : 1
+      if (a.kind === 'nightly') return a.id.localeCompare(b.id)
+      const va = a.version.split('.').map(Number)
+      const vb = b.version.split('.').map(Number)
+      for (let i = 0; i < Math.max(va.length, vb.length); i++) {
+        const diff = (vb[i] || 0) - (va[i] || 0)
+        if (diff !== 0) return diff
+      }
+      return 0
+    })
+
+    const data = await storage.readFromStorage(STORAGE_KEY)
+    res.json({ streams, updatedAt: data?.updatedAt || null })
+  })
+
   function requireMachineToken(req, res, next) {
     if (req.authMethod !== 'token') return res.status(401).json({ error: 'A scoped Org Pulse API token is required' })
     next()

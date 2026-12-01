@@ -18,9 +18,7 @@
         "completedAt": "2026-10-07T10:30:00.000Z",
         "durationMs": 1800000
       },
-      "reporting": {
-        "stream": "odh-nightly"
-      },
+      "reporting": { "stream": "odh-nightly" },
       "release": {
         "product": "ODH",
         "version": null,
@@ -33,41 +31,20 @@
       },
       "environment": {
         "name": "GCP",
-        "clusterName": "dash-e2e-rhoai",
+        "clusterName": "odh-nightly-gcp-01",
         "platform": "stage",
         "clusterType": "selfmanaged",
         "architecture": "amd64"
       },
-      "trigger": {
-        "causes": [],
-        "repository": null,
-        "branch": null,
-        "commit": null,
-        "pullRequest": null
-      },
+      "trigger": { "causes": [{ "kind": "timer", "job": null, "buildNumber": null, "rebuildOf": null }], "repository": null, "branch": null, "commit": null, "pullRequest": null },
       "stages": [],
       "tests": {
         "collectionState": "complete",
-        "suiteCount": 1,
-        "counts": {
-          "passed": 132,
-          "failed": 0,
-          "skipped": 0
-        },
+        "suiteCount": 3,
+        "counts": { "passed": 132, "failed": 0, "skipped": 4 },
         "failedCases": [],
         "failedCasesTruncated": false,
-        "passedCases": [
-          {
-            "suite": "A user can view subscriptions and manage API keys on the Keys and Subscriptions page",
-            "name": "Verify subscriptions tab and API keys",
-            "status": "PASSED",
-            "filePath": "packages/cypress/cypress/tests/e2e/maas/testApiKeys.cy.ts",
-            "area": "maas",
-            "tags": ["@Smoke", "@Dashboard", "@MaaS"],
-            "component": null,
-            "ownership": null
-          }
-        ],
+        "passedCases": [],
         "passedCasesTruncated": false
       },
       "agentAnalysis": null,
@@ -89,9 +66,7 @@
         "completedAt": "2026-10-07T09:35:00.000Z",
         "durationMs": 2100000
       },
-      "reporting": {
-        "stream": "release"
-      },
+      "reporting": { "stream": "release" },
       "release": {
         "product": "RHOAI",
         "version": "3.6",
@@ -104,27 +79,17 @@
       },
       "environment": {
         "name": "IBM",
-        "clusterName": "dash-e2e-rhoai",
+        "clusterName": "dash-e2e-rhoai-ibm",
         "platform": "stage",
         "clusterType": "selfmanaged",
         "architecture": "amd64"
       },
-      "trigger": {
-        "causes": [],
-        "repository": null,
-        "branch": null,
-        "commit": null,
-        "pullRequest": null
-      },
+      "trigger": { "causes": [{ "kind": "user", "job": null, "buildNumber": null, "rebuildOf": null }], "repository": null, "branch": null, "commit": null, "pullRequest": null },
       "stages": [],
       "tests": {
         "collectionState": "complete",
         "suiteCount": 1,
-        "counts": {
-          "passed": 131,
-          "failed": 1,
-          "skipped": 0
-        },
+        "counts": { "passed": 131, "failed": 1, "skipped": 0 },
         "failedCases": [
           {
             "suite": "model-serving",
@@ -138,25 +103,14 @@
           }
         ],
         "failedCasesTruncated": false,
-        "passedCases": [
-          {
-            "suite": "A user can view subscriptions and manage API keys on the Keys and Subscriptions page",
-            "name": "Verify subscriptions tab and API keys",
-            "status": "PASSED",
-            "filePath": "packages/cypress/cypress/tests/e2e/maas/testApiKeys.cy.ts",
-            "area": "maas",
-            "tags": ["@Smoke", "@Dashboard", "@MaaS"],
-            "component": null,
-            "ownership": null
-          }
-        ],
+        "passedCases": [],
         "passedCasesTruncated": false
       },
       "agentAnalysis": {
         "source": "agent",
         "reviewStatus": "unverified",
         "producedAt": "2026-10-07T09:50:00.000Z",
-        "summary": "Model deployment failed.",
+        "summary": "Model deployment failed due to timeout during readiness probe on the inference endpoint. The ModelMesh controller logged repeated probe failures before marking the pod as unhealthy.",
         "url": "https://jenkins.example.com/job/analysis/200/",
         "findings": [
           {
@@ -164,18 +118,403 @@
             "category": "product-defect",
             "suggestedTeam": "Model Serving",
             "jiraIssue": null,
-            "explanation": "The deployment API returned an error.",
-            "failedCases": [
-              {
-                "suite": "model-serving",
-                "name": "deploys a model"
-              }
-            ]
+            "explanation": "The deployment API returned a timeout error during the readiness probe phase.",
+            "failedCases": [{ "suite": "model-serving", "name": "deploys a model" }]
           }
         ],
         "receivedAt": "2026-10-07T09:51:00.000Z"
       },
       "receivedAt": "2026-10-07T09:40:00.000Z"
+    },
+    {
+      "schemaVersion": 1,
+      "runKey": "jenkins.example.com/components/dashboard/dashboard-e2e-tests#99",
+      "jenkins": {
+        "instance": "jenkins.example.com",
+        "job": "components/dashboard/dashboard-e2e-tests",
+        "buildNumber": 99,
+        "buildUrl": "https://jenkins.example.com/job/components/job/dashboard/job/dashboard-e2e-tests/99/"
+      },
+      "run": {
+        "result": "FAILURE",
+        "displayName": "ODH nightly #99",
+        "startedAt": "2026-10-06T22:00:00.000Z",
+        "completedAt": "2026-10-06T22:25:00.000Z",
+        "durationMs": 1500000
+      },
+      "reporting": { "stream": "odh-nightly" },
+      "release": {
+        "product": "ODH",
+        "version": null,
+        "channel": null,
+        "deploymentType": null,
+        "imageRef": null,
+        "imageDigest": null,
+        "installedVersion": null,
+        "rawVersion": null
+      },
+      "environment": {
+        "name": "AWS",
+        "clusterName": "odh-nightly-aws-01",
+        "platform": "stage",
+        "clusterType": "selfmanaged",
+        "architecture": "amd64"
+      },
+      "trigger": { "causes": [{ "kind": "timer", "job": null, "buildNumber": null, "rebuildOf": null }], "repository": null, "branch": null, "commit": null, "pullRequest": null },
+      "stages": [],
+      "tests": {
+        "collectionState": "complete",
+        "suiteCount": 3,
+        "counts": { "passed": 118, "failed": 3, "skipped": 4 },
+        "failedCases": [
+          {
+            "suite": "notebook-controllers",
+            "name": "creates a Jupyter notebook and verifies it starts",
+            "status": "FAILED",
+            "filePath": "packages/cypress/cypress/tests/e2e/notebooks/testNotebook.cy.ts",
+            "area": "notebooks",
+            "tags": ["@Smoke", "@Notebooks"],
+            "component": "Notebooks",
+            "ownership": { "teamId": "notebooks-team", "teamName": "Notebooks", "source": "codeowners", "confidence": "high" }
+          },
+          {
+            "suite": "notebook-controllers",
+            "name": "verifies notebook server health endpoint",
+            "status": "FAILED",
+            "filePath": "packages/cypress/cypress/tests/e2e/notebooks/testNotebookHealth.cy.ts",
+            "area": "notebooks",
+            "tags": ["@Smoke", "@Notebooks"],
+            "component": "Notebooks",
+            "ownership": { "teamId": "notebooks-team", "teamName": "Notebooks", "source": "codeowners", "confidence": "high" }
+          },
+          {
+            "suite": "data-science-pipelines",
+            "name": "runs a simple pipeline and verifies completion",
+            "status": "FAILED",
+            "filePath": "packages/cypress/cypress/tests/e2e/pipelines/testPipeline.cy.ts",
+            "area": "pipelines",
+            "tags": ["@Pipelines"],
+            "component": "Data Science Pipelines",
+            "ownership": null
+          }
+        ],
+        "failedCasesTruncated": false,
+        "passedCases": [],
+        "passedCasesTruncated": false
+      },
+      "agentAnalysis": {
+        "source": "agent",
+        "reviewStatus": "unverified",
+        "producedAt": "2026-10-06T22:40:00.000Z",
+        "summary": "Two components failed: Notebooks controller crashed during startup (OOM), and Data Science Pipelines timed out waiting for Argo Workflow completion.",
+        "url": null,
+        "findings": [
+          {
+            "id": "notebooks-oom",
+            "category": "infrastructure",
+            "suggestedTeam": "Notebooks",
+            "jiraIssue": "RHOAIENG-12345",
+            "explanation": "The notebook controller pod was OOMKilled during initialization, preventing notebook server creation.",
+            "failedCases": [
+              { "suite": "notebook-controllers", "name": "creates a Jupyter notebook and verifies it starts" },
+              { "suite": "notebook-controllers", "name": "verifies notebook server health endpoint" }
+            ]
+          },
+          {
+            "id": "dsp-timeout",
+            "category": "product-defect",
+            "suggestedTeam": "Data Science Pipelines",
+            "jiraIssue": null,
+            "explanation": "Pipeline run did not complete within the 10-minute timeout. Argo Workflow was stuck in a pending state.",
+            "failedCases": [
+              { "suite": "data-science-pipelines", "name": "runs a simple pipeline and verifies completion" }
+            ]
+          }
+        ],
+        "receivedAt": "2026-10-06T22:41:00.000Z"
+      },
+      "receivedAt": "2026-10-06T22:30:00.000Z"
+    },
+    {
+      "schemaVersion": 1,
+      "runKey": "jenkins.example.com/components/dashboard/dashboard-e2e-tests#98",
+      "jenkins": {
+        "instance": "jenkins.example.com",
+        "job": "components/dashboard/dashboard-e2e-tests",
+        "buildNumber": 98,
+        "buildUrl": "https://jenkins.example.com/job/components/job/dashboard/job/dashboard-e2e-tests/98/"
+      },
+      "run": {
+        "result": "SUCCESS",
+        "displayName": "RHOAI 3.6 #98",
+        "startedAt": "2026-10-06T14:00:00.000Z",
+        "completedAt": "2026-10-06T14:40:00.000Z",
+        "durationMs": 2400000
+      },
+      "reporting": { "stream": "release" },
+      "release": {
+        "product": "RHOAI",
+        "version": "3.6",
+        "channel": null,
+        "deploymentType": null,
+        "imageRef": "quay.io/rhoai/rhoai-fbc-fragment:rhoai-3.6",
+        "imageDigest": null,
+        "installedVersion": "3.6.0",
+        "rawVersion": "3.6"
+      },
+      "environment": {
+        "name": "GCP",
+        "clusterName": "dash-e2e-rhoai-gcp",
+        "platform": "stage",
+        "clusterType": "selfmanaged",
+        "architecture": "amd64"
+      },
+      "trigger": { "causes": [{ "kind": "user", "job": null, "buildNumber": null, "rebuildOf": null }], "repository": null, "branch": null, "commit": null, "pullRequest": null },
+      "stages": [],
+      "tests": {
+        "collectionState": "complete",
+        "suiteCount": 2,
+        "counts": { "passed": 132, "failed": 0, "skipped": 2 },
+        "failedCases": [],
+        "failedCasesTruncated": false,
+        "passedCases": [],
+        "passedCasesTruncated": false
+      },
+      "agentAnalysis": null,
+      "receivedAt": "2026-10-06T14:45:00.000Z"
+    },
+    {
+      "schemaVersion": 1,
+      "runKey": "jenkins.example.com/components/dashboard/dashboard-e2e-tests#97",
+      "jenkins": {
+        "instance": "jenkins.example.com",
+        "job": "components/dashboard/dashboard-e2e-tests",
+        "buildNumber": 97,
+        "buildUrl": "https://jenkins.example.com/job/components/job/dashboard/job/dashboard-e2e-tests/97/"
+      },
+      "run": {
+        "result": "FAILURE",
+        "displayName": "RHOAI 3.6 #97",
+        "startedAt": "2026-10-05T20:00:00.000Z",
+        "completedAt": "2026-10-05T20:15:00.000Z",
+        "durationMs": 900000
+      },
+      "reporting": { "stream": "release" },
+      "release": {
+        "product": "RHOAI",
+        "version": "3.6",
+        "channel": null,
+        "deploymentType": null,
+        "imageRef": "quay.io/rhoai/rhoai-fbc-fragment:rhoai-3.6",
+        "imageDigest": null,
+        "installedVersion": "3.6.0-rc.1",
+        "rawVersion": "3.6"
+      },
+      "environment": {
+        "name": "AWS",
+        "clusterName": "dash-e2e-rhoai-aws",
+        "platform": "stage",
+        "clusterType": "selfmanaged",
+        "architecture": "amd64"
+      },
+      "trigger": { "causes": [{ "kind": "upstream", "job": "rhoai/rhoai-build", "buildNumber": 450, "rebuildOf": null }], "repository": null, "branch": null, "commit": null, "pullRequest": null },
+      "stages": [],
+      "tests": {
+        "collectionState": "partial",
+        "suiteCount": 1,
+        "counts": { "passed": null, "failed": null, "skipped": null },
+        "failedCases": [],
+        "failedCasesTruncated": false,
+        "passedCases": [],
+        "passedCasesTruncated": false
+      },
+      "agentAnalysis": null,
+      "receivedAt": "2026-10-05T20:20:00.000Z"
+    },
+    {
+      "schemaVersion": 1,
+      "runKey": "jenkins.example.com/components/dashboard/dashboard-e2e-tests#96",
+      "jenkins": {
+        "instance": "jenkins.example.com",
+        "job": "components/dashboard/dashboard-e2e-tests",
+        "buildNumber": 96,
+        "buildUrl": "https://jenkins.example.com/job/components/job/dashboard/job/dashboard-e2e-tests/96/"
+      },
+      "run": {
+        "result": "SUCCESS",
+        "displayName": "ODH nightly #96",
+        "startedAt": "2026-10-05T10:00:00.000Z",
+        "completedAt": "2026-10-05T10:28:00.000Z",
+        "durationMs": 1680000
+      },
+      "reporting": { "stream": "odh-nightly" },
+      "release": {
+        "product": "ODH",
+        "version": null,
+        "channel": null,
+        "deploymentType": null,
+        "imageRef": null,
+        "imageDigest": null,
+        "installedVersion": null,
+        "rawVersion": null
+      },
+      "environment": {
+        "name": "GCP",
+        "clusterName": "odh-nightly-gcp-01",
+        "platform": "stage",
+        "clusterType": "selfmanaged",
+        "architecture": "amd64"
+      },
+      "trigger": { "causes": [{ "kind": "timer", "job": null, "buildNumber": null, "rebuildOf": null }], "repository": null, "branch": null, "commit": null, "pullRequest": null },
+      "stages": [],
+      "tests": {
+        "collectionState": "complete",
+        "suiteCount": 3,
+        "counts": { "passed": 130, "failed": 0, "skipped": 6 },
+        "failedCases": [],
+        "failedCasesTruncated": false,
+        "passedCases": [],
+        "passedCasesTruncated": false
+      },
+      "agentAnalysis": null,
+      "receivedAt": "2026-10-05T10:33:00.000Z"
+    },
+    {
+      "schemaVersion": 1,
+      "runKey": "jenkins.example.com/components/dashboard/dashboard-e2e-tests#95",
+      "jenkins": {
+        "instance": "jenkins.example.com",
+        "job": "components/dashboard/dashboard-e2e-tests",
+        "buildNumber": 95,
+        "buildUrl": "https://jenkins.example.com/job/components/job/dashboard/job/dashboard-e2e-tests/95/"
+      },
+      "run": {
+        "result": "SUCCESS",
+        "displayName": "RHOAI 3.5 #95",
+        "startedAt": "2026-10-04T16:00:00.000Z",
+        "completedAt": "2026-10-04T16:38:00.000Z",
+        "durationMs": 2280000
+      },
+      "reporting": { "stream": "release" },
+      "release": {
+        "product": "RHOAI",
+        "version": "3.5",
+        "channel": null,
+        "deploymentType": null,
+        "imageRef": "quay.io/rhoai/rhoai-fbc-fragment:rhoai-3.5",
+        "imageDigest": null,
+        "installedVersion": "3.5.1",
+        "rawVersion": "3.5"
+      },
+      "environment": {
+        "name": "GCP",
+        "clusterName": "dash-e2e-rhoai-gcp",
+        "platform": "prod",
+        "clusterType": "selfmanaged",
+        "architecture": "amd64"
+      },
+      "trigger": { "causes": [{ "kind": "user", "job": null, "buildNumber": null, "rebuildOf": null }], "repository": null, "branch": null, "commit": null, "pullRequest": null },
+      "stages": [],
+      "tests": {
+        "collectionState": "complete",
+        "suiteCount": 2,
+        "counts": { "passed": 128, "failed": 0, "skipped": 3 },
+        "failedCases": [],
+        "failedCasesTruncated": false,
+        "passedCases": [],
+        "passedCasesTruncated": false
+      },
+      "agentAnalysis": null,
+      "receivedAt": "2026-10-04T16:43:00.000Z"
+    },
+    {
+      "schemaVersion": 1,
+      "runKey": "jenkins.example.com/components/dashboard/dashboard-e2e-tests#94",
+      "jenkins": {
+        "instance": "jenkins.example.com",
+        "job": "components/dashboard/dashboard-e2e-tests",
+        "buildNumber": 94,
+        "buildUrl": "https://jenkins.example.com/job/components/job/dashboard/job/dashboard-e2e-tests/94/"
+      },
+      "run": {
+        "result": "FAILURE",
+        "displayName": "RHOAI 3.5 #94",
+        "startedAt": "2026-10-03T12:00:00.000Z",
+        "completedAt": "2026-10-03T12:22:00.000Z",
+        "durationMs": 1320000
+      },
+      "reporting": { "stream": "release" },
+      "release": {
+        "product": "RHOAI",
+        "version": "3.5",
+        "channel": null,
+        "deploymentType": null,
+        "imageRef": "quay.io/rhoai/rhoai-fbc-fragment:rhoai-3.5",
+        "imageDigest": null,
+        "installedVersion": "3.5.0",
+        "rawVersion": "3.5"
+      },
+      "environment": {
+        "name": "AWS",
+        "clusterName": "dash-e2e-rhoai-aws",
+        "platform": "stage",
+        "clusterType": "selfmanaged",
+        "architecture": "amd64"
+      },
+      "trigger": { "causes": [{ "kind": "upstream", "job": "rhoai/rhoai-build", "buildNumber": 440, "rebuildOf": null }], "repository": null, "branch": null, "commit": null, "pullRequest": null },
+      "stages": [],
+      "tests": {
+        "collectionState": "complete",
+        "suiteCount": 2,
+        "counts": { "passed": 120, "failed": 2, "skipped": 1 },
+        "failedCases": [
+          {
+            "suite": "model-registry",
+            "name": "registers and retrieves a model version",
+            "status": "FAILED",
+            "filePath": "packages/cypress/cypress/tests/e2e/registry/testRegistry.cy.ts",
+            "area": "registry",
+            "tags": ["@ModelRegistry"],
+            "component": "Model Registry",
+            "ownership": { "teamId": "model-registry-team", "teamName": "Model Registry", "source": "codeowners", "confidence": "high" }
+          },
+          {
+            "suite": "model-registry",
+            "name": "lists registered models with pagination",
+            "status": "FAILED",
+            "filePath": "packages/cypress/cypress/tests/e2e/registry/testRegistryList.cy.ts",
+            "area": "registry",
+            "tags": ["@ModelRegistry"],
+            "component": "Model Registry",
+            "ownership": { "teamId": "model-registry-team", "teamName": "Model Registry", "source": "codeowners", "confidence": "high" }
+          }
+        ],
+        "failedCasesTruncated": false,
+        "passedCases": [],
+        "passedCasesTruncated": false
+      },
+      "agentAnalysis": {
+        "source": "agent",
+        "reviewStatus": "unverified",
+        "producedAt": "2026-10-03T12:35:00.000Z",
+        "summary": "Model Registry component failures — the registry API returned 503 during both test cases, suggesting the registry service was unavailable or restarting.",
+        "url": null,
+        "findings": [
+          {
+            "id": "registry-unavailable",
+            "category": "infrastructure",
+            "suggestedTeam": "Model Registry",
+            "jiraIssue": "RHOAIENG-11890",
+            "explanation": "The model registry REST API returned HTTP 503 on every request. Pod logs show the registry was in a crash loop due to a database migration timeout.",
+            "failedCases": [
+              { "suite": "model-registry", "name": "registers and retrieves a model version" },
+              { "suite": "model-registry", "name": "lists registered models with pagination" }
+            ]
+          }
+        ],
+        "receivedAt": "2026-10-03T12:36:00.000Z"
+      },
+      "receivedAt": "2026-10-03T12:27:00.000Z"
     }
   ]
 }

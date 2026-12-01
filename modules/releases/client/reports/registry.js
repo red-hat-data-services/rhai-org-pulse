@@ -6,6 +6,14 @@ import { defineAsyncComponent } from 'vue'
 
 export const reports = [
   {
+    id: 'build-health',
+    label: 'E2E Build Health',
+    description: 'Stream navigation and triage workspace for ODH nightly and downstream release E2E runs.',
+    icon: 'Activity',
+    tags: ['E2E', 'Build Health', 'Triage'],
+    component: defineAsyncComponent(() => import('./BuildHealthReport.vue'))
+  },
+  {
     id: 'release-performance',
     label: 'Release Performance',
     description: 'Cross-releases, and competitive comparisons performance dashboard',
