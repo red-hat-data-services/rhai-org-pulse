@@ -480,6 +480,43 @@ test.describe('Releases Build Health @releases', () => {
     expect(bins.at(-1)).toMatchObject({ date: '2026-10-01', partial: true, total: 0 });
   });
 
+  test('investigates the selected build and distinguishes missing evidence', async ({ page }) => {
+    const now = Date.now();
+    const runs = buildHealthFixture.runs.slice(0, 2).map((run, index) => ({
+      ...run,
+      run: { ...run.run, result: 'FAILURE', completedAt: new Date(now - index * 60000).toISOString() },
+      tests: index === 0
+        ? { collectionState: 'complete', counts: { passed: 2, failed: 1, skipped: 0 }, failedCases: [{ name: 'Cannot create project', suite: 'Projects', area: 'projects', ownership: { teamName: 'Platform', individuals: [] } }] }
+        : { collectionState: 'unavailable', counts: {}, failedCases: [] },
+      agentAnalysis: index === 0 ? { reviewStatus: 'unverified', summary: '### Root Cause Summary\nPossible deployment issue', findings: [] } : null
+    }));
+    const report = { ...makeReport(runs, 'stream:odh-nightly', 14), latestRun: runs[0], recentRuns: runs };
+    await page.route(url => url.pathname.endsWith('/build-health/versions'), route => route.fulfill({ json: { versions: [{ version: 'stream:odh-nightly', label: 'ODH nightly' }] } }));
+    await page.route(url => url.pathname.endsWith('/build-health/report'), route => route.fulfill({ json: report }));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/#/releases/reports?report=build-health');
+    const summary = page.getByRole('region', { name: 'Selected build', exact: true });
+    await expect(summary.getByText('1 failed test', { exact: true })).toBeVisible();
+    await expect(summary.getByText('Unverified agent analysis', { exact: true })).toBeVisible();
+    await expect(summary.getByRole('link', { name: 'Open build' })).toHaveAttribute('href', runs[0].jenkins.buildUrl);
+    await page.getByRole('button', { name: `Investigate Projects in build #${runs[0].jenkins.buildNumber}` }).click();
+    const dialog = page.getByRole('dialog', { name: `Build #${runs[0].jenkins.buildNumber}` });
+    await expect(dialog.getByText('Cannot create project')).toBeVisible();
+    await expect(dialog.getByText('Projects', { exact: true }).last()).toBeVisible();
+    await expect(dialog.getByText(/Platform/).first()).toBeVisible();
+    await dialog.getByRole('button', { name: 'Close build details' }).click();
+    const older = page.getByRole('navigation', { name: 'Build health navigator' }).getByRole('button', { name: new RegExp(`Build #${runs[1].jenkins.buildNumber}`) });
+    await older.focus();
+    await page.keyboard.press('Enter');
+    await expect(summary.getByText('Test results unavailable', { exact: true })).toBeVisible();
+    await expect(summary.getByText('Agent analysis was not reported for this build.', { exact: true })).toBeVisible();
+    await expect(summary.getByRole('link', { name: 'Open build' })).toHaveAttribute('href', runs[1].jenkins.buildUrl);
+    await summary.getByRole('button', { name: `View details for build #${runs[1].jenkins.buildNumber}` }).click();
+    const olderDialog = page.getByRole('dialog', { name: `Build #${runs[1].jenkins.buildNumber}` });
+    await expect(olderDialog.getByText('Test results were not collected for this build.')).toBeVisible();
+    await expect(olderDialog.getByRole('link', { name: 'Open in Jenkins' })).toHaveAttribute('href', runs[1].jenkins.buildUrl);
+  });
+
   test('navigates streams and selects recent builds with keyboard', async ({ page }) => {
     const runs = buildHealthFixture.runs.map((run, index) => ({
       ...run, run: { ...run.run, completedAt: new Date(Date.now() - (index + 1) * 60000).toISOString() }

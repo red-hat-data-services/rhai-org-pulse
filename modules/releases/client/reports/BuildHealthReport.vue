@@ -83,12 +83,19 @@
               <div class="mt-1 flex items-center gap-1.5"><h3 id="release-health-title" class="text-sm font-bold">{{ answerTitle(report) }}</h3><ReportInfoBubble label="What this health status means" :text="statusInfo(report)" /></div>
               <p v-if="answerDetail(report)" class="mt-1 text-xs opacity-80">{{ answerDetail(report) }}</p>
             </div>
+            <div v-if="selectedRun" class="relative z-20 mt-3 rounded-lg border border-slate-200 px-3 py-2.5 dark:border-slate-600">
+              <p class="text-[10px] font-bold uppercase tracking-wide text-slate-500">Failure summary</p>
+              <p class="mt-1 text-sm font-semibold">{{ selectedFailureSummary(selectedRun) }}</p>
+              <p v-if="unreportedFailureCount(selectedRun)" class="mt-1 text-xs text-slate-500">{{ unreportedFailureCount(selectedRun) }} failed case{{ unreportedFailureCount(selectedRun) === 1 ? '' : 's' }} without details</p>
+              <p v-if="!selectedRun.agentAnalysis" class="mt-1 text-xs text-slate-500">Agent analysis was not reported for this build.</p>
+              <p v-else class="mt-1 text-xs text-slate-500">{{ selectedRun.agentAnalysis.reviewStatus === 'unverified' || !selectedRun.agentAnalysis.reviewStatus ? 'Unverified agent analysis' : `Agent analysis: ${selectedRun.agentAnalysis.reviewStatus}` }}</p>
+            </div>
             <div v-if="latestRootCause" class="relative mt-3 z-20 rounded-lg border border-amber-300 border-l-4 bg-amber-50 px-3 py-2.5 dark:border-amber-700 dark:bg-amber-950/40">
-              <p class="text-[10px] font-bold uppercase tracking-wide text-amber-800 dark:text-amber-200">Root cause analysis</p>
+              <p class="text-[10px] font-bold uppercase tracking-wide text-amber-800 dark:text-amber-200">Root cause analysis · agent · {{ selectedRun.agentAnalysis.reviewStatus || 'unverified' }}</p>
               <AgentMarkdownContent class="mt-1 max-h-48 overflow-y-auto text-xs" :content="latestRootCause" />
             </div>
             <a v-if="selectedRun" :href="selectedRun.jenkins.buildUrl" target="_blank" rel="noopener noreferrer" class="relative z-20 mt-3 inline-flex items-center gap-1 text-xs font-bold text-blue-700 hover:underline dark:text-blue-300">Open build <ArrowUpRight class="h-3.5 w-3.5" /></a>
-            <button v-if="selectedRun" type="button" class="absolute inset-0 cursor-pointer rounded-xl bg-transparent transition-colors hover:bg-slate-900/[0.03] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:hover:bg-white/[0.04]" :aria-label="`View details for build #${selectedRun.jenkins.buildNumber}`" @click="openRun(selectedRun)"></button>
+            <button v-if="selectedRun" type="button" class="relative z-20 ml-4 mt-3 inline-flex rounded text-xs font-bold text-blue-700 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 dark:text-blue-300" :aria-label="`View details for build #${selectedRun.jenkins.buildNumber}`" @click="openRun(selectedRun)">View details</button>
           </section>
 
           <section class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-800" aria-labelledby="recent-runs-title">
@@ -711,6 +718,15 @@ function hasFailure(run) {
 function failureCount(run) {
   if (Number.isInteger(run.tests?.counts?.failed)) return run.tests.counts.failed
   return Array.isArray(run.tests?.failedCases) ? run.tests.failedCases.length : 0
+}
+
+function selectedFailureSummary(run) {
+  if (testResultsUnavailable(run)) return 'Test results unavailable'
+  const failed = run.tests?.counts?.failed
+  if (Number.isInteger(failed)) return `${failed} failed test${failed === 1 ? '' : 's'}`
+  const cases = run.tests?.failedCases
+  if (cases?.length) return `${cases.length} reported failed case${cases.length === 1 ? '' : 's'}; failure count unavailable`
+  return 'Failure count unavailable'
 }
 
 function testResultsUnavailable(run) {
