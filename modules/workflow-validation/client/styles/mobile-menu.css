@@ -1,0 +1,39 @@
+/*
+ * Core App.vue wraps the header and main in the content column.
+ * AppSidebar.vue renders the mobile backdrop immediately after the aside.
+ */
+@media (width < 40rem) {
+  #app:has(> div > main > [data-wv-mobile-menu]) {
+    > div:has(> main) {
+      padding-left: 0;
+    }
+
+    > div > main {
+      padding-inline: 1rem;
+    }
+
+    > aside {
+      visibility: hidden;
+      transform: translateX(-100%);
+    }
+
+    &:has(> aside + .fixed.inset-0) > aside {
+      visibility: visible;
+      transform: translateX(0);
+    }
+
+    > aside > button[title$="sidebar"] {
+      display: none;
+    }
+
+    > div > header button:has(> .lucide-menu) {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.25rem;
+    }
+
+    > div > header button:has(> .lucide-menu)::after {
+      content: "Menu";
+    }
+  }
+}

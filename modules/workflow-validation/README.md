@@ -27,18 +27,23 @@ future defaults to change a saved view.
 
 ## Version summary
 
-Recent Runs shows suite runs, workflow executions, tasks, passed tasks, failed
-tasks, skipped tasks, and total bugs for the selected RHOAI versions. Repeated
-workflow executions count separately. Task counts come from execution counters.
-A missing counter makes that total unavailable; it is never replaced with zero.
-The outcome chart appears only when all task outcome counts are complete.
-
-The summary dropdown and existing version filter share the same selection.
-The summary covers every suite run for those versions, across all pages.
-Suite, Run ID, date, and **Contains bugs only** filters narrow only the table.
+Recent Runs summarizes workflow executions, task outcomes, and total bugs for
+all matching runs across pages. Version, Test suites, Run ID, Date Range,
+**Contains bugs only**, and **Suite runs only** apply to the table and summary.
 Only records with a suite and invocation ID belong to this view.
 
-Bug totals count distinct linked Jira issues across the selected versions.
+Repeated workflow executions count separately in **Recorded workflows** and
+its outcome chart. **Suite coverage** counts each planned workflow once per
+verified suite run. It shows how many planned workflows have a result and how
+many have no recorded result. The **Runs** card counts all matching runs and
+shows how many have a suite plan.
+The summary labels a partial count as confirmed and reports how many runs
+have unavailable coverage. If coverage is unavailable for every applicable
+run, the count is unavailable. The workflow outcome chart uses recorded executions.
+Task counts come from execution counters. A missing counter makes that total
+unavailable. The task outcome chart requires complete task outcome counts.
+
+Bug totals count distinct linked Jira issues across the matching runs.
 Per-run counts deduplicate tickets within that run. Both use the existing Jira
 association rules and exclude issues labelled `rca-scope-internal`. A bug seen
 in multiple runs counts once in the summary. Unverified associations or labels
@@ -57,15 +62,15 @@ table. Date columns have equal widths. Narrow screens can scroll the table.
 
 The client requests `includeSummary=true` on the existing paged `/test-suites`
 API. Execution counts are aggregated in OpenSearch. Metadata and counts share
-a 10-second cache. Bug associations for the selected versions are resolved in
-batches of at most 200 runs. Complete results are cached for 10 seconds. Jira
-label decisions retain their existing one-minute cache. Refresh bypasses these
-caches. All database operations are searches; this feature does not write records.
+a 10-second cache. Suite coverage and bug associations for the summary are
+read in batches of at most 200 runs. Jira label decisions retain their
+existing one-minute cache. Refresh bypasses these caches. All database
+operations are searches.
 
 ## Suite runs and ad hoc runs
 
-A **suite run** executed a test suite that is defined in the specs repository
-and was started by name in CI (`SUITE=<name>`). Before it starts, CI writes one
+A **suite run** was scheduled by name in CI (`SUITE=<name>`) for a test suite
+defined in the specs repository. Before it starts, CI writes one
 announcement to the `workflow-suite-runs` index: the run's `telemetry_suite`,
 its `invocation_id`, and the workflows the suite is expected to run. Every
 other run is **ad hoc**: a merge request run, a single workflow, or a custom
@@ -73,20 +78,25 @@ selection. Carrying a suite's label is not enough; only the announcement makes
 a run a suite run.
 
 Recent Runs marks each row `Suite run` or `Ad hoc`. Ad hoc runs stay in the
-list with all their results. For a suite run the Workflows column shows
-expected workflows that ran / expected workflows, for example `28 / 30`, and
-its tooltip names the workflows that did not run. **Suite runs only** hides ad
-hoc runs. Opening a suite run shows a **Suite coverage** section that lists the
-expected workflows that did not run.
+list with all their results. Announced suite runs with zero execution records
+also appear in the list. Their announcement time applies to sorting and
+date filters. A version filter requires a known matching version.
+For a suite run the Workflows column shows
+planned workflows with a result / planned workflows, for example `28 / 30`,
+and the count without a result. Its tooltip names the workflows without a
+result. **Suite runs only** hides ad hoc runs. Opening a suite run shows the
+planned workflow count, the recorded result count, and, when coverage is
+available, the number and IDs of planned workflows with no result. Their
+execution outcomes are unknown.
 
 How the numbers are derived:
 
 - **Expected** is the announcement's distinct `expected_workflows`, as the
   suite was defined when the run started.
-- **Ran** counts the expected workflows that have at least one execution in
+- **Workflows with a result** counts the expected workflows that have at least one execution in
   the run, matched by `workflow_id`. A workflow executed twice counts once. A
   workflow that ran but is not expected is not counted.
-- **Ran is unavailable** (`—`) unless every execution of the run recorded a
+- **Coverage is unavailable** unless every execution of the run recorded a
   `workflow_id`. Runs made before the Director sent that field show
   `— / 30`, never a misleading `0 / 30`.
 - **No mark is shown** when the announcement index cannot be read. A suite
@@ -94,11 +104,11 @@ How the numbers are derived:
   plain workflow count. A missing
   index means no suite runs exist yet, so every run is ad hoc.
 
-The run-list scan reads only the identity of each announcement, to mark suite
-runs, and shares the scan's 10-second cache. Expected workflows and the
-workflows that ran are read for the suite runs on the returned page only: one
-announcement search and one execution aggregation per page. A count is shown
-only from a complete search result. All operations are searches.
+The run-list scan reads announcement identities and times and caches them
+with the run metadata. Requests with `includeSummary` read coverage across
+the filtered runs. Other requests read coverage for the returned page. Each
+batch uses one announcement lookup and one execution aggregation. Verified
+counts require complete search results.
 
 ## Runtime configuration
 
@@ -169,7 +179,7 @@ Important rules:
   `invocation_id` before summing. Historical ETL documents fall back to
   `run_id` only when `invocation_id` is absent.
 - Root causes may not have a Jira key.
-- Stakeholder-facing issue lists, charts, counts, and outcome classification
+- Stakeholder-facing issue lists, charts, and issue counts
   include Jira-linked root causes of any category except `ENVIRONMENT`,
   `CREDENTIAL_EXPOSURE`, `MISSING_PRECONDITION`, and `AUTOMATION_BUG`. This
   includes `FEATURE_REQUEST` findings (RFEs), and new categories are included
@@ -190,14 +200,25 @@ Important rules:
   issues encountered without opening another issue.
 - The dashboard table omits task counts; task outcomes remain available in the
   execution detail and workflow history views.
-- Stakeholder-facing test outcomes distinguish `PASS` from Jira-linked issue
-  failures (`FAIL`, when a visible Jira-linked finding is attached) and other
-  unsuccessful tests (`SKIP`, when no visible Jira-linked issue is attached).
-  Raw task verdicts remain unchanged.
+- The run overview and execution detail show recorded verdicts. The Failed count includes
+  `FAIL` and `ERROR`. Skipped counts explicit skips. Jira findings appear
+  beside the verdict. The Recorded workflows doughnut shows the outcomes of recorded
+  executions, including records with unknown verdicts. Its pass rate divides
+  passed results by all recorded results. The chart header shows how many
+  executions the run recorded. The **Suite coverage** section shows how many planned
+  workflows have a recorded result when coverage is available.
+  No recorded results counts planned workflows without a result. It subtracts
+  the distinct planned workflows with a result from the planned total. The
+  Suite coverage list names those workflows.
+- Overview shows issue counts for the selected run. The new and existing Jira
+  issue panels each appear when they have linked issues to show.
 - No-issue table cells show an em dash. Keyboard focus and hover explain that
   no Jira-linked issue was recorded.
-- Jira defaults to one exact test-suite run and can switch explicitly to all
-  visible Jira-linked issues for a RHOAI release, a date range, or all recorded time.
+- Jira opens in All Issues with All versions selected. The RHOAI Version
+  filter matches versions on linked workflow executions for both the issue
+  list and the open priority bugs panel. View By also supports test suites,
+  individual runs, releases, and date ranges. The issue cards display the
+  linked execution version when available.
 - The Jira issue list shows one row per Jira key by default, using the latest
   matching occurrence as its representative and showing the number of matching
   occurrences. The checkbox switches to every occurrence; its state is shareable

@@ -615,11 +615,14 @@ describe('Recent Runs', () => {
     const [suiteRun, withoutIds, adHoc] = wrapper.findAll('tbody tr')
     const workflows = row => row.findAll('td')[5]
     expect(suiteRun.get('[data-testid="run-kind"]').text()).toBe('Suite run')
-    expect(workflows(suiteRun).text()).toBe('2 / 3')
-    expect(workflows(suiteRun).attributes('title')).toBe('Did not run: Fraud Detection Workflow Validation Spec')
+    expect(workflows(suiteRun).get('span').text()).toBe('2 / 3')
+    expect(workflows(suiteRun).get('[data-testid="run-workflows-missing"]').text()).toBe('1 without a result')
+    expect(suiteRun.findAll('td')[9].text()).toBe(String(suiteRuns.rows[0].skipped))
+    expect(workflows(suiteRun).attributes('title')).toBe('No result recorded for Fraud Detection Workflow Validation Spec')
     expect(withoutIds.get('[data-testid="run-kind"]').text()).toBe('Suite run')
-    expect(workflows(withoutIds).text()).toBe('— / 3')
-    expect(workflows(withoutIds).attributes('title')).toContain('cannot be counted')
+    expect(workflows(withoutIds).get('span').text()).toBe('— / 3')
+    expect(workflows(withoutIds).get('[data-testid="run-workflows-missing"]').text()).toBe('Coverage unavailable')
+    expect(workflows(withoutIds).attributes('title')).toBe('Suite coverage is unavailable for this run.')
     // An ad hoc run keeps every result; it only has no expected count.
     expect(adHoc.get('[data-testid="run-kind"]').text()).toBe('Ad hoc')
     expect(adHoc.findAll('td').slice(5).map(cell => cell.text())).toEqual(['1', '4', '4', '0', '0', '0'])
@@ -627,14 +630,16 @@ describe('Recent Runs', () => {
     apiRequest.mockResolvedValue(page([{ ...suiteRuns.rows[0], workflowsRan: 3, workflowsMissing: [] }]))
     await button('Refresh').trigger('click')
     await flushPromises()
-    expect(workflows(wrapper.get('tbody tr')).text()).toBe('3 / 3')
-    expect(workflows(wrapper.get('tbody tr')).attributes('title')).toBe('Every expected workflow ran.')
+    expect(workflows(wrapper.get('tbody tr')).get('span').text()).toBe('3 / 3')
+    expect(wrapper.get('[data-testid="run-workflows-missing"]').text()).toBe('0 without a result')
+    expect(workflows(wrapper.get('tbody tr')).attributes('title')).toBe('Every planned workflow has a recorded result.')
     // Expected workflows that could not be read leave the plain count.
     apiRequest.mockResolvedValue(page([{ ...suiteRuns.rows[0], suiteName: null, workflowsExpected: null, workflowsRan: null, workflowsMissing: null }]))
     await button('Refresh').trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-testid="run-kind"]').text()).toBe('Suite run')
-    expect(workflows(wrapper.get('tbody tr')).text()).toBe('3')
+    expect(workflows(wrapper.get('tbody tr')).get('span').text()).toBe('3')
+    expect(wrapper.get('[data-testid="run-workflows-missing"]').text()).toBe('Coverage unavailable')
   })
 
   it('shows no run kind when the service does not report one', async () => {

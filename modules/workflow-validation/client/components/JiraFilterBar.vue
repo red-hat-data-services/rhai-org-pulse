@@ -1,12 +1,12 @@
 <template>
   <div class="mb-6 rounded-xl border border-gray-100 bg-white p-3 shadow-sm dark:border-gray-700/60 dark:bg-gray-800">
-    <div class="flex flex-wrap items-end gap-3">
+    <fieldset aria-label="Jira filters" :disabled="!initialized" class="grid min-w-0 grid-cols-2 items-end gap-3 sm:flex sm:flex-wrap">
       <label :class="labelClass">View By
         <select v-model="filters.jiraScope" aria-label="View By" :class="inputClass" @change="changeScope">
+          <option value="all">All Issues</option>
           <option value="suite">Test Suite</option>
           <option value="release">RHOAI Release</option>
           <option value="date">Date Range</option>
-          <option value="all">All Issues</option>
         </select>
       </label>
 
@@ -16,21 +16,22 @@
             <option v-for="suite in options.testSuites" :key="suite.value" :value="suite.value">{{ formatSuiteName(suite.value) }}</option>
           </select>
         </label>
-        <label :class="labelClass">Show Issues From
+        <label :class="labelClass" class="col-span-2">Show Issues From
           <select v-model="filters.jiraSuiteMode" aria-label="Show Issues From" :class="inputClass" @change="changeSuiteMode">
             <option value="run">Single test run</option>
             <option value="date">Date range</option>
           </select>
         </label>
-        <label v-if="filters.jiraSuiteMode === 'run'" :class="labelClass">Test Run
-          <select v-model="filters.invocationId" aria-label="Test Run" :class="inputClass" @change="changeRun">
+        <label v-if="filters.jiraSuiteMode === 'run'" :class="labelClass" class="col-span-2">Test Run
+          <select v-model="filters.invocationId" aria-label="Test Run" :class="inputClass" :disabled="!ready" @change="changeRun">
             <option v-for="run in suiteRuns" :key="run.invocationId" :value="run.invocationId">{{ formatDate(run.timestamp) }}</option>
           </select>
         </label>
       </template>
 
-      <label v-if="filters.jiraScope === 'release'" :class="labelClass">RHOAI Version
+      <label v-if="filters.jiraScope === 'all' || filters.jiraScope === 'release'" :class="labelClass">RHOAI Version
         <select v-model="filters.version" aria-label="RHOAI Version" :class="inputClass" @change="emitChange">
+          <option v-if="filters.jiraScope === 'all'" value="">All versions</option>
           <option v-for="version in options.versions" :key="version.value" :value="version.value">{{ version.value }}</option>
         </select>
       </label>
@@ -52,57 +53,49 @@
         </label>
       </template>
 
-      <label :class="labelClass">Test
-        <select v-model="filters.workflow" aria-label="Test" :class="inputClass" @change="emitChange">
+      <label :class="labelClass" class="col-span-2">Test
+        <select v-model="filters.workflow" aria-label="Test" :class="inputClass" :disabled="!ready" @change="emitChange">
           <option value="">All tests</option>
           <option v-for="workflow in workflows" :key="workflow.value" :value="workflow.value">{{ workflow.label }}</option>
         </select>
       </label>
 
-      <label class="flex min-w-[240px] flex-1 flex-col gap-1 text-xs font-semibold text-gray-500 dark:text-gray-400">Search
+      <label :class="labelClass" class="col-span-2 flex-1 sm:min-w-[15rem]">Search
         <span class="relative">
           <SearchIcon :size="15" class="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
-          <input v-model="filters.q" type="text" aria-label="Search Jira keys, tests, components, or issue details…" placeholder="Search Jira keys, tests, components, or issue details…" :class="[inputClass, 'w-full pl-8']" @keyup.enter="emitChange" />
+          <input v-model="filters.q" type="text" aria-label="Search Jira keys, tests, components, or issue details…" placeholder="Search issues" :class="[inputClass, 'w-full pl-8']" @keyup.enter="emitChange" />
         </span>
       </label>
+    </fieldset>
+    <p v-if="loading" role="status" class="mt-3 text-sm text-gray-500 dark:text-gray-400">Loading Jira filters…</p>
+    <div v-else-if="loadError" role="alert" class="mt-3 text-sm text-amber-800 dark:text-amber-300">
+      Could not load Jira filters.
+      <button type="button" class="ml-1 font-semibold underline" @click="retry">Retry</button>
     </div>
   </div>
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { Search as SearchIcon } from 'lucide-vue-next'
-import { defaultDateRange, filters, formatDate, formatSuiteName, highestNumberedVersion, useWorkflowValidation } from '../composables/useWorkflowValidation'
+import { defaultDateRange, formatDate, formatSuiteName, highestNumberedVersion, useWorkflowValidation } from '../composables/useWorkflowValidation'
 
-const emit = defineEmits(['change', 'ready'])
+const filters = defineModel('filters', { type: Object, required: true })
+const emit = defineEmits(['change'])
+const ready = defineModel('ready', { type: Boolean, default: false })
 const { getFilters, getTestSuite, getTestSuites, getWorkflows } = useWorkflowValidation()
 const options = ref({ versions: [], workflows: [], testSuites: [] })
 const workflows = ref([])
 const suiteRuns = ref([])
-const inputClass = 'text-sm font-normal rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100 px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-red-500/40'
-const labelClass = 'flex flex-col gap-1 text-xs font-semibold text-gray-500 dark:text-gray-400'
+const initialized = ref(false)
+const loading = ref(true)
+const loadError = ref(false)
+let selectionRequest = 0
+const inputClass = 'min-w-0 max-w-full text-sm font-normal rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100 px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-red-500/40'
+const labelClass = 'flex min-w-0 max-w-full flex-col gap-1 text-xs font-semibold text-gray-500 dark:text-gray-400'
 
-function emitChange() { emit('change') }
-
-async function loadSuiteRuns() {
-  if (!filters.testSuite) return
-  const response = await getTestSuites({ suite: filters.testSuite })
-  suiteRuns.value = response.rows || []
-  if (!suiteRuns.value.some((run) => run.invocationId === filters.invocationId)) {
-    filters.invocationId = suiteRuns.value[0]?.invocationId || ''
-  }
-  await loadRunTests()
-}
-
-async function loadRunTests() {
-  if (!filters.testSuite || !filters.invocationId) return
-  const response = await getTestSuite(filters.testSuite, filters.invocationId)
-  workflows.value = (response.tests || []).map((test) => ({
-    value: test.workflow,
-    label: test.workflow_label || test.workflow
-  })).filter((test, index, rows) => test.value && rows.findIndex((row) => row.value === test.value) === index)
-    .sort((a, b) => a.label.localeCompare(b.label))
-  if (filters.workflow && !workflows.value.some((workflow) => workflow.value === filters.workflow)) filters.workflow = ''
+function emitChange() {
+  if (ready.value) emit('change')
 }
 
 function setWorkflows(rows) {
@@ -111,117 +104,151 @@ function setWorkflows(rows) {
     label: test.label || test.workflowLabel || test.workflow_label || test.workflow
   })).filter((test, index, items) => test.value && items.findIndex((item) => item.value === test.value) === index)
     .sort((a, b) => a.label.localeCompare(b.label))
-  if (filters.workflow && !workflows.value.some((workflow) => workflow.value === filters.workflow)) filters.workflow = ''
+  if (filters.value.workflow && !workflows.value.some((workflow) => workflow.value === filters.value.workflow)) filters.value.workflow = ''
 }
 
-async function loadSuiteDateTests() {
-  if (!filters.testSuite) return
-  const response = await getWorkflows({
-    version: '',
-    q: '',
-    testSuite: filters.testSuite,
-    dateFrom: filters.dateFrom,
-    dateTo: filters.dateTo
-  })
-  setWorkflows(response.workflows)
-}
+async function loadSelection({ reuseRuns = false } = {}) {
+  const request = ++selectionRequest
+  const { jiraScope, jiraSuiteMode, testSuite, dateFrom, dateTo } = filters.value
+  let invocationId = filters.value.invocationId
+  let runs = []
+  let tests = options.value.workflows
+  ready.value = false
+  loading.value = true
+  loadError.value = false
 
-async function changeSuite() {
-  filters.invocationId = ''
-  filters.workflow = ''
-  if (filters.jiraSuiteMode === 'date') await loadSuiteDateTests()
-  else await loadSuiteRuns()
-  emitChange()
-}
-
-async function changeSuiteMode() {
-  filters.invocationId = ''
-  filters.workflow = ''
-  if (filters.jiraSuiteMode === 'date') {
-    filters.datePreset = '90'
-    Object.assign(filters, defaultDateRange(90))
-    await loadSuiteDateTests()
-  } else {
-    filters.dateFrom = ''
-    filters.dateTo = ''
-    await loadSuiteRuns()
+  try {
+    if (jiraScope === 'suite' && testSuite) {
+      if (jiraSuiteMode === 'date') {
+        const response = await getWorkflows({ version: '', q: '', testSuite, dateFrom, dateTo })
+        tests = response.workflows
+      } else {
+        runs = reuseRuns ? suiteRuns.value : (await getTestSuites({ suite: testSuite })).rows || []
+        if (request !== selectionRequest) return
+        invocationId = runs.find(run => run.invocationId === invocationId)?.invocationId || runs[0]?.invocationId || ''
+        tests = invocationId ? (await getTestSuite(testSuite, invocationId)).tests : []
+      }
+    }
+    if (request !== selectionRequest) return
+    suiteRuns.value = runs
+    filters.value.invocationId = invocationId
+    setWorkflows(tests)
+    ready.value = true
+    emit('change')
+  } catch (error) {
+    if (request !== selectionRequest) return
+    loadError.value = true
+    if (error instanceof TypeError || error instanceof RangeError) {
+      console.warn('Unexpected Jira selection lookup error', error)
+    }
+  } finally {
+    if (request === selectionRequest) loading.value = false
   }
-  emitChange()
 }
 
-async function changeRun() {
-  await loadRunTests()
-  emitChange()
+function changeSuite() {
+  filters.value.invocationId = ''
+  filters.value.workflow = ''
+  loadSelection()
 }
 
-async function changeScope() {
-  filters.version = ''
-  filters.testSuite = ''
-  filters.jiraSuiteMode = 'run'
-  filters.invocationId = ''
-  filters.workflow = ''
-  filters.dateFrom = ''
-  filters.dateTo = ''
-  if (filters.jiraScope === 'suite') {
-    filters.testSuite = options.value.testSuites[0]?.value || ''
-    await loadSuiteRuns()
+function changeSuiteMode() {
+  filters.value.invocationId = ''
+  filters.value.workflow = ''
+  if (filters.value.jiraSuiteMode === 'date') {
+    filters.value.datePreset = '90'
+    Object.assign(filters.value, defaultDateRange(90))
   } else {
-    workflows.value = options.value.workflows || []
-    if (filters.jiraScope === 'release') filters.version = highestNumberedVersion(options.value.versions) || ''
-    if (filters.jiraScope === 'date') {
-      filters.datePreset = '90'
-      Object.assign(filters, defaultDateRange(90))
+    filters.value.dateFrom = ''
+    filters.value.dateTo = ''
+  }
+  loadSelection()
+}
+
+function changeRun() {
+  loadSelection({ reuseRuns: true })
+}
+
+function changeScope() {
+  filters.value.version = ''
+  filters.value.testSuite = ''
+  filters.value.jiraSuiteMode = 'run'
+  filters.value.invocationId = ''
+  filters.value.workflow = ''
+  filters.value.dateFrom = ''
+  filters.value.dateTo = ''
+  if (filters.value.jiraScope === 'suite') {
+    filters.value.testSuite = options.value.testSuites[0]?.value || ''
+  } else {
+    if (filters.value.jiraScope === 'release') filters.value.version = highestNumberedVersion(options.value.versions) || ''
+    if (filters.value.jiraScope === 'date') {
+      filters.value.datePreset = '90'
+      Object.assign(filters.value, defaultDateRange(90))
     }
   }
-  emitChange()
+  loadSelection()
 }
 
-async function applyDatePreset() {
-  if (filters.datePreset !== 'custom') Object.assign(filters, defaultDateRange(Number(filters.datePreset)))
-  if (filters.jiraScope === 'suite') await loadSuiteDateTests()
-  emitChange()
+function applyDatePreset() {
+  if (filters.value.datePreset !== 'custom') Object.assign(filters.value, defaultDateRange(Number(filters.value.datePreset)))
+  loadSelection()
 }
 
-async function useCustomDates() {
-  filters.datePreset = 'custom'
-  if (filters.jiraScope === 'suite') await loadSuiteDateTests()
-  emitChange()
+function useCustomDates() {
+  filters.value.datePreset = 'custom'
+  loadSelection()
 }
 
-onMounted(async () => {
-  const initialScope = filters.jiraScope || (filters.testSuite ? 'suite' : filters.version ? 'release' : filters.dateFrom || filters.dateTo ? 'date' : 'suite')
-  options.value = await getFilters()
-  workflows.value = options.value.workflows || []
-  filters.jiraScope = initialScope
-  if (filters.jiraScope === 'suite') {
-    filters.version = ''
-    if (!filters.testSuite) filters.testSuite = options.value.testSuites[0]?.value || ''
-    if (filters.jiraSuiteMode === 'date') {
-      filters.invocationId = ''
-      if (!filters.dateFrom && !filters.dateTo) Object.assign(filters, defaultDateRange(90))
-      await loadSuiteDateTests()
+async function initialize() {
+  const request = ++selectionRequest
+  loading.value = true
+  loadError.value = false
+  try {
+    const response = await getFilters({ requireOptions: true })
+    if (request !== selectionRequest) return
+    options.value = response
+  } catch {
+    if (request === selectionRequest) {
+      loadError.value = true
+      loading.value = false
+    }
+    return
+  }
+  initialized.value = true
+  if (filters.value.jiraScope === 'suite') {
+    filters.value.version = ''
+    if (!filters.value.testSuite) filters.value.testSuite = options.value.testSuites[0]?.value || ''
+    if (filters.value.jiraSuiteMode === 'date') {
+      filters.value.invocationId = ''
+      if (!filters.value.dateFrom && !filters.value.dateTo) Object.assign(filters.value, defaultDateRange(90))
     } else {
-      filters.dateFrom = ''
-      filters.dateTo = ''
-      await loadSuiteRuns()
+      filters.value.dateFrom = ''
+      filters.value.dateTo = ''
     }
-  } else if (filters.jiraScope === 'release') {
-    filters.testSuite = ''
-    filters.invocationId = ''
-    filters.dateFrom = ''
-    filters.dateTo = ''
-    if (!filters.version) filters.version = highestNumberedVersion(options.value.versions) || ''
-  } else if (filters.jiraScope === 'date') {
-    filters.version = ''
-    filters.testSuite = ''
-    filters.invocationId = ''
-  } else if (filters.jiraScope === 'all') {
-    filters.version = ''
-    filters.testSuite = ''
-    filters.invocationId = ''
-    filters.dateFrom = ''
-    filters.dateTo = ''
+  } else if (filters.value.jiraScope === 'date') {
+    filters.value.version = ''
+    filters.value.testSuite = ''
+    filters.value.invocationId = ''
+    if (!filters.value.dateFrom && !filters.value.dateTo && filters.value.datePreset !== 'custom') {
+      Object.assign(filters.value, defaultDateRange(Number(filters.value.datePreset) || 90))
+    }
+  } else {
+    if (filters.value.jiraScope === 'release' && !filters.value.version) {
+      filters.value.version = highestNumberedVersion(options.value.versions) || ''
+    }
+    filters.value.testSuite = ''
+    filters.value.invocationId = ''
+    filters.value.dateFrom = ''
+    filters.value.dateTo = ''
   }
-  emit('ready')
-})
+  loadSelection()
+}
+
+function retry() {
+  if (initialized.value) loadSelection()
+  else initialize()
+}
+
+onMounted(initialize)
+onBeforeUnmount(() => { selectionRequest += 1 })
 </script>

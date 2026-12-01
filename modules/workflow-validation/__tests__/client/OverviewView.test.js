@@ -154,11 +154,13 @@ describe('Workflow Validation OverviewView', () => {
     expect(wrapper.text()).toContain('Workflow Validation')
   })
 
-  it('renders KPI values from the overview endpoint', () => {
+  it('counts recorded outcomes independently of Jira findings', () => {
     const text = wrapper.text()
-    expect(text).toContain('5Tests')
-    expect(text).toContain('0%Pass Rate')
-    expect(text).toContain('2Skipped')
+    const summary = wrapper.get('section[aria-labelledby="recorded-workflows-heading"]')
+    expect(summary.get('[role="img"]').attributes('aria-label'))
+      .toBe('5 recorded results. Passed 0, Failed 5. Recorded pass rate 0%.')
+    expect(summary.get('figcaption').text()).toContain('0 of 5 recorded results')
+    expect(summary.findAll('dd').map(count => count.text())).toEqual(['0', '5'])
     expect(text).toContain('3.6.0-ea.1')
     expect(text).toContain('a6b5eb9c')
     expect(text).toContain('Issues Opened')
@@ -356,42 +358,108 @@ describe('Dashboard navigation from Recent Runs', () => {
     expect(wrapper.get('a[href="#/workflow-validation/recent-runs"]').text()).toBe('Recent Runs')
   })
 
-  it('lists the expected workflows that did not run in a suite run', async () => {
+  it('distinguishes recorded results from the planned workflow coverage', async () => {
     const run = { suite: 'productization', invocationId: 'selected-run', rhoaiVersion: '3.6', suiteRun: true, suiteName: 'release-gate',
       workflowsExpected: 30, workflowsRan: 28, workflowsMissing: [
-        { workflowId: 'documentation-fraud-detection', title: 'Fraud Detection' }, { workflowId: 'demos-pipelines', title: 'Pipeline Exploration' }] }
+        { workflowId: 'documentation-fraud-detection', title: 'Fraud Detection' },
+        { workflowId: 'demos-pipelines', title: 'PRD-required metadata (consumed by director/Playwright)' }] }
     const responses = apiRequest.getMockImplementation()
     apiRequest.mockImplementation((path, ...rest) => path.includes('/test-suites/') ? Promise.resolve(run) : responses(path, ...rest))
     wrapper = mount(OverviewView, { global: { provide: { moduleNav: nav } } })
     await flushPromises()
     const coverage = wrapper.get('section[aria-label="Suite coverage"]')
-    expect(coverage.text()).toContain('Suite run: release-gate')
-    expect(coverage.text()).toContain('28 of 30 expected workflows ran.')
-    expect(coverage.findAll('li').map(item => item.text())).toEqual(['Fraud Detection documentation-fraud-detection', 'Pipeline Exploration demos-pipelines'])
+    const summary = wrapper.get('section[aria-labelledby="recorded-workflows-heading"]')
+    expect(coverage.text()).toContain('28 of 30 planned workflows recorded')
+    expect(coverage.get('dt').text()).toBe('No recorded results')
+    expect(coverage.get('dd').text()).toBe('2')
+    expect(summary.text()).toContain('5 executions recorded')
+    expect(summary.findAll('dt').map(item => item.text())).toEqual(['Passed', 'Failed'])
+    expect(summary.text()).toContain('0 of 5 recorded results')
+    expect(coverage.findAll('li').map(item => item.findAll('p').map(text => text.text()))).toEqual([
+      ['Fraud Detection', 'documentation-fraud-detection'], ['demos-pipelines']
+    ])
     apiRequest.mockImplementation(responses)
   })
 
   it.each([
-    [{ suiteRun: true, suiteName: 'release-gate', workflowsExpected: 30, workflowsRan: 30, workflowsMissing: [] }, '30 of 30 expected workflows ran.', 'Did not run'],
-    [{ suiteRun: true, suiteName: 'release-gate', workflowsExpected: 30, workflowsRan: null, workflowsMissing: null }, 'cannot be counted', 'expected workflows ran'],
-    [{ suiteRun: true, suiteName: null, workflowsExpected: null, workflowsRan: null, workflowsMissing: null }, 'could not be read', 'were expected'],
-    [{ suiteRun: false }, 'Ad hoc run', 'expected workflows']
+    [{ suiteRun: true, suiteName: 'release-gate', workflowsExpected: 30, workflowsRan: 30, workflowsMissing: [] }, 'No recorded results0', 'workflows without a recorded result'],
+    [{ suiteRun: true, suiteName: 'release-gate', workflowsExpected: 30, workflowsRan: null, workflowsMissing: null }, 'Suite coverage is unavailable', 'No recorded results'],
+    [{ suiteRun: true, suiteName: null, workflowsExpected: null, workflowsRan: null, workflowsMissing: null }, 'Suite coverage is unavailable', 'planned workflows recorded'],
+    [{ suiteRun: false }, 'Ad hoc run', 'No recorded results']
   ])('describes the coverage of %j', async (fields, shown, hidden) => {
     const responses = apiRequest.getMockImplementation()
     apiRequest.mockImplementation((path, ...rest) => path.includes('/test-suites/')
       ? Promise.resolve({ suite: 'productization', invocationId: 'selected-run', ...fields }) : responses(path, ...rest))
     wrapper = mount(OverviewView, { global: { provide: { moduleNav: nav } } })
     await flushPromises()
-    const coverage = wrapper.get('section[aria-label="Suite coverage"]')
-    expect(coverage.text()).toContain(shown)
-    expect(coverage.text()).not.toContain(hidden)
+    expect(wrapper.text()).toContain(shown)
+    expect(wrapper.text()).not.toContain(hidden)
     apiRequest.mockImplementation(responses)
   })
 
-  it('shows no coverage section when the run does not say whether it is a suite run', async () => {
+  it.each([
+    { newProductBugs: [], knownProductBugs: [], shown: [] },
+    { newProductBugs: mockCharts.newProductBugs, knownProductBugs: [], shown: ['New Jira Issues Opened'] },
+    { newProductBugs: [], knownProductBugs: mockCharts.knownProductBugs, shown: ['Existing Jira Issues Encountered'] }
+  ])('only renders Jira panels with visible issues ($shown)', async ({ newProductBugs, knownProductBugs, shown }) => {
+    const responses = apiRequest.getMockImplementation()
+    apiRequest.mockImplementation((path, ...rest) => path.includes('/charts')
+      ? Promise.resolve({ ...mockCharts, newProductBugs, knownProductBugs }) : responses(path, ...rest))
+    try {
+      wrapper = mount(OverviewView, { global: { provide: { moduleNav: nav } } })
+      await flushPromises()
+      const headings = wrapper.findAll('h3').map(heading => heading.text())
+      expect(headings.filter(heading => heading.includes('Jira Issues'))).toEqual(shown)
+      const details = wrapper.get('section[aria-labelledby="workflow-run-details-heading"]')
+      expect(details.text()).toContain(`Issues Opened${newProductBugs.length}`)
+      expect(details.text()).toContain(`Existing Issues Encountered${knownProductBugs.length}`)
+    } finally {
+      apiRequest.mockImplementation(responses)
+    }
+  })
+
+  it('shows unavailable coverage and keeps results when the run kind is missing', async () => {
     wrapper = mount(OverviewView, { global: { provide: { moduleNav: nav } } })
     await flushPromises()
-    expect(wrapper.find('section[aria-label="Suite coverage"]').exists()).toBe(false)
+    expect(wrapper.get('section[aria-label="Suite coverage"]').text()).toContain('Suite coverage is unavailable')
+    expect(wrapper.get('section[aria-labelledby="recorded-workflows-heading"]').text()).toContain('0 of 5 recorded results')
+  })
+
+  it.each([
+    { tests: [], notice: 'No results were recorded for this run.' },
+    { tests: undefined, notice: 'Recorded results are unavailable for this run.' }
+  ])('distinguishes empty and unavailable recorded results', async ({ tests, notice }) => {
+    const responses = apiRequest.getMockImplementation()
+    apiRequest.mockImplementation((path, ...rest) => path.includes('/charts')
+      ? Promise.resolve({ ...mockCharts, tests }) : responses(path, ...rest))
+    try {
+      wrapper = mount(OverviewView, { global: { provide: { moduleNav: nav } } })
+      expect(wrapper.get('[role="status"]').text()).toBe('Loading selected run…')
+      expect(wrapper.find('section[aria-labelledby="recorded-workflows-heading"]').exists()).toBe(false)
+      await flushPromises()
+      const summary = wrapper.get('section[aria-labelledby="recorded-workflows-heading"]')
+      expect(summary.text()).toContain(notice)
+      expect(summary.find('[role="img"]').exists()).toBe(false)
+    } finally {
+      apiRequest.mockImplementation(responses)
+    }
+  })
+
+  it('includes recorded rows with an unknown verdict in the same outcome denominator', async () => {
+    const tests = ['PASS', 'ERROR', 'SKIP', null].map((verdict, id) => ({ id, verdict }))
+    const responses = apiRequest.getMockImplementation()
+    apiRequest.mockImplementation((path, ...rest) => path.includes('/charts')
+      ? Promise.resolve({ ...mockCharts, tests }) : responses(path, ...rest))
+    try {
+      wrapper = mount(OverviewView, { global: { provide: { moduleNav: nav } } })
+      await flushPromises()
+      const summary = wrapper.get('section[aria-labelledby="recorded-workflows-heading"]')
+      expect(summary.get('[role="img"]').attributes('aria-label'))
+        .toBe('4 recorded results. Passed 1, Failed 1, Skipped 1, Unknown verdict 1. Recorded pass rate 25%.')
+      expect(summary.get('figcaption').text()).toContain('1 of 4 recorded results')
+    } finally {
+      apiRequest.mockImplementation(responses)
+    }
   })
 
   it('keeps shared filters unchanged while an exact run is open', async () => {

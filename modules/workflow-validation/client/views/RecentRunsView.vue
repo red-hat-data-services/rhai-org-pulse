@@ -1,11 +1,11 @@
 <template>
-  <div class="min-w-0">
+  <div class="min-w-0" data-wv-mobile-menu>
     <div class="mb-5 flex flex-wrap items-start justify-between gap-4">
       <div class="min-w-0">
         <h2 class="text-2xl font-bold text-gray-900 dark:text-gray-100">Recent Runs</h2>
         <p class="mt-2 max-w-3xl text-sm leading-6 text-gray-600 dark:text-gray-300">
           Select a run for its results. Use <strong class="font-medium">Jira issues</strong> to open its linked bugs and RFEs. All dates are UTC.
-          A <strong class="font-medium">suite run</strong> executed a defined test suite and shows how many of its expected workflows ran; any other run is <strong class="font-medium">ad hoc</strong>.
+          A <strong class="font-medium">suite run</strong> has a recorded plan. Other runs are <strong class="font-medium">ad hoc</strong>.
         </p>
       </div>
       <div class="flex flex-wrap items-center gap-3">
@@ -91,7 +91,7 @@
               @click="openRun(run, $event)" @keydown.enter.prevent="openRun(run, $event)">
               <td class="px-5 py-4">
                 <div class="font-medium text-gray-900 dark:text-gray-100">{{ run.suite ? formatSuiteName(run.suite) : 'Test suite unavailable' }}
-                  <span v-if="run.suiteRun === true" data-testid="run-kind" title="This run executed a defined test suite. Its expected workflows were recorded when it started."
+                  <span v-if="run.suiteRun === true" data-testid="run-kind" title="This run has a suite plan with expected workflows."
                     class="ml-1 inline-block whitespace-nowrap rounded-full bg-primary-50 px-2 py-0.5 text-xs font-medium text-primary-700 dark:bg-primary-900/30 dark:text-primary-200">Suite run</span>
                   <span v-else-if="run.suiteRun === false" data-testid="run-kind" title="This run was not started as a test suite, so it has no expected set of workflows."
                     class="ml-1 inline-block whitespace-nowrap rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-600 dark:bg-gray-700 dark:text-gray-300">Ad hoc</span>
@@ -109,6 +109,12 @@
                 <time v-if="validTime(run.timestamp)" :datetime="run.timestamp">
                   <span class="inline-block whitespace-nowrap">{{ recordedTime(run.timestamp).split(', ')[0] }},</span>{{ ' ' }}<span class="inline-block whitespace-nowrap">{{ recordedTime(run.timestamp).split(', ')[1] }}</span>
                 </time>
+                <template v-else-if="run.hasExecutions === false">
+                  <span class="block">No execution recorded</span>
+                  <time v-if="validTime(run.announcedAt)" :datetime="run.announcedAt" class="mt-1 block text-xs text-gray-500 dark:text-gray-400">
+                    Announced {{ recordedTime(run.announcedAt) }}
+                  </time>
+                </template>
                 <span v-else>Unavailable</span>
               </td>
               <td class="px-5 py-4">
@@ -121,7 +127,13 @@
                 <span v-else class="text-xs text-gray-500 dark:text-gray-400" title="Issue associations or Jira labels could not be verified. Use Refresh to retry.">Issues unavailable</span>
               </td>
               <td v-for="column in countColumns" :key="column.key" class="px-4 py-4 text-right tabular-nums" :title="countTitle(run, column)"
-                :class="run[column.key] > 0 && column.tone ? column.tone : 'text-gray-600 dark:text-gray-300'">{{ countText(run, column) }}</td>
+                :class="run[column.key] > 0 && column.tone ? column.tone : 'text-gray-600 dark:text-gray-300'">
+                <span>{{ countText(run, column) }}</span>
+                <span v-if="column.key === 'workflows' && run.suiteRun === true" data-testid="run-workflows-missing"
+                  class="mt-1 block whitespace-normal text-xs leading-tight text-gray-500 dark:text-gray-400">
+                  {{ missingResultsText(run) }}
+                </span>
+              </td>
             </tr>
             <tr v-if="!runs.length"><td colspan="11" class="px-5 py-12 text-center text-gray-500 dark:text-gray-400">{{ page.total ? 'This page has changed. Use Previous to return to the first page.' : hasFilters ? 'No runs match these filters.' : 'No runs are available.' }}</td></tr>
           </tbody>
@@ -131,7 +143,7 @@
         <p aria-live="polite" class="text-sm text-gray-600 dark:text-gray-300">Showing {{ page.start }}–{{ page.end }} of {{ page.total }} runs</p>
         <div class="flex gap-3"><button type="button" aria-label="Previous page" :disabled="loading || searchPending || page.previousCursor === null" :class="buttonClass" @click="loadPage(page.previousCursor)">Previous</button><button type="button" aria-label="Next page" :disabled="loading || searchPending || page.nextCursor === null" :class="buttonClass" @click="loadPage(page.nextCursor)">Next</button></div>
       </nav>
-      <p class="border-t border-gray-100 px-5 py-3 text-xs text-gray-500 dark:border-gray-700 dark:text-gray-400">— means a count is unavailable. For a suite run, Workflows shows expected workflows that ran / expected workflows.</p>
+      <p class="border-t border-gray-100 px-5 py-3 text-xs text-gray-500 dark:border-gray-700 dark:text-gray-400">— means a count is unavailable. For a suite run, Workflows shows planned workflows with a recorded result / planned workflows. Passed, Failed, and Skipped count tasks.</p>
     </div>
   </div>
 </template>
@@ -144,6 +156,7 @@ import RecentFilterSelect from '../components/RecentFilterSelect.vue'
 import VersionSummaryPanel from '../components/VersionSummaryPanel.vue'
 import * as versionRules from '../../lib/versions.js'
 import { safeExternalUrl } from '../utils/external-url'
+import '../styles/mobile-menu.css'
 const { normalizeVersions, versionLabel } = versionRules
 const nav = inject('moduleNav', null)
 const { getRecentRuns } = useWorkflowValidation()
@@ -234,15 +247,17 @@ const validTime = value => typeof value === 'string' && Number.isFinite(Date.par
 const recordedTime = value => formatter.format(new Date(value))
 const formatCount = value => value == null ? '—' : new Intl.NumberFormat('en-US').format(value)
 const showsExpected = (run, column) => column.key === 'workflows' && run.suiteRun === true && Number.isInteger(run.workflowsExpected)
-/** Show a suite run's workflows as ran / expected; every other count stays a plain number. */
+/** Show suite coverage as planned workflows with a result / planned workflows. */
 const countText = (run, column) => showsExpected(run, column)
   ? `${formatCount(run.workflowsRan)} / ${formatCount(run.workflowsExpected)}` : formatCount(run[column.key])
-/** Name the expected workflows that did not run, for the Workflows cell of a suite run. */
+const missingResultsText = run => Array.isArray(run.workflowsMissing)
+  ? `${formatCount(run.workflowsMissing.length)} without a result` : 'Coverage unavailable'
+/** Name the planned workflows without a recorded result. */
 function countTitle(run, column) {
-  if (!showsExpected(run, column)) return undefined
-  if (!Array.isArray(run.workflowsMissing)) return 'The workflows that ran cannot be counted: not every execution of this run recorded a workflow id, or the result was incomplete.'
-  if (!run.workflowsMissing.length) return 'Every expected workflow ran.'
-  return `Did not run: ${run.workflowsMissing.map(workflow => workflow.title || workflow.workflowId).join('; ')}`
+  if (column.key !== 'workflows' || run.suiteRun !== true) return undefined
+  if (!Array.isArray(run.workflowsMissing)) return 'Suite coverage is unavailable for this run.'
+  if (!run.workflowsMissing.length) return 'Every planned workflow has a recorded result.'
+  return `No result recorded for ${run.workflowsMissing.map(workflow => workflow.title || workflow.workflowId).join(', ')}`
 }
 const canOpen = run => Boolean(run.suite && run.invocationId)
 let active = true, sequence = 0, controller, searchTimer
@@ -251,7 +266,9 @@ function cancelSearch() { clearTimeout(searchTimer); searchPending.value = false
 /** Open the exact suite and invocation while allowing users to select row text. */
 function openRun(run, event) {
   if (!canOpen(run) || (event?.type === 'click' && window.getSelection()?.toString())) return
-  const params = { exactRun: '1', version: '', testSuite: run.suite, invocationId: run.invocationId, datePreset: 'all', dateFrom: '', dateTo: '' }
+  const recentRunsQuery = new URLSearchParams(window.location.hash.split('?')[1] || '').toString()
+  const params = { exactRun: '1', version: '', testSuite: run.suite, invocationId: run.invocationId, datePreset: 'all', dateFrom: '', dateTo: '',
+    ...(recentRunsQuery ? { recentRunsQuery } : {}) }
   if (nav?.navigateTo) nav.navigateTo('overview', params)
   else window.location.hash = `/workflow-validation/overview?${new URLSearchParams(params)}`
 }

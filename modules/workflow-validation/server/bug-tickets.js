@@ -6,6 +6,7 @@ const CACHE_MS = 60_000;
 const MAX_CACHE_KEYS = 2000;
 const JIRA_BATCH_SIZE = 100;
 const LOOKUP_TIMEOUT_MS = 10_000;
+const PRIORITY_FIELDS = ['labels', 'issuetype', 'status', 'priority', 'assignee', 'created'];
 
 const identity = (row) => JSON.stringify([row.suite, row.invocationId]);
 
@@ -31,14 +32,14 @@ async function withinDeadline(task) {
   } finally { clearTimeout(timer); }
 }
 
-/** Cache only verified label decisions, isolated to the configured Jira client. */
+/** Cache verified Jira metadata, isolated to the configured Jira client. */
 function createBugTickets({ getJiraClient }) {
   const cache = new Map();
   let cachedClient;
   let generation = 0;
 
   /** Fetch labels in bounded batches; missing or inaccessible tickets stay unknown. */
-  async function labelsFor(keys, refresh, lookup) {
+  async function issuesFor(keys, refresh, lookup, includeDetails) {
     const client = getJiraClient();
     if (client !== cachedClient) { cache.clear(); cachedClient = client; }
     lookup.host = client.JIRA_HOST;
@@ -46,7 +47,7 @@ function createBugTickets({ getJiraClient }) {
     const pending = [];
     for (const key of keys) {
       const entry = !refresh && cache.get(key);
-      if (entry && entry.expiresAt > Date.now()) decisions.set(key, entry.eligible);
+      if (entry && entry.expiresAt > Date.now() && (!includeDetails || !entry.eligible || entry.details)) decisions.set(key, entry);
       else pending.push(key);
     }
     const current = ++generation;
@@ -61,7 +62,7 @@ function createBugTickets({ getJiraClient }) {
         const page = await client.jiraRequest('/rest/api/3/search/jql', {
           method: 'POST',
           body: {
-            jql: `key IN (${batch.join(', ')})`, fields: ['labels'], maxResults: JIRA_BATCH_SIZE,
+            jql: `key IN (${batch.join(', ')})`, fields: includeDetails ? PRIORITY_FIELDS : ['labels'], maxResults: JIRA_BATCH_SIZE,
             ...(token ? { nextPageToken: token } : {})
           }
         });
@@ -72,26 +73,45 @@ function createBugTickets({ getJiraClient }) {
           const key = issue.key;
           const labels = issue.fields?.labels;
           if (wanted.has(key) && Array.isArray(labels) && labels.every(label => typeof label === 'string')) {
-            verified.set(key, !labels.includes(INTERNAL_LABEL));
+            const eligible = !labels.includes(INTERNAL_LABEL);
+            const details = includeDetails && eligible ? {
+              type: issue.fields.issuetype?.name,
+              status: issue.fields.status?.statusCategory?.key,
+              priority: issue.fields.priority === null ? null : issue.fields.priority?.name,
+              assignee: issue.fields.assignee === null ? null : issue.fields.assignee?.displayName,
+              created: issue.fields.created
+            } : undefined;
+            verified.set(key, { eligible, details });
           }
         }
-        token = page.isLast === false ? page.nextPageToken : null;
-        if (page.isLast === false && (!token || seenTokens.has(token))) throw new Error('Incomplete Jira pagination');
+        token = page.isLast === true ? null : page.nextPageToken;
+        if (token ? typeof token !== 'string' || seenTokens.has(token) : page.isLast === false) throw new Error('Incomplete Jira pagination');
         if (token) seenTokens.add(token);
       } while (token);
-      for (const [key, eligible] of verified) {
-        decisions.set(key, eligible);
+      for (const [key, decision] of verified) {
+        decisions.set(key, decision);
         if ((cache.get(key)?.generation || 0) <= current && cachedClient === client) {
           cache.delete(key);
-          cache.set(key, { eligible, generation: current, expiresAt: Date.now() + CACHE_MS });
+          cache.set(key, { ...decision, generation: current, expiresAt: Date.now() + CACHE_MS });
         }
       }
       while (cache.size > MAX_CACHE_KEYS) cache.delete(cache.keys().next().value);
     }
   }
 
+  async function lookupKeys(keys, { refresh, includeDetails } = {}) {
+    const lookup = { decisions: new Map(), stopped: false };
+    // Completed batches and cache hits remain readable if a later batch fails.
+    if (keys.length) {
+      try { await withinDeadline(issuesFor(keys, refresh, lookup, includeDetails)); }
+      catch { /* Unverified tickets stay unknown. */ }
+      finally { lookup.stopped = true; }
+    }
+    return lookup;
+  }
+
   /** Resolve a bounded set of runs; never infer Internal scope from RCA category. */
-  return async function bugTickets(rows, { search, refresh = false, isClosed = () => false, includeKeys = false }) {
+  async function bugTickets(rows, { search, refresh = false, isClosed = () => false, includeKeys = false }) {
     if (!rows.length) return rows;
     const result = (row, bugTickets, keys) => {
       const complete = bugTickets.status !== 'unavailable';
@@ -141,18 +161,11 @@ function createBugTickets({ getJiraClient }) {
         }
       }
       const keys = [...new Set([...scopes.values()].flatMap(scope => [...scope.keys]))].sort();
-      // Completed batches and cache hits remain readable if a later batch fails.
-      const lookup = { decisions: new Map(), stopped: false };
-      if (keys.length) {
-        try { await withinDeadline(labelsFor(keys, refresh, lookup)); }
-        catch { /* Unverified labels remain unknown; metadata and other row states survive. */ }
-        finally { lookup.stopped = true; }
-      }
-      const { decisions, host } = lookup;
+      const { decisions, host } = await lookupKeys(keys, { refresh });
       if (isClosed()) return rows.map(row => unavailable(row));
       return rows.map(row => {
         const scope = scopes.get(identity(row));
-        const eligible = [...scope.keys].filter(key => decisions.get(key)).sort();
+        const eligible = [...scope.keys].filter(key => decisions.get(key)?.eligible).sort();
         if (!scope.workflows.size || scope.unknown || [...scope.keys].some(key => !decisions.has(key))) return unavailable(row, eligible);
         if (!eligible.length) return result(row, { status: 'empty' }, []);
         const url = bugSearchUrl(host, eligible);
@@ -160,7 +173,9 @@ function createBugTickets({ getJiraClient }) {
         return result(row, { status: 'ready', url }, eligible);
       });
     } catch { return rows.map(row => unavailable(row)); }
-  };
+  }
+  bugTickets.lookupPriorityIssues = (keys, refresh) => lookupKeys(keys, { refresh, includeDetails: true });
+  return bugTickets;
 }
 
 module.exports = { createBugTickets, bugSearchUrl };

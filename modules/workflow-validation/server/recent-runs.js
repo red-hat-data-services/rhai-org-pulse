@@ -87,7 +87,7 @@ module.exports = function createRecentRuns({ parseVersion, normalizeVersion, nor
   /** Select the normalized value used to order the requested column. */
   function sortValue(row, field) {
     if (field === 'buildDate') return time(row.buildDate);
-    return field === 'timestamp' ? time(row.timestamp) : field === 'version' ? versionValue(row) : suiteLabel(row.suite);
+    return field === 'timestamp' ? time(row.timestamp ?? row.announcedAt) : field === 'version' ? versionValue(row) : suiteLabel(row.suite);
   }
   /** Compare valid values in the selected direction while keeping null values last. */
   function compareValues(a, b, field, direction) {
@@ -113,7 +113,7 @@ module.exports = function createRecentRuns({ parseVersion, normalizeVersion, nor
     const until = filters.dateTo ? Date.parse(`${filters.dateTo}T00:00:00Z`) + 86400000 : null;
     return rows.filter(row => {
       if (!hasRunIdentity(row)) return false;
-      const recorded = time(row.timestamp);
+      const recorded = time(row.timestamp ?? row.announcedAt);
       return (!filters.versions.length || filters.versions.includes(normalizeVersion(row.rhoaiVersion)))
         && (!filters.suite || row.suite === filters.suite) && (!filters.suites || filters.suites.includes(row.suite))
         && (!filters.runQuery || row.invocationId.toLowerCase().includes(filters.runQuery))
@@ -147,7 +147,10 @@ module.exports = function createRecentRuns({ parseVersion, normalizeVersion, nor
       if (!origin) candidates = [];
       else {
         const anchored = { ...origin };
-        if (sortField === 'timestamp') anchored.timestamp = cursor.anchor[0] === null ? null : new Date(cursor.anchor[0]).toISOString();
+        if (sortField === 'timestamp') {
+          anchored.timestamp = cursor.anchor[0] === null ? null : new Date(cursor.anchor[0]).toISOString();
+          delete anchored.announcedAt;
+        }
         if (sortField === 'version') anchored.rhoaiVersion = cursor.anchor[0];
         if (sortField === 'buildDate') anchored.buildDate = cursor.anchor[0] === null ? null : new Date(cursor.anchor[0]).toISOString();
         candidates = rows.filter(row => !sameRun(row, origin) && (cursor.direction === 'after'
@@ -162,6 +165,7 @@ module.exports = function createRecentRuns({ parseVersion, normalizeVersion, nor
     return { rows: page.map(row => {
       const { suite, invocationId, timestamp, rhoaiVersion, buildDate = null, buildDateStatus = null } = row;
       return { suite, invocationId, timestamp, rhoaiVersion, buildDate, buildDateStatus,
+        ...(row.hasExecutions === false ? { hasExecutions: false, announcedAt: row.announcedAt } : {}),
         ...(request.includeSummary ? Object.fromEntries(['workflows', 'tasks', 'passed', 'failed', 'skipped', 'bugs'].map(key => [key, row[key] ?? null])) : {}),
         ...(request.includeSummary ? { hasBugs: row.hasBugs ?? (row.bugs == null ? null : row.bugs > 0) } : {}),
         // Absent when announcements could not be read: unknown is neither a suite run nor ad hoc.

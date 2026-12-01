@@ -21,7 +21,7 @@
     <div class="flex flex-wrap gap-x-4 gap-y-1 mt-2 text-xs text-gray-500 dark:text-gray-400">
       <span v-if="bug.category">Category: {{ String(bug.category).replaceAll('_', ' ') }}</span>
       <span v-if="bug.rhoaieng_component || bug.component">{{ bug.rhoaieng_component || bug.component }}</span>
-      <span v-if="bug.rhoai_version">Version {{ bug.rhoai_version }}</span>
+      <span v-if="bug.execution_rhoai_version || bug.rhoai_version">Version {{ bug.execution_rhoai_version || bug.rhoai_version }}</span>
       <span v-if="bug.workflow">Test: {{ bug.workflow }}</span>
       <span v-if="bug.status">Status: {{ bug.status }}</span>
       <span v-if="bug.confidence">Confidence: {{ bug.confidence }}</span>

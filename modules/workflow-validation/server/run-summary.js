@@ -2,6 +2,12 @@
 const { RUNS_INDEX, TASKS_INDEX, readAll } = require('./opensearch');
 const { bugSearchUrl } = require('./bug-tickets');
 const TASK_FIELDS = { tasks: 'tasks_total', passed: 'tasks_passed', failed: 'tasks_failed', skipped: 'tasks_skipped' };
+const VERDICT_OUTCOMES = new Map([
+  ['PASS', 'passed'], ['FAIL', 'failed'], ['SKIP', 'skipped'], ['SKIPPED', 'skipped'], ['ERROR', 'errors']
+]);
+const emptyWorkflowOutcomes = () => ({ passed: 0, failed: 0, skipped: 0, errors: 0, unknown: 0 });
+const emptyExecutionCounts = () => ({ workflows: 0, workflowOutcomes: emptyWorkflowOutcomes(),
+  tasks: 0, passed: 0, failed: 0, skipped: 0 });
 const isCount = value => Number.isSafeInteger(value) && value >= 0;
 const runKey = (suite, invocation) => JSON.stringify([suite, invocation]);
 const skippedStatuses = ['SKIP', 'SKIPPED'];
@@ -9,6 +15,7 @@ const taskStatuses = ['PASS', 'FAIL', 'FAILED', ...skippedStatuses];
 const taskAggregations = Object.fromEntries(Object.entries(TASK_FIELDS).flatMap(([key, field]) => [
   [key, { sum: { field } }], [`${key}_count`, { value_count: { field } }]
 ]));
+const workflowVerdictAggregation = { terms: { field: 'verdict', size: 32 } };
 
 /** Use task-index outcomes when an execution lacks a complete embedded list. */
 async function readIndexedSkipped(executions, search, isClosed) {
@@ -78,15 +85,72 @@ async function recoverSkipped(rows, search, isClosed) {
   });
 }
 
+function workflowOutcomes(bucket) {
+  const verdicts = bucket.workflow_verdicts;
+  if (!isCount(bucket.doc_count) || !Array.isArray(verdicts?.buckets)
+    || verdicts.sum_other_doc_count || verdicts.doc_count_error_upper_bound) return null;
+  const counts = emptyWorkflowOutcomes();
+  let counted = 0;
+  for (const { key, doc_count: count } of verdicts.buckets) {
+    if (typeof key !== 'string' || !isCount(count)) return null;
+    const outcome = VERDICT_OUTCOMES.get(key.trim().toUpperCase()) || 'unknown';
+    counts[outcome] += count;
+    counted += count;
+  }
+  if (counted > bucket.doc_count) return null;
+  counts.unknown += bucket.doc_count - counted;
+  return counts;
+}
+
 function groupCounts(bucket) {
-  const counts = { workflows: bucket.doc_count, ...Object.fromEntries(Object.keys(TASK_FIELDS).map(key => [key,
-    bucket[`${key}_count`]?.value === bucket.doc_count && isCount(bucket[key]?.value) ? bucket[key].value : null
-  ])) };
+  const counts = {
+    workflows: bucket.doc_count,
+    workflowOutcomes: workflowOutcomes(bucket),
+    ...Object.fromEntries(Object.keys(TASK_FIELDS).map(key => [key,
+      bucket[`${key}_count`]?.value === bucket.doc_count && isCount(bucket[key]?.value) ? bucket[key].value : null
+    ]))
+  };
   const recorded = bucket.skipped_count?.value;
   if (isCount(recorded) && recorded < bucket.doc_count && isCount(bucket.skipped?.value)) {
     counts._skippedCoverage = { missing: bucket.doc_count - recorded, recorded: bucket.skipped.value };
   }
   return counts;
+}
+
+function sumWorkflowOutcomes(rows) {
+  const totals = emptyWorkflowOutcomes();
+  const outcomes = Object.keys(totals);
+  for (const row of rows) {
+    if (!row.workflowOutcomes) return null;
+    for (const key of outcomes) totals[key] += row.workflowOutcomes[key];
+  }
+  return totals;
+}
+
+/** Count missing results from verified suite coverage and track runs with unknown coverage. */
+function summarizeWorkflowCoverage(rows) {
+  let planned = 0;
+  let recorded = 0;
+  let missing = 0;
+  let unavailableRuns = 0;
+  let verifiedRuns = 0;
+  let suiteRuns = 0;
+  for (const row of rows) {
+    if (row.suiteRun === false) continue;
+    if (row.suiteRun === true) suiteRuns += 1;
+    if (row.suiteRun === true && isCount(row.workflowsExpected) && isCount(row.workflowsRan)
+      && Array.isArray(row.workflowsMissing) && row.workflowsExpected === row.workflowsRan + row.workflowsMissing.length) {
+      planned += row.workflowsExpected;
+      recorded += row.workflowsRan;
+      missing += row.workflowsMissing.length;
+      verifiedRuns += 1;
+    } else {
+      unavailableRuns += 1;
+    }
+  }
+  const unavailable = unavailableRuns > 0 && verifiedRuns === 0;
+  return { planned: unavailable ? null : planned, recorded: unavailable ? null : recorded,
+    missing: unavailable ? null : missing, suiteRuns, verifiedRuns, unavailableRuns };
 }
 
 /** Sum every selected suite run; count a Jira key once across the selection. */
@@ -102,10 +166,11 @@ function summarizeRuns(rows, jiraHost, bugsIncomplete) {
     url.search = '';
     bugUrl = url.href;
   }
-  return { suiteRuns: rows.length, workflows: sum('workflows'),
+  return { suiteRuns: rows.length, workflows: sum('workflows'), workflowOutcomes: sumWorkflowOutcomes(rows),
+    workflowCoverage: summarizeWorkflowCoverage(rows),
     ...Object.fromEntries(Object.keys(TASK_FIELDS).map(key => [key, sum(key)])),
     bugs: bugsIncomplete && !keys.length ? null : keys.length,
     ...(bugsIncomplete ? { bugsIncomplete: true } : {}), ...(bugUrl ? { bugUrl } : {}), ...(bugJql ? { bugJql } : {}) };
 }
 
-module.exports = { taskAggregations, recoverSkipped, groupCounts, summarizeRuns };
+module.exports = { taskAggregations, workflowVerdictAggregation, recoverSkipped, groupCounts, emptyExecutionCounts, summarizeRuns };

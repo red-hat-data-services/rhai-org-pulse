@@ -9,7 +9,7 @@
     </div>
 
     <div v-if="exactRun" class="mb-4 text-sm text-gray-600 dark:text-gray-300">
-      <a href="#/workflow-validation/recent-runs" class="font-medium text-primary-700 underline dark:text-primary-300">Recent Runs</a>
+      <a :href="recentRunsHref" class="font-medium text-primary-700 underline dark:text-primary-300">Recent Runs</a>
       <p class="mt-2 break-all">{{ formatSuiteName(nav.params.value.testSuite) }} · {{ nav.params.value.invocationId }}</p>
     </div>
     <FilterBar
@@ -22,33 +22,9 @@
       @ready="loadAll"
       @suite-execution="selectedSuiteExecution = $event"
     />
-    <section v-if="exactRun && hasLoaded && typeof selectedSuiteExecution?.suiteRun === 'boolean'" aria-label="Suite coverage"
-      class="mb-4 rounded-xl border border-gray-100 bg-white px-6 py-4 text-sm text-gray-700 shadow-sm dark:border-gray-700/60 dark:bg-gray-800 dark:text-gray-200">
-      <template v-if="selectedSuiteExecution.suiteRun">
-        <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">Suite run{{ selectedSuiteExecution.suiteName ? `: ${selectedSuiteExecution.suiteName}` : '' }}</h3>
-        <p v-if="!Number.isInteger(selectedSuiteExecution.workflowsExpected)" class="mt-1">The expected workflows of this run could not be read.</p>
-        <p v-else-if="!Array.isArray(selectedSuiteExecution.workflowsMissing)" class="mt-1">
-          {{ selectedSuiteExecution.workflowsExpected }} workflows were expected. The workflows that ran cannot be counted: not every execution of this run recorded a workflow id, or the result was incomplete.
-        </p>
-        <template v-else>
-          <p class="mt-1">{{ selectedSuiteExecution.workflowsRan }} of {{ selectedSuiteExecution.workflowsExpected }} expected workflows ran.</p>
-          <template v-if="selectedSuiteExecution.workflowsMissing.length">
-            <p class="mt-3 font-medium text-amber-700 dark:text-amber-300">Did not run:</p>
-            <ul aria-label="Expected workflows that did not run" class="mt-1 list-disc pl-5">
-              <li v-for="workflow in selectedSuiteExecution.workflowsMissing" :key="workflow.workflowId">
-                {{ workflow.title }} <span class="break-all font-mono text-xs text-gray-500 dark:text-gray-400">{{ workflow.workflowId }}</span>
-              </li>
-            </ul>
-          </template>
-        </template>
-      </template>
-      <template v-else>
-        <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">Ad hoc run</h3>
-        <p class="mt-1">This run was not started as a test suite, so it has no expected set of workflows. All its results are shown below.</p>
-      </template>
-    </section>
-
-    <p v-if="exactRun && loading" role="status" class="mb-4 text-sm text-gray-500 dark:text-gray-400">Loading selected run…</p>
+    <p v-if="loading" role="status" class="mb-4 text-sm text-gray-500 dark:text-gray-400">
+      {{ exactRun ? 'Loading selected run…' : 'Loading run results…' }}
+    </p>
     <div v-if="unreachable" role="alert" class="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-xl p-10 text-center">
       <ServerCrashIcon :size="28" class="mx-auto mb-3 text-amber-500" />
       <h3 class="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-2">{{ exactRun ? 'Unable to load the selected run' : 'OpenSearch is unreachable' }}</h3>
@@ -57,49 +33,97 @@
       <p v-else class="text-xs text-gray-500 dark:text-gray-500 mt-3">Check the backend OpenSearch endpoint and read-only credentials.</p>
     </div>
 
-    <template v-else-if="!exactRun || hasLoaded">
-      <!-- KPI tiles -->
-      <div class="flex flex-wrap justify-center gap-4 mb-6 [&>*]:w-[calc(50%-0.5rem)] md:[&>*]:w-[calc(33.333%-0.75rem)] lg:[&>*]:w-[calc(25%-0.75rem)] xl:[&>*]:w-[calc(20%-0.8rem)]">
-        <MetricCard :value="charts.tests.length" label="Tests" />
-        <MetricCard :value="outcomeCounts.pass" label="Passed" tone="green" />
-        <MetricCard :value="outcomeCounts.fail" label="Failed" tone="red" />
-        <MetricCard :value="outcomeCounts.skip" label="Skipped" tone="amber" />
-        <MetricCard :value="formatPercent(dashboardPassRate)" label="Pass Rate"
-          :tone="passTone(dashboardPassRate)" />
-        <MetricCard :value="selectedSuiteExecution?.rhoaiVersion || overview.runs.version || (exactRun ? nav.params.value.version : filters.version) || 'Unknown'" label="Version" />
-        <MetricCard
-          v-if="buildDigest"
-          :value="formatBuildId(buildDigest)"
-          label="RHODS Image"
-          sub="Build ID"
-          :title="buildDigest"
-        />
-        <MetricCard :value="visibleNewIssues.length" label="Issues Opened" tone="red" />
-        <MetricCard :value="visibleKnownIssues.length" label="Existing Issues Encountered" tone="amber" />
-        <MetricCard v-if="costsVisible" :value="formatUsd(overview.runs.aiCost)" label="AI Cost" tone="teal" />
-        <MetricCard v-if="costsVisible" :value="formatUsd(overview.runs.infraCost)" label="Infra Cost" tone="teal" />
+    <template v-else-if="hasLoaded">
+      <div class="mb-6 grid gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <section aria-labelledby="recorded-workflows-heading" class="rounded-xl border border-gray-100 bg-white p-5 shadow-sm dark:border-gray-700/60 dark:bg-gray-800 sm:p-6">
+          <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+            <h3 id="recorded-workflows-heading" class="text-base font-semibold text-gray-900 dark:text-gray-100">Recorded workflows</h3>
+            <p v-if="recordedResultCount" class="text-sm text-gray-600 dark:text-gray-300">
+              {{ recordedResultCount }} {{ recordedResultCount === 1 ? 'execution' : 'executions' }} recorded
+            </p>
+          </div>
+          <div :class="recordedResultCount ? 'mt-5 grid items-center gap-x-7 gap-y-5 sm:grid-cols-[9rem_minmax(0,1fr)]' : 'mt-3'">
+            <figure v-if="recordedResultCount" class="text-center">
+              <OutcomeDonut :outcomes="recordedOutcomes" unit="recorded results" :label="recordedChartLabel"
+                :pass-rate="recordedPassRate" large />
+              <figcaption class="mt-3 text-xs text-gray-600 dark:text-gray-300">
+                <span class="block font-medium text-gray-900 dark:text-gray-100">Recorded pass rate</span>
+                <span>{{ recordedPassRateContext }}</span>
+              </figcaption>
+            </figure>
+            <p v-else class="text-sm text-gray-600 dark:text-gray-300">
+              {{ recordedResultCount == null ? 'Recorded results are unavailable for this run.' : 'No results were recorded for this run.' }}
+            </p>
+            <dl v-if="recordedResultCount" aria-label="Workflow counts" class="divide-y divide-gray-100 text-sm dark:divide-gray-700/60">
+              <div v-for="{ label, count, color } in recordedOutcomes" :key="label" class="flex items-baseline justify-between gap-3 py-2.5">
+                <dt class="flex items-center gap-2.5 text-gray-700 dark:text-gray-200">
+                  <span class="size-2.5 shrink-0 rounded-sm" :style="{ backgroundColor: color }" aria-hidden="true" />
+                  {{ label }}
+                </dt>
+                <dd class="font-semibold tabular-nums text-gray-900 dark:text-gray-100">{{ count }}</dd>
+              </div>
+            </dl>
+          </div>
+        </section>
+
+        <section aria-labelledby="workflow-run-details-heading" class="rounded-xl border border-gray-100 bg-white p-5 shadow-sm dark:border-gray-700/60 dark:bg-gray-800 sm:p-6">
+          <h3 id="workflow-run-details-heading" class="text-base font-semibold text-gray-900 dark:text-gray-100">Run details</h3>
+          <dl class="mt-3 divide-y divide-gray-100 text-sm dark:divide-gray-700/60">
+            <div v-for="{ label, value, title } in runDetails" :key="label" class="grid grid-cols-[minmax(0,1fr)_minmax(0,auto)] items-baseline gap-x-3 py-2.5">
+              <dt class="text-gray-600 dark:text-gray-300">{{ label }}</dt>
+              <dd :title="title" class="text-right font-medium tabular-nums text-gray-900 [overflow-wrap:anywhere] dark:text-gray-100">{{ value }}</dd>
+            </div>
+          </dl>
+        </section>
       </div>
 
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
-        <div class="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-100 dark:border-gray-700/60 overflow-hidden">
+      <section v-if="exactRun" aria-label="Suite coverage"
+        class="mb-6 rounded-xl border border-gray-100 bg-white px-6 py-4 text-sm text-gray-700 shadow-sm dark:border-gray-700/60 dark:bg-gray-800 dark:text-gray-200">
+        <template v-if="selectedSuiteExecution?.suiteRun">
+          <div class="flex flex-wrap items-baseline justify-between gap-2">
+            <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">Suite coverage</h3>
+            <p v-if="missingWorkflowCount != null">
+              <strong class="whitespace-nowrap font-semibold tabular-nums">{{ selectedSuiteExecution.workflowsRan }} of {{ plannedWorkflows }}</strong> planned workflows recorded
+            </p>
+          </div>
+          <p v-if="missingWorkflowCount == null" class="mt-1">Suite coverage is unavailable for this run.</p>
+          <template v-else>
+            <dl class="mt-3 flex flex-wrap items-baseline gap-x-2">
+              <dt>No recorded results</dt>
+              <dd class="font-semibold tabular-nums">{{ missingWorkflowCount }}</dd>
+            </dl>
+            <ul v-if="workflowsWithoutResult.length" aria-label="Workflows with no result recorded" class="mt-3 grid gap-x-8 lg:grid-cols-2">
+              <li v-for="{ workflowId, title } in workflowsWithoutResult" :key="workflowId"
+                class="min-w-0 border-t border-gray-100 py-2.5 [overflow-wrap:anywhere] dark:border-gray-700/60">
+                <p v-if="title" class="font-medium text-gray-900 dark:text-gray-100">{{ title }}</p>
+                <p class="font-mono" :class="title ? 'mt-1 text-xs text-gray-500 dark:text-gray-400' : 'text-gray-700 dark:text-gray-200'">{{ workflowId }}</p>
+              </li>
+            </ul>
+          </template>
+        </template>
+        <h3 v-else-if="selectedSuiteExecution?.suiteRun === false" class="text-base font-semibold text-gray-900 dark:text-gray-100">Ad hoc run</h3>
+        <p v-else>Suite coverage is unavailable for this run.</p>
+      </section>
+
+      <div v-if="visibleNewIssues.length || visibleKnownIssues.length" class="grid grid-cols-1 gap-6 mb-6"
+        :class="{ 'lg:grid-cols-2': visibleNewIssues.length && visibleKnownIssues.length }">
+        <div v-if="visibleNewIssues.length" class="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-100 dark:border-gray-700/60 overflow-hidden">
           <div class="px-6 py-4 border-b border-gray-100 dark:border-gray-700/60">
             <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">New Jira Issues Opened</h3>
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">Jira issues first opened during this test run.</p>
           </div>
-          <div v-if="visibleNewIssues.length" class="divide-y divide-gray-100 dark:divide-gray-700/60">
+          <div class="divide-y divide-gray-100 dark:divide-gray-700/60">
             <BugRow v-for="bug in visibleNewIssues" :key="bug.id" :bug="bug" />
           </div>
-          <p v-else class="px-6 py-10 text-center text-sm text-gray-400 dark:text-gray-500">No new Jira issues were opened during this test run.</p>
         </div>
-        <div class="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-100 dark:border-gray-700/60 overflow-hidden">
+        <div v-if="visibleKnownIssues.length" class="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-100 dark:border-gray-700/60 overflow-hidden">
           <div class="px-6 py-4 border-b border-gray-100 dark:border-gray-700/60">
             <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">Existing Jira Issues Encountered</h3>
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">Previously reported Jira issues encountered again during this test run; no new issue was opened.</p>
           </div>
-          <div v-if="visibleKnownIssues.length" class="divide-y divide-gray-100 dark:divide-gray-700/60">
+          <div class="divide-y divide-gray-100 dark:divide-gray-700/60">
             <BugRow v-for="bug in visibleKnownIssues" :key="bug.id" :bug="bug" />
           </div>
-          <p v-else class="px-6 py-10 text-center text-sm text-gray-400 dark:text-gray-500">No existing Jira issues were encountered during this test run.</p>
         </div>
       </div>
 
@@ -111,10 +135,10 @@
           </div>
         </div>
         <DashboardTestTable
-          :tests="charts.tests"
+          :tests="charts.tests || []"
           :loading="loading"
           :costs-visible="costsVisible"
-          empty-message="No tests were recorded for this test run"
+          :empty-message="recordedResultCount == null ? 'Recorded results are unavailable' : 'No tests were recorded for this test run'"
           @select="openTest"
         />
       </div>
@@ -126,13 +150,13 @@
 import { computed, inject, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ServerCrash as ServerCrashIcon } from 'lucide-vue-next'
 import FilterBar from '../components/FilterBar.vue'
-import MetricCard from '../components/MetricCard.vue'
+import OutcomeDonut from '../components/OutcomeDonut.vue'
 import DashboardTestTable from '../components/DashboardTestTable.vue'
 import BugRow from '../components/BugRow.vue'
 import { isVisibleJiraIssue } from '../utils/product-bugs'
 import { useCostVisibility } from '../composables/useCostVisibility'
 import {
-  displayedOutcomeCounts, filterQueryValues, filters, hydrateFilters, syncQueryParams, useWorkflowValidation,
+  displayedOutcomeCounts, filterQueryValues, filters, hydrateFilters, recordedTestOutcome, syncQueryParams, useWorkflowValidation,
   formatBuildId, formatSuiteName, formatUsd, formatPercent
 } from '../composables/useWorkflowValidation'
 
@@ -141,6 +165,10 @@ const FILTER_KEYS = ['version', 'testSuite', 'invocationId', 'datePreset', 'date
 if (nav?.params?.value?.exactRun !== '1') hydrateFilters(nav?.params?.value, FILTER_KEYS)
 const { getOverview, getCharts, getTestSuite } = useWorkflowValidation()
 const exactRun = computed(() => nav?.params?.value?.exactRun === '1')
+const recentRunsHref = computed(() => {
+  const query = new URLSearchParams(nav?.params?.value?.recentRunsQuery || '').toString()
+  return '#/workflow-validation/recent-runs' + (query ? `?${query}` : '')
+})
 const costsVisible = useCostVisibility()
 
 const loading = ref(false)
@@ -148,21 +176,79 @@ const hasLoaded = ref(false)
 let requestId = 0
 const unreachable = ref('')
 const selectedSuiteExecution = ref(null)
+const plannedWorkflows = computed(() => {
+  const run = selectedSuiteExecution.value
+  return exactRun.value && run?.suiteRun && Number.isInteger(run.workflowsExpected) ? run.workflowsExpected : null
+})
+const missingWorkflowCount = computed(() => {
+  const recorded = selectedSuiteExecution.value?.workflowsRan
+  const planned = plannedWorkflows.value
+  if (planned == null || !Number.isInteger(recorded) || recorded < 0 || recorded > planned) return null
+  return planned - recorded
+})
+const workflowsWithoutResult = computed(() => {
+  const run = selectedSuiteExecution.value
+  if (missingWorkflowCount.value == null || !Array.isArray(run.workflowsMissing)) return []
+  return run.workflowsMissing.map(({ title, workflowId }) => {
+    const label = title?.trim()
+    // Some workflow specs report their metadata section heading as their title.
+    const meaningfulTitle = label && label !== workflowId && !/^prd[-\s]+required metadata\b/i.test(label)
+    return { workflowId, title: meaningfulTitle ? label : null }
+  })
+})
 const overview = reactive({
   runs: { total: 0, passRate: null, passed: 0, failed: 0, aiCost: null, infraCost: null, suiteDuration: null, version: null, rhodsOperatorDigest: null },
   bugs: { total: 0, opened: 0, distinctJira: 0 }
 })
-const charts = reactive({ tests: [], newProductBugs: [], knownProductBugs: [] })
+const charts = reactive({ tests: null, newProductBugs: [], knownProductBugs: [] })
 const visibleNewIssues = computed(() => charts.newProductBugs.filter(isVisibleJiraIssue))
 const visibleKnownIssues = computed(() => charts.knownProductBugs.filter(isVisibleJiraIssue))
-const outcomeCounts = computed(() => displayedOutcomeCounts(charts.tests))
-const dashboardPassRate = computed(() => charts.tests.length ? outcomeCounts.value.pass / charts.tests.length : null)
+const recordedResultCount = computed(() => charts.tests?.length ?? null)
+const outcomeCounts = computed(() => displayedOutcomeCounts(charts.tests || [], recordedTestOutcome))
+const recordedOutcomes = computed(() => {
+  const { pass, fail, skip } = outcomeCounts.value
+  const unknown = (recordedResultCount.value ?? 0) - pass - fail - skip
+  const outcomes = [
+    { label: 'Passed', count: pass, color: '#15803d' },
+    { label: 'Failed', count: fail, color: '#b91c1c' }
+  ]
+  if (skip > 0) outcomes.push({ label: 'Skipped', count: skip, color: '#a16207' })
+  if (unknown > 0) outcomes.push({ label: 'Unknown verdict', count: unknown, color: '#64748b' })
+  return outcomes
+})
+const recordedPassRate = computed(() => recordedResultCount.value
+  ? formatPercent(outcomeCounts.value.pass / recordedResultCount.value)
+  : '—')
+const recordedPassRateContext = computed(() => {
+  const total = recordedResultCount.value
+  return `${outcomeCounts.value.pass} of ${total} recorded result${total === 1 ? '' : 's'}`
+})
+const recordedChartLabel = computed(() => {
+  const total = recordedResultCount.value
+  const breakdown = recordedOutcomes.value.map(outcome => `${outcome.label} ${outcome.count}`).join(', ')
+  return `${total} recorded result${total === 1 ? '' : 's'}. ${breakdown}. Recorded pass rate ${recordedPassRate.value}.`
+})
 const buildDigest = computed(() => {
   const digest = selectedSuiteExecution.value?.rhodsOperatorDigest || overview.runs.rhodsOperatorDigest
   return digest && digest.toLowerCase() !== 'unknown' ? digest : null
 })
+const runDetails = computed(() => {
+  const version = selectedSuiteExecution.value?.rhoaiVersion
+    || overview.runs.version
+    || (exactRun.value ? nav.params.value.version : filters.version)
+  const details = [{ label: 'Version', value: version || 'Unknown' }]
+  if (buildDigest.value) details.push({ label: 'RHODS Image build ID', value: formatBuildId(buildDigest.value), title: buildDigest.value })
+  details.push(
+    { label: 'Issues Opened', value: visibleNewIssues.value.length },
+    { label: 'Existing Issues Encountered', value: visibleKnownIssues.value.length }
+  )
+  if (costsVisible.value) details.push(
+    { label: 'AI Cost', value: formatUsd(overview.runs.aiCost) },
+    { label: 'Infra Cost', value: formatUsd(overview.runs.infraCost) }
+  )
+  return details
+})
 
-function passTone(rate) { if (rate == null) return 'neutral'; return rate >= 0.9 ? 'green' : rate >= 0.7 ? 'amber' : 'red' }
 function openTest(test) { nav.navigateTo('run-detail', { runKey: test.execution_id || test.id }) }
 
 async function loadAll() {
@@ -191,7 +277,11 @@ async function loadAll() {
     const [ov, ch] = await Promise.all([getOverview(dashboardScope), getCharts(dashboardScope)])
     if (id !== requestId) return
     Object.assign(overview, ov)
-    Object.assign(charts, ch)
+    Object.assign(charts, {
+      tests: Array.isArray(ch?.tests) ? ch.tests : null,
+      newProductBugs: ch?.newProductBugs || [],
+      knownProductBugs: ch?.knownProductBugs || []
+    })
     hasLoaded.value = true
     if (!exactRun.value) syncQueryParams(nav, filterQueryValues(FILTER_KEYS))
   } catch (err) {
