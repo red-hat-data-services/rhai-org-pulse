@@ -902,11 +902,8 @@ function testEvidenceCoverage(run) {
 
 function testCountsSummary(run) {
   const counts = run.tests?.counts || {}
-  const parts = []
-  if (counts.passed !== null && counts.passed !== undefined) parts.push(`${counts.passed} passed`)
-  if (counts.failed !== null && counts.failed !== undefined) parts.push(`${counts.failed} failed`)
-  if (counts.skipped !== null && counts.skipped !== undefined) parts.push(`${counts.skipped} skipped`)
-  return parts.length ? parts.join(' · ') : 'Test counts were not reported.'
+  if (['passed', 'failed', 'skipped'].every(key => counts[key] == null)) return 'Test counts were not reported.'
+  return ['passed', 'failed', 'skipped'].map(key => counts[key] == null ? `${key} count unavailable` : `${counts[key]} ${key}`).join(' · ')
 }
 
 async function openRun(run, area = null) {

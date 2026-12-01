@@ -1025,7 +1025,7 @@ test.describe('Releases Build Health @releases', () => {
     await expect(dialog.getByText('search filters return matching projects')).toBeHidden();
     await dialog.locator('summary', { hasText: 'Failed test cases' }).first().click();
     await expect(dialog.getByText('search filters return matching projects')).toBeVisible();
-    await expect(dialog.getByText('Dashboard search')).toBeVisible();
+    await expect(dialog.getByText('Dashboard search').first()).toBeVisible();
 
     await expect(dialog.getByRole('tab', { name: 'Stages' })).toHaveCount(0);
     await page.keyboard.press('Escape');
