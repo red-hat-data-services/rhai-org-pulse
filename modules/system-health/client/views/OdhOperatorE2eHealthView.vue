@@ -2,6 +2,7 @@
 import { computed, inject, ref, onMounted, onUnmounted } from 'vue'
 import { useOdhOperatorE2eHealth } from '../composables/useOdhOperatorE2eHealth.js'
 import BlockerJiraTable from '../components/BlockerJiraTable.vue'
+import DailyHistoryStrip from '../components/DailyHistoryStrip.vue'
 import { Line } from 'vue-chartjs'
 import {
   RefreshCw,
@@ -40,6 +41,7 @@ const {
 // Filters
 const suiteFilter = ref('all')
 const statusFilter = ref('all')
+const historyStream = ref('all')
 
 // Runs / Blocker JIRAs toggle
 const activeTab = ref('runs')
@@ -632,6 +634,37 @@ function loadMoreRuns() {
               </span>
             </div>
           </div>
+        </div>
+      </div>
+
+      <!-- Daily History At-a-Glance -->
+      <div v-if="healthData?.historical_trends?.daily_status?.length"
+           class="bg-white dark:bg-gray-800 overflow-hidden shadow rounded-lg"
+           data-testid="daily-history-section">
+        <div class="px-4 py-5 sm:p-6">
+          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between mb-4">
+            <div>
+              <h3 class="text-lg leading-6 font-medium text-gray-900 dark:text-white">Daily History</h3>
+              <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                At-a-glance daily E2E outcomes
+              </p>
+            </div>
+            <div class="mt-2 sm:mt-0">
+              <select
+                v-model="historyStream"
+                data-testid="history-stream-select"
+                class="block w-full pl-3 pr-10 py-2 text-base border-gray-300 dark:border-gray-600 focus:outline-none focus:ring-primary-500 focus:border-primary-500 sm:text-sm rounded-md dark:bg-gray-700 dark:text-white"
+              >
+                <option value="all">All Suites</option>
+                <option value="odh">OpenDataHub E2E</option>
+                <option value="rhoai">RHOAI E2E</option>
+              </select>
+            </div>
+          </div>
+          <DailyHistoryStrip
+            :daily-status="healthData.historical_trends.daily_status"
+            :suite="historyStream"
+          />
         </div>
       </div>
 

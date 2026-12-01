@@ -2173,3 +2173,157 @@ test.describe('Promotion Gates @system-health', () => {
     expectNoBenignConsoleErrors(page);
   });
 });
+
+/**
+ * Daily E2E History Strip
+ *
+ * Verify the daily history at-a-glance feature including:
+ * - Strip renders with colored day cells
+ * - Legend and summary counts are visible
+ * - Mixed outcomes and gap days are represented
+ * - Stream selector switches between suites
+ */
+test.describe('E2E Daily History Strip @system-health', () => {
+  test.beforeEach(async ({ page }) => {
+    setupErrorTracking(page);
+  });
+
+  test.afterEach(async ({ page }, testInfo) => {
+    logCapturedErrors(page, testInfo);
+  });
+
+  test('should display daily history strip with legend on E2E health view', async ({ page }) => {
+    await page.goto('/#/system-health/odh-e2e-health');
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    const section = page.locator('[data-testid="daily-history-section"]');
+    await expect(section).toBeVisible();
+
+    const strip = page.locator('[data-testid="daily-history-strip"]');
+    await expect(strip).toBeVisible();
+
+    // Legend items are present
+    await expect(strip.locator('text=Passed:')).toBeVisible();
+    await expect(strip.locator('text=Mixed:')).toBeVisible();
+    await expect(strip.locator('text=Failed:')).toBeVisible();
+    await expect(strip.locator('text=No runs:')).toBeVisible();
+
+    // Day cells are rendered (fixture has 30 days)
+    const cells = strip.locator('[role="presentation"]');
+    const cellCount = await cells.count();
+    expect(cellCount).toBeGreaterThanOrEqual(2);
+
+    // Accessible summary is exposed via aria-label
+    const imgElement = strip.locator('[role="img"]');
+    const ariaLabel = await imgElement.getAttribute('aria-label');
+    expect(ariaLabel).toContain('Daily E2E history');
+    expect(ariaLabel).toContain('days');
+
+    expectNoBenignConsoleErrors(page);
+  });
+
+  test('should show mixed outcomes and gap days with representative data', async ({ page }) => {
+    await page.route('**/api/modules/system-health/odh-e2e-health', async (route) => {
+      if (route.request().method() !== 'GET') { await route.continue(); return; }
+      const url = new URL(route.request().url());
+      if (url.pathname !== '/api/modules/system-health/odh-e2e-health') {
+        await route.continue();
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          lastSyncedAt: '2026-08-07T10:00:00.000Z',
+          suites: {
+            odh: { name: 'ODH E2E', suite: 'odh', dailyStatus: { status: 'stable', label: 'Stable', bgClass: 'bg-green-100 text-green-800' }, totalJobs: 5, passedJobs: 4, rollingWindow: '14d' },
+            rhoai: { name: 'RHOAI E2E', suite: 'rhoai', dailyStatus: { status: 'stable', label: 'Stable', bgClass: 'bg-green-100 text-green-800' }, totalJobs: 5, passedJobs: 4, rollingWindow: '14d' }
+          },
+          summary: { totalRuns: 10, passRate: 0.8, trendDirection: 'stable' },
+          recentRuns: [],
+          componentStats: {},
+          currentlyBlocking: [],
+          historical_trends: {
+            daily_status: [
+              { date: '2026-08-04', odh: { status: 'healthy', passRate: 1.0, totalJobs: 10, passedJobs: 10 }, rhoai: { status: 'healthy', passRate: 0.9, totalJobs: 10, passedJobs: 9 } },
+              { date: '2026-08-05', odh: { status: 'degraded', passRate: 0.6, totalJobs: 10, passedJobs: 6 }, rhoai: { status: 'stable', passRate: 0.75, totalJobs: 8, passedJobs: 6 } },
+              { date: '2026-08-07', odh: { status: 'failing', passRate: 0.3, totalJobs: 10, passedJobs: 3 }, rhoai: { status: 'failing', passRate: 0.2, totalJobs: 10, passedJobs: 2 } }
+            ],
+            last_updated: '2026-08-07T10:00:00.000Z'
+          }
+        })
+      });
+    });
+
+    await page.goto('/#/system-health/odh-e2e-health');
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    const strip = page.locator('[data-testid="daily-history-strip"]');
+    await expect(strip).toBeVisible();
+
+    // 4 days rendered: Aug 4 (success), Aug 5 (mixed), Aug 6 (gap), Aug 7 (unsuccessful)
+    const cells = strip.locator('[role="presentation"]');
+    await expect(cells).toHaveCount(4);
+
+    // Accessible summary should include all categories
+    const imgElement = strip.locator('[role="img"]');
+    const ariaLabel = await imgElement.getAttribute('aria-label');
+    expect(ariaLabel).toContain('4 days');
+    expect(ariaLabel).toMatch(/\d+ passed/);
+    expect(ariaLabel).toMatch(/\d+ mixed/);
+    expect(ariaLabel).toMatch(/\d+ failed/);
+    expect(ariaLabel).toMatch(/\d+ with no runs/);
+
+    // Legend shows non-zero count for no-run days
+    await expect(strip.locator('text=/No runs: [1-9]/')).toBeVisible();
+
+    expectNoBenignConsoleErrors(page);
+  });
+
+  test('should switch daily history when stream selector changes', async ({ page }) => {
+    await page.goto('/#/system-health/odh-e2e-health');
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    const section = page.locator('[data-testid="daily-history-section"]');
+    await expect(section).toBeVisible();
+
+    // Switch to ODH stream
+    const streamSelect = page.locator('[data-testid="history-stream-select"]');
+    await streamSelect.selectOption('odh');
+    await page.waitForTimeout(500);
+
+    const strip = page.locator('[data-testid="daily-history-strip"]');
+    await expect(strip).toBeVisible();
+
+    // The aria-label should still have the summary
+    const ariaLabel = await strip.locator('[role="img"]').getAttribute('aria-label');
+    expect(ariaLabel).toContain('Daily E2E history');
+
+    // Switch to RHOAI stream
+    await streamSelect.selectOption('rhoai');
+    await page.waitForTimeout(500);
+    await expect(strip).toBeVisible();
+
+    expectNoBenignConsoleErrors(page);
+  });
+
+  test('should preserve the existing historical trend chart alongside daily history', async ({ page }) => {
+    await page.goto('/#/system-health/odh-e2e-health');
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    // Both sections should coexist
+    const historySection = page.locator('[data-testid="daily-history-section"]');
+    await expect(historySection).toBeVisible();
+
+    // The existing trend chart section is still present
+    const chartCanvas = page.locator('canvas');
+    const chartCount = await chartCanvas.count();
+    expect(chartCount).toBeGreaterThan(0);
+
+    expectNoBenignConsoleErrors(page);
+  });
+});
