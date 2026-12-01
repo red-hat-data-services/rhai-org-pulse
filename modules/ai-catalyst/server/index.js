@@ -16,6 +16,10 @@ const DEMO_MODE = process.env.DEMO_MODE === 'true';
 const BOARD_MONTH_PATTERN = '\\d{4}-(0[1-9]|1[0-2])';
 const BOARD_MONTH_RE = new RegExp(`^${BOARD_MONTH_PATTERN}$`);
 const BOARD_NAME_RE = new RegExp(`^board-${BOARD_MONTH_PATTERN}$`);
+
+function availableBoards(index) {
+  return (index?.boards || []).filter(board => BOARD_MONTH_RE.test(board.month));
+}
 const STORAGE_PREFIX = 'ai-catalyst';
 const INDEX_PATH = `${STORAGE_PREFIX}/index.json`;
 const DEFAULT_FEED_URL = 'https://pocexplorer.redhataicatalyst.com';
@@ -542,7 +546,7 @@ module.exports = function registerRoutes(router, context) {
       // closed is visible without reading the pod logs.
       feedUrl: feedUrl ? redactUrl(feedUrl) : null,
       configError: configError ? redactText(configError) : null,
-      boardCount: (index && index.boards) ? index.boards.length : 0
+      boardCount: availableBoards(index).length
     });
   });
 
@@ -558,7 +562,7 @@ module.exports = function registerRoutes(router, context) {
    */
   router.get('/boards', requireAuth, requireScope('ai-catalyst:read'), async function(req, res) {
     const index = DEMO_MODE ? getDemoIndex() : await readIndex();
-    res.json({ boards: (index?.boards || []).filter(board => BOARD_MONTH_RE.test(board.month)) });
+    res.json({ boards: availableBoards(index) });
   });
 
   /**
@@ -663,7 +667,7 @@ module.exports = function registerRoutes(router, context) {
     const index = hasMonthParam ? null : (DEMO_MODE ? getDemoIndex() : await readIndex());
     const months = hasMonthParam
       ? [requestedMonth]
-      : ((index && index.boards) ? index.boards.map(b => b.month) : []);
+      : availableBoards(index).map(board => board.month);
 
     for (const month of months) {
       const candidates = DEMO_MODE ? getDemoBoard(month) : await readBoard(month);
@@ -705,7 +709,7 @@ module.exports = function registerRoutes(router, context) {
     }
 
     const allCandidates = [];
-    const months = (index && index.boards) ? index.boards.map(b => b.month) : [];
+    const months = availableBoards(index).map(board => board.month);
     for (const m of months) {
       const candidates = DEMO_MODE ? getDemoBoard(m) : await readBoard(m);
       if (Array.isArray(candidates)) {
@@ -992,6 +996,7 @@ module.exports = function registerRoutes(router, context) {
   if (context.registerDiagnostics) {
     context.registerDiagnostics(async function() {
       const index = await readIndex();
+      const boards = availableBoards(index);
       const showcaseData = await readFromStorage(SHOWCASE_STORAGE_KEY);
       const syncError = lastSyncError || (index && index.lastError) || null;
       let feedUrl = null;
@@ -1009,8 +1014,8 @@ module.exports = function registerRoutes(router, context) {
         lastSyncError: syncError ? redactText(syncError) : null,
         syncRunning,
         configError,
-        boardCount: (index && index.boards) ? index.boards.length : 0,
-        boards: (index && index.boards) || [],
+        boardCount: boards.length,
+        boards,
         feed: {
           url: feedUrl,
           tokenConfigured: !!getFeedToken(),

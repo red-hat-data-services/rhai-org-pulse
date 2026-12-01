@@ -1,6 +1,7 @@
 <script setup>
 import { ref, computed, onMounted, watch, inject } from 'vue'
 import { apiRequest } from '@shared/client/services/api'
+import { isBoardRoute } from '../board-route.js'
 import ReportHighlightCards from '../components/ReportHighlightCards.vue'
 import CategoryDonutChart from '../components/CategoryDonutChart.vue'
 import SourceBarChart from '../components/SourceBarChart.vue'
@@ -58,9 +59,9 @@ function onSelectCandidate(candidate) {
 }
 
 watch([boards, () => nav.params.value?.month], ([available, month]) => {
-  const [route] = window.location.hash.split('?')
-  if (route && !/^#\/ai-catalyst\/report\/?$/.test(route)) return
-  selectedMonth.value = available.find(board => board.month === month)?.month ?? available[0]?.month ?? ''
+  if (!isBoardRoute('report')) return
+  selectedMonth.value = month === undefined ? available[0]?.month ?? '' : available.find(board => board.month === month)?.month ?? ''
+  if (month !== undefined && !selectedMonth.value) loading.value = false
 })
 
 watch(selectedMonth, (month, previousMonth) => {
@@ -112,6 +113,9 @@ const _monthLabel = computed(() => {
     </div>
 
     <!-- Empty state -->
+    <p v-else-if="!selectedMonth && nav.params.value?.month !== undefined" class="text-sm text-gray-500 dark:text-gray-400">
+      Board for {{ nav.params.value.month }} is unavailable.
+    </p>
     <div v-else-if="!candidates.length" class="text-center py-12">
       <p class="text-gray-500 dark:text-gray-400">No candidates for this month</p>
     </div>

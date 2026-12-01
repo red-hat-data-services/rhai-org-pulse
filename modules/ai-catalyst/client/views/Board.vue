@@ -1,6 +1,7 @@
 <script setup>
 import { ref, computed, onMounted, watch, inject } from 'vue'
 import { apiRequest } from '@shared/client/services/api'
+import { isBoardRoute } from '../board-route.js'
 import BoardFilters from '../components/BoardFilters.vue'
 import CandidateCard from '../components/CandidateCard.vue'
 
@@ -83,9 +84,9 @@ watch([selectedMonth, selectedCategory, selectedStatus, selectedSource, selected
 })
 
 watch([boards, () => nav.params.value?.month], ([available, month]) => {
-  const [route] = window.location.hash.split('?')
-  if (route && !/^#\/ai-catalyst(?:\/board)?\/?$/.test(route)) return
-  selectedMonth.value = available.find(board => board.month === month)?.month ?? available[0]?.month ?? ''
+  if (!isBoardRoute('board')) return
+  selectedMonth.value = month === undefined ? available[0]?.month ?? '' : available.find(board => board.month === month)?.month ?? ''
+  if (month !== undefined && !selectedMonth.value) loading.value = false
 })
 
 onMounted(async () => {
@@ -142,7 +143,7 @@ const summaryText = computed(() => {
     />
 
     <!-- Summary -->
-    <div class="flex items-center justify-between text-xs text-gray-500 dark:text-gray-400">
+    <div v-if="selectedMonth" class="flex items-center justify-between text-xs text-gray-500 dark:text-gray-400">
       <span>{{ summaryText }}</span>
       <span v-if="monthLabel">{{ monthLabel }}</span>
     </div>
@@ -158,6 +159,9 @@ const summaryText = computed(() => {
     </div>
 
     <!-- Empty state -->
+    <p v-else-if="!selectedMonth && nav.params.value?.month !== undefined" class="text-sm text-gray-500 dark:text-gray-400">
+      Board for {{ nav.params.value.month }} is unavailable.
+    </p>
     <div v-else-if="!candidates.length" class="text-center py-12">
       <p class="text-gray-500 dark:text-gray-400">No candidates found</p>
       <p v-if="selectedCategory || selectedStatus || selectedSource" class="text-sm text-gray-400 dark:text-gray-500 mt-1">Try adjusting your filters</p>

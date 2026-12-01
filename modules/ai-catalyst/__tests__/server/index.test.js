@@ -140,6 +140,29 @@ describe('ai-catalyst server module', () => {
     expect(typeof registerRoutes).toBe('function')
   })
 
+  it('excludes invalid cached months from the picker, detail lookup, totals, and counts', async () => {
+    const storage = makeStorage({
+      'ai-catalyst/index.json': { boards: [{ month: '2026-13' }, { month: '2026-12' }] },
+      'ai-catalyst/boards/2026-13.json': [{ uniqueId: 'org/shared', feasible: true, impactScore: 1 }],
+      'ai-catalyst/boards/2026-12.json': [{ uniqueId: 'org/shared', feasible: false, impactScore: 9 }],
+      'ai-catalyst/showcase/showcase-data.json': { entries: [], pillars: [] },
+    })
+    const { handlers, context } = makeContext({ storage })
+    for (const [route, body] of [
+      ['/boards', { boards: [{ month: '2026-12' }] }],
+      ['/candidates/:id', { boardMonth: '2026-12', feasible: false }],
+      ['/stats', { total: 1, avgImpactScore: 9 }],
+      ['/config', { boardCount: 1 }],
+    ]) {
+      const response = { json: vi.fn() }
+      await handlers[route]({ params: { id: 'org/shared' }, query: {} }, response)
+      expect(response.json).toHaveBeenCalledWith(expect.objectContaining(body))
+    }
+    const diagnostics = context.registerDiagnostics.mock.calls[0][0]
+    expect(await diagnostics()).toMatchObject({ boardCount: 1, boards: [{ month: '2026-12' }] })
+    expect(storage.readFromStorage).not.toHaveBeenCalledWith('ai-catalyst/boards/2026-13.json')
+  })
+
   it('registers expected GET routes', () => {
     const registered = []
     const router = {

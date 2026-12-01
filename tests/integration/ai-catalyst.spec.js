@@ -2,6 +2,20 @@ const { test, expect } = require('@playwright/test');
 const { DEFAULT_PAGE_WAIT_TIME } = require('./constants');
 const { setupErrorTracking, logCapturedErrors, pageHasContent, pageLoadComplete, mainContentIsVisible } = require('./helpers');
 
+for (const [path, heading] of [
+  ['ai-catalyst//board', 'Monthly Board'],
+  ['ai%2Dcatalyst/report', 'Monthly Report'],
+]) {
+  test(`@ai-catalyst ${heading} honors normalized links and reports unavailable months`, async ({ page }) => {
+    await page.goto(`/#/${path}?month=2026-08`);
+    await expect(page.getByRole('heading', { name: heading })).toBeVisible();
+    await expect(page.getByText('Board for 2026-08 is unavailable.')).toBeVisible();
+    await page.locator('main select').first().selectOption('2026-09');
+    await expect(page).toHaveURL(/month=2026-09$/);
+    await expect(page.getByText('Board for 2026-08 is unavailable.')).toHaveCount(0);
+    await expect(page.getByTestId(heading === 'Monthly Board' ? 'feasibility-verdict' : 'highlight-card').first()).toBeVisible();
+  });
+}
 /**
  * Integration tests for AI Catalyst module (includes Showcase)
  *
