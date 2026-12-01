@@ -24,20 +24,24 @@ vi.mock('../../../client/plan/views/BuFeedbackView.vue', function() {
 vi.mock('../../../client/plan/views/PmHubView.vue', function() {
   return { default: { name: 'PmHubView', template: '<div>PM Hub</div>' } }
 })
+vi.mock('../../../client/plan/views/JiraPlanView.vue', function() {
+  return { default: { name: 'JiraPlanView', template: '<div data-testid="jira-plan-view">Jira Plan Body</div>' } }
+})
 vi.mock('../../../client/plan/views/AIPlanner.vue', function() {
-  return { default: { name: 'AIPlanner', template: '<div><iframe title="AI-First Release Planner" src="https://htmlpreview.github.io/?https://github.com/yuvalluria/rhai-release-planner/blob/main/index.html" /></div>' } }
+  return { default: { name: 'AIPlanner', template: '<div data-testid="ai-planner">AI-First Release Planner</div>' } }
 })
 
 import { apiRequest } from '@shared/client/services/api'
 
-function mountPlanView(params) {
+function mountPlanView(params, navigateTo) {
   var paramsRef = ref(params || {})
   return mount(PlanView, {
     global: {
       provide: {
         moduleNav: {
           params: paramsRef,
-          updateParams: vi.fn()
+          updateParams: vi.fn(),
+          navigateTo: navigateTo || vi.fn()
         }
       }
     }
@@ -53,23 +57,23 @@ describe('PlanView Draft Plans gate', function() {
     vi.clearAllMocks()
   })
 
-  it('hides Draft Plans tab when access is denied', async function() {
+  it('hides Plan Approval tab when access is denied', async function() {
     apiRequest.mockResolvedValue({ canViewDraftPlans: false })
     var wrapper = mountPlanView()
     await flushPromises()
     await nextTick()
 
-    expect(wrapper.text()).not.toContain('Draft Plans')
+    expect(wrapper.text()).not.toContain('Plan Approval')
     expect(apiRequest).toHaveBeenCalledWith('/modules/releases/draft-plans/access')
   })
 
-  it('shows Draft Plans tab when access is allowed', async function() {
+  it('shows Plan Approval tab when access is allowed', async function() {
     apiRequest.mockResolvedValue({ canViewDraftPlans: true })
     var wrapper = mountPlanView()
     await flushPromises()
     await nextTick()
 
-    expect(wrapper.text()).toContain('Draft Plans')
+    expect(wrapper.text()).toContain('Plan Approval')
   })
 
   it('does not deep-link into Draft Plans when gated', async function() {
@@ -79,7 +83,28 @@ describe('PlanView Draft Plans gate', function() {
     await nextTick()
 
     expect(wrapper.text()).not.toContain('Draft Plans Body')
-    expect(wrapper.text()).toContain('Big Rocks')
+    expect(wrapper.findComponent({ name: 'PmHubView' }).exists()).toBe(true)
+  })
+})
+
+describe('PlanView Jira Plan tab', function() {
+  beforeEach(function() {
+    vi.clearAllMocks()
+  })
+
+  afterEach(function() {
+    vi.clearAllMocks()
+  })
+
+  it('shows the Prioritized Outcomes tab and opens it from a deep link', async function() {
+    apiRequest.mockResolvedValue({ canViewDraftPlans: false })
+    var wrapper = mountPlanView({ tab: 'jira-plan' })
+    await flushPromises()
+    await nextTick()
+
+    expect(wrapper.findAll('button').map(function(button) { return button.text() })).toContain('Prioritized Outcomes')
+    expect(wrapper.find('[data-testid="jira-plan-view"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('Jira Plan Body')
   })
 })
 
@@ -107,7 +132,7 @@ describe('PlanView AI Planner tab', function() {
     await flushPromises()
     await nextTick()
 
-    expect(wrapper.find('iframe[title="AI-First Release Planner"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="ai-planner"]').exists()).toBe(true)
   })
 
   it('switches to AI Planner when tab button is clicked', async function() {
@@ -123,6 +148,50 @@ describe('PlanView AI Planner tab', function() {
     await aiPlannerBtn.trigger('click')
     await nextTick()
 
-    expect(wrapper.find('iframe[title="AI-First Release Planner"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="ai-planner"]').exists()).toBe(true)
+  })
+})
+
+describe('PlanView without Big Rocks', function() {
+  it.each([{}, { tab: 'outcomes' }, { tab: 'unknown' }])('opens PM Hub for %j', async function(params) {
+    apiRequest.mockResolvedValue({ canViewDraftPlans: false })
+    var wrapper = mountPlanView(params)
+    await flushPromises()
+
+    expect(wrapper.findComponent({ name: 'PmHubView' }).exists()).toBe(true)
+    expect(wrapper.findComponent({ name: 'DashboardView' }).exists()).toBe(false)
+    expect(wrapper.findAll('button').map(function(button) { return button.text() })).not.toContain('Big Rocks')
+  })
+})
+
+describe('PlanView Tech Debt Prioritization tab', function() {
+  beforeEach(function() {
+    vi.clearAllMocks()
+  })
+
+  it('does not show Tech Debt Prioritization in Plan', async function() {
+    apiRequest.mockResolvedValue({ canViewDraftPlans: false })
+    var wrapper = mountPlanView()
+    await flushPromises()
+    await nextTick()
+
+    var buttons = wrapper.findAll('button')
+    var labels = buttons.map(function(button) { return button.text() })
+    expect(labels).not.toContain('Tech Debt Prioritization')
+  })
+
+  it('redirects the legacy Plan deep link to Execute and preserves other params', async function() {
+    apiRequest.mockResolvedValue({ canViewDraftPlans: false })
+    var navigateTo = vi.fn()
+    mountPlanView({ tab: 'tech-debt-prioritization', version: '3.5' }, navigateTo)
+    await flushPromises()
+    await nextTick()
+
+    expect(navigateTo).toHaveBeenCalledWith('execute', {
+      tab: 'tech-debt-prioritization',
+      version: '3.5'
+    })
+    expect(navigateTo).toHaveBeenCalledTimes(1)
+    expect(apiRequest).not.toHaveBeenCalled()
   })
 })

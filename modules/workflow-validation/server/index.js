@@ -10,12 +10,20 @@ const {
   RUNS_INDEX,
   TASKS_INDEX,
   BUGS_INDEX,
+  IMAGES_INDEX,
   getOpenSearchConfig,
   createOpenSearchClient,
   runFilters,
   bugFilters
 } = require('./opensearch');
 const { getEffectiveSettings, getSavedSettings, saveSettings } = require('./config');
+const { createJiraClient, JIRA_HOST } = require('../../../shared/server/jira');
+const { createBugTickets } = require('./bug-tickets');
+const { FBC_RUN_KEY, fbcRunKey, exactKeyword, normalizeImageTimestamp, readFbcFragment } = require('./fbc-image');
+const { taskAggregations, workflowVerdictAggregation, recoverSkipped, groupCounts, emptyExecutionCounts } = require('./run-summary');
+const { readOpenPriorityBugs } = require('./open-priority-bugs');
+const { markSuiteRuns, addCoverage, suiteRunDetail } = require('./suite-runs');
+const recentRunTools = import('../lib/versions.js').then(rules => require('./recent-runs')(rules));
 
 /** Wrap an async handler so OpenSearch connectivity errors become clean HTTP responses. */
 function safe(handler) {
@@ -23,6 +31,9 @@ function safe(handler) {
     try {
       await handler(req, res);
     } catch (err) {
+      if (err.code === 'STALE_CURSOR') {
+        return res.status(409).json({ error: err.message, code: err.code });
+      }
       if (err.code === 'BAD_REQUEST') {
         return res.status(400).json({ error: err.message, code: err.code });
       }
@@ -39,6 +50,9 @@ function safe(handler) {
 
 const bucketList = (agg) => (agg && agg.buckets ? agg.buckets : []);
 const valueOrNull = (agg) => agg?.value ?? null;
+const HIDDEN_ISSUE_CATEGORIES = [
+  'ENVIRONMENT', 'CREDENTIAL_EXPOSURE', 'MISSING_PRECONDITION', 'AUTOMATION_BUG'
+];
 
 function decodeCursor(value) {
   if (!value) return null;
@@ -62,17 +76,209 @@ const encodeCursor = (sort) => sort ? Buffer.from(JSON.stringify(sort)).toString
 
 function addFilter(query, clause) {
   if (!clause) return query;
+  if (query.match_none) return query;
   if (query.match_all) return { bool: { filter: [clause] } };
   const bool = { ...(query.bool || {}) };
   bool.filter = [...(bool.filter || []), clause];
   return { bool };
 }
 
+function withoutHiddenIssues(query) {
+  return addFilter(query, {
+    bool: { must_not: [{ terms: { category: HIDDEN_ISSUE_CATEGORIES } }] }
+  });
+}
+
+function visibleJiraIssues(query) {
+  return addFilter(withoutHiddenIssues(query), { exists: { field: 'bug_key' } });
+}
+
+/** Read complete run groups; stop between searches when the response closes.
+ * Paged callers can add task counters. Legacy callers retain their aggregates.
+ */
+async function readSuiteRunGroups(query, search, { isClosed = () => false, metadataOnly = false, includeCounts = false } = {}) {
+  const buckets = [];
+  let after;
+  do {
+    if (isClosed()) return null;
+    const response = await search(RUNS_INDEX, {
+      size: 0,
+      query,
+      aggs: {
+        suite_runs: {
+          composite: {
+            size: 500,
+            sources: [
+              { suite: { terms: { field: 'telemetry_suite' } } },
+              { invocation: { terms: { field: 'invocation_id' } } }
+            ],
+            ...(after ? { after } : {})
+          },
+          aggs: {
+            ...(includeCounts ? { ...taskAggregations, workflow_verdicts: workflowVerdictAggregation } : {}),
+            ...(!metadataOnly ? {
+              pass_rate: { avg: { field: 'passed_int' } },
+              passed: { filter: { term: { verdict: 'PASS' } } },
+              failed: { filter: { term: { verdict: 'FAIL' } } },
+              errors: { filter: { term: { verdict: 'ERROR' } } },
+              duration: { sum: { field: 'duration_s' } },
+              duration_count: { value_count: { field: 'duration_s' } },
+            } : {}),
+            latest: { top_hits: {
+              size: 1,
+              sort: [{ timestamp: 'desc' }, { execution_id: 'asc' }],
+              _source: metadataOnly ? ['timestamp', 'rhoai_version'] : ['timestamp', 'rhoai_version', 'rhods_operator_digest', 'cluster_name']
+            } }
+          }
+        }
+      }
+    });
+    if (isClosed()) return null;
+    if (response.timed_out || response._shards?.failed) throw new Error('Incomplete execution aggregation');
+    const aggregation = response.aggregations?.suite_runs;
+    const next = aggregation?.after_key;
+    if (next && after && next.suite === after.suite && next.invocation === after.invocation) {
+      throw new Error('Repeated OpenSearch suite run cursor');
+    }
+    buckets.push(...bucketList(aggregation));
+    after = next;
+  } while (after);
+
+  return buckets.map((bucket) => {
+    const latest = bucket.latest?.hits?.hits?.[0]?._source || {};
+    return {
+      suite: bucket.key.suite,
+      invocationId: bucket.key.invocation,
+      timestamp: latest.timestamp || null,
+      ...(includeCounts ? groupCounts(bucket) : {}),
+      ...(!metadataOnly ? {
+        tests: bucket.doc_count,
+        passed: bucket.passed?.doc_count || 0,
+        failed: bucket.failed?.doc_count || 0,
+        errors: bucket.errors?.doc_count || 0,
+        duration: bucket.duration_count?.value === bucket.doc_count ? valueOrNull(bucket.duration) : null,
+        passRate: bucket.pass_rate?.value ?? null,
+      } : {}),
+      rhoaiVersion: latest.rhoai_version || null,
+      ...(!metadataOnly ? {
+        rhodsOperatorDigest: latest.rhods_operator_digest || null,
+        clusterName: latest.cluster_name || null
+      } : {})
+    };
+  });
+}
+
+/** Read image and catalog metadata in bounded batches before sorting and paging. */
+async function addImageMetadata(rows, search, { invocationField, fbcExecutionField }, isClosed = () => false) {
+  const batchSize = 500;
+  const subjects = fbcExecutionField
+    ? Array.from(new Map(rows.map(row => [fbcRunKey(row.suite, row.invocationId), row])))
+    : [...new Set(rows.map(row => row.invocationId).filter(Boolean))].map(invocationId => [null, { invocationId }]);
+  const byId = new Map(), fragments = new Map();
+  for (let offset = 0; offset < subjects.length; offset += batchSize) {
+    if (isClosed()) return null;
+    const batch = subjects.slice(offset, offset + batchSize);
+    const invocations = { terms: { [invocationField]: [...new Set(batch.map(([, row]) => row.invocationId))] } };
+    const builds = {
+        terms: { field: invocationField, size: batchSize },
+        aggs: {
+          verified: {
+            filter: { term: { 'operator_image.build_date_status': 'verified' } },
+            aggs: { latest: { top_hits: {
+              size: 1,
+              sort: [{ 'operator_image.build_date': { order: 'desc', missing: '_last' } }],
+              _source: ['operator_image.build_date']
+            } } }
+          },
+          latestImage: {
+            top_hits: {
+              size: 1,
+              sort: [{ 'operator_image.observed_at': { order: 'desc' } }],
+              _source: ['operator_image.version']
+            }
+          }
+        }
+    };
+    const request = { size: 0, query: invocations, aggs: { builds } };
+    if (fbcExecutionField) {
+      const keys = batch.map(([key]) => key);
+      request.query = { bool: { should: [invocations, { terms: { [FBC_RUN_KEY]: keys } }], minimum_should_match: 1 } };
+      request.aggs = {
+        imageBuilds: { filter: invocations, aggs: { builds } },
+        fragments: {
+          terms: { field: FBC_RUN_KEY, include: keys, size: batchSize },
+          aggs: { latest: { top_hits: {
+            size: 1,
+            sort: [{ 'fbc_fragment.observed_at': { order: 'desc', missing: '_last', unmapped_type: 'date' } },
+              { [fbcExecutionField]: 'asc' }],
+            _source: ['telemetry_suite', 'invocation_id', 'fbc_fragment']
+          } } }
+        }
+      };
+    }
+    const response = await search(IMAGES_INDEX, request);
+    if (isClosed()) return null;
+    if (response.timed_out || response._shards?.failed) throw new Error('Incomplete image aggregation');
+    const imageBuilds = fbcExecutionField ? response.aggregations?.imageBuilds?.builds : response.aggregations?.builds;
+    if (fbcExecutionField) {
+      const returned = response.aggregations?.fragments;
+      if (!Array.isArray(returned?.buckets) || !Array.isArray(imageBuilds?.buckets)
+        || returned.sum_other_doc_count || imageBuilds.sum_other_doc_count) throw new Error('Incomplete image aggregation');
+      const lookup = new Map(batch);
+      for (const bucket of returned.buckets) {
+        const row = lookup.get(bucket.key);
+        if (row) fragments.set(bucket.key, readFbcFragment(bucket.latest?.hits?.hits?.[0], row, bucket.key));
+      }
+    }
+    for (const bucket of bucketList(imageBuilds)) {
+      const date = bucket.verified?.latest?.hits?.hits?.[0]?._source?.operator_image?.build_date;
+      const rawVersion = bucket.latestImage?.hits?.hits?.[0]?._source?.operator_image?.version;
+      const version = typeof rawVersion === 'string'
+        ? rawVersion.trim().replace(/^v/, '') || null
+        : null;
+
+      if (!byId.has(bucket.key)) byId.set(bucket.key, { buildDate: normalizeImageTimestamp(date), version });
+    }
+  }
+  return rows.map(row => {
+    const image = byId.get(row.invocationId) || null;
+    const buildDate = image?.buildDate || null;
+    const imageVersion = image?.version || null;
+
+    return {
+      ...row,
+      rhoaiVersion: imageVersion ?? row.rhoaiVersion,
+      buildDate,
+      buildDateStatus: buildDate ? 'verified' : image ? 'unavailable' : null,
+      ...(fragments.size ? { fbcFragment: fragments.get(fbcRunKey(row.suite, row.invocationId)) ?? null } : {})
+    };
+  });
+}
+
+/** Mount read-only routes and a short-lived metadata cache for this connection. */
 module.exports = function registerRoutes(router, context) {
   const { requireAuth, requireAdmin } = context;
   const { readFromStorage, writeToStorage } = context.storage || {};
   let cachedClient;
   let cachedSignature;
+  let recentGroupsCache;
+  let recentRunCountsCache;
+  let recentScanSequence = 0;
+  const imageFields = new WeakMap();
+  let jiraClient;
+  let jiraSignature;
+  const jiraHost = process.env.JIRA_HOST || JIRA_HOST;
+  const enrichBugTickets = createBugTickets({ getJiraClient() {
+    const email = context.secrets?.JIRA_EMAIL;
+    const token = context.secrets?.JIRA_TOKEN;
+    if (!email || !token) throw new Error('Jira credentials are unavailable');
+    const signature = JSON.stringify([email, token, jiraHost]);
+    if (!jiraClient || jiraSignature !== signature) {
+      jiraClient = createJiraClient({ email, token, host: jiraHost });
+      jiraSignature = signature;
+    }
+    return jiraClient;
+  } });
 
   async function getRuntimeClient() {
     const settings = await getEffectiveSettings(readFromStorage);
@@ -96,6 +302,27 @@ module.exports = function registerRoutes(router, context) {
   const osSearch = async function(...args) {
     return (await getRuntimeClient()).client.search(...args);
   };
+
+  /** Resolve exact fields for both the legacy and the current image mapping. */
+  function imageMetadataFields(client) {
+    const saved = imageFields.get(client);
+    if (saved && Date.now() < saved.expiresAt) return saved.pending;
+    const pending = client.fieldCaps(IMAGES_INDEX, ['invocation_id', 'invocation_id.keyword',
+      'execution_id', 'execution_id.keyword', FBC_RUN_KEY, 'fbc_fragment.observed_at']).then(({ fields }) => {
+        const invocationField = exactKeyword(fields, 'invocation_id');
+        if (!invocationField) throw new Error('Image index invocation_id must be a keyword field or have a keyword subfield');
+        const key = fields?.[FBC_RUN_KEY]?.keyword;
+        const observedAt = fields?.['fbc_fragment.observed_at'];
+        const fbcExecutionField = key?.searchable && key.aggregatable && (!observedAt || observedAt.date?.aggregatable)
+          ? exactKeyword(fields, 'execution_id') : undefined;
+        return { invocationField, fbcExecutionField };
+      }).catch((error) => {
+        if (imageFields.get(client)?.pending === pending) imageFields.delete(client);
+        throw error;
+      });
+    imageFields.set(client, { pending, expiresAt: Date.now() + 10_000 });
+    return pending;
+  }
 
   if (context.registerSecretValidator) {
     context.registerSecretValidator('WORKFLOW_VALIDATION_OPENSEARCH_PASSWORD', async function() {
@@ -201,6 +428,7 @@ module.exports = function registerRoutes(router, context) {
       const overrides = await saveSettings(writeToStorage, req.body);
       cachedClient = null;
       cachedSignature = null;
+      recentGroupsCache = null;
       const effective = await getEffectiveSettings(readFromStorage);
       res.json({ status: 'saved', overrides, ...effective });
     } catch (err) {
@@ -217,6 +445,7 @@ module.exports = function registerRoutes(router, context) {
         size: pageSize,
         ...(searchAfter ? { search_after: searchAfter } : {})
       });
+      if (response.timed_out || response._shards?.failed) throw new Error('Incomplete OpenSearch result');
       const page = response.hits?.hits || [];
       hits.push(...page);
       searchAfter = page.length === pageSize ? page.at(-1)?.sort : null;
@@ -228,19 +457,23 @@ module.exports = function registerRoutes(router, context) {
     const hits = await searchAll(RUNS_INDEX, {
       query: runFilters(q),
       sort: [{ timestamp: 'asc' }, { execution_id: 'asc' }],
-      _source: ['execution_id', 'run_id', 'workflow']
+      _source: ['execution_id', 'invocation_id', 'workflow']
     });
     return hits.map((hit) => hit._source || {});
   }
 
   async function rootCauseQuery(q) {
-    let query = bugFilters(q);
-    if (q.verdict || q.provider || q.model || q.invocationId) {
+    // telemetry_suite belongs to executions, not RCA documents. Resolve any
+    // execution-scoped filters before joining invocation_id to RCA run_id.
+    let query = bugFilters({ ...q, testSuite: '' });
+    if (q.verdict || q.provider || q.model || q.testSuite || q.invocationId) {
       const links = await executionLinks({ ...q, q: '' });
-      const runIds = [...new Set(links.map((link) => link.run_id).filter(Boolean))];
+      // Naming mismatch: RCA run_id stores the execution invocation_id.
+      // Execution run_id is obsolete legacy ETL data and is never this join key.
+      const invocationIds = [...new Set(links.map((link) => link.invocation_id).filter(Boolean))];
       const workflows = [...new Set(links.map((link) => link.workflow).filter(Boolean))];
-      const correlation = runIds.length ? { bool: { filter: [
-        { terms: { run_id: runIds } },
+      const correlation = invocationIds.length ? { bool: { filter: [
+        { terms: { run_id: invocationIds } },
         ...(workflows.length ? [{ bool: { should: [
           { terms: { workflow: workflows } },
           { terms: { impacted_workflows: workflows } }
@@ -253,11 +486,36 @@ module.exports = function registerRoutes(router, context) {
     return query;
   }
 
-  async function productBugFindings(q, { runIds = [], workflows = [] } = {}) {
-    if (!runIds.length && !workflows.length) return [];
-    const bugParams = { ...q, q: '', category: '', action: '', opened: '' };
-    let query = addFilter(bugFilters(bugParams), { term: { category: 'PRODUCT_BUG' } });
-    if (runIds.length) query = addFilter(query, { terms: { run_id: runIds } });
+  async function jiraIssueQuery(q) {
+    if (!q.version) return rootCauseQuery(q);
+    // The Jira dropdown lists execution versions. Match each finding by the
+    // linked invocation and workflow, since a finding can store a shorter version.
+    const runsByWorkflow = new Map();
+    for (const { invocation_id, workflow } of await executionLinks({ ...q, q: '' })) {
+      if (!invocation_id || !workflow) continue;
+      if (!runsByWorkflow.has(workflow)) runsByWorkflow.set(workflow, new Set());
+      runsByWorkflow.get(workflow).add(invocation_id);
+    }
+    if (!runsByWorkflow.size) return { match_none: {} };
+    const matches = [...runsByWorkflow].map(([workflow, invocations]) => ({ bool: {
+      filter: [{ terms: { run_id: [...invocations] } }],
+      should: [{ term: { workflow } }, { term: { impacted_workflows: workflow } }],
+      minimum_should_match: 1
+    } }));
+    return addFilter(bugFilters({ ...q, version: '', testSuite: '' }),
+      { bool: { should: matches, minimum_should_match: 1 } });
+  }
+
+  async function productBugFindings(q, { invocationIds = [], workflows = [] } = {}) {
+    if (!invocationIds.length && !workflows.length) return [];
+    // Test suite is execution metadata; the invocationIds argument carries
+    // that scope across the execution invocation_id -> RCA run_id join.
+    const bugParams = { ...q, q: '', category: '', action: '', opened: '', testSuite: '' };
+    // Keep every Jira-linked issue category except known non-issue findings.
+    let query = visibleJiraIssues(bugFilters(bugParams));
+    // Naming mismatch: RCA run_id stores the Director invocation_id.
+    // Execution run_id is obsolete legacy ETL data and is never this join key.
+    if (invocationIds.length) query = addFilter(query, { terms: { run_id: invocationIds } });
     if (workflows.length) {
       query = addFilter(query, { bool: { should: [
         { terms: { workflow: workflows } },
@@ -279,41 +537,56 @@ module.exports = function registerRoutes(router, context) {
   }
 
   function productBugsForTest(findings, test) {
-    return findings.filter((finding) => (!test.run_id || finding.run_id === test.run_id) && (
+    // Naming mismatch: RCA run_id matches execution invocation_id.
+    // Execution run_id is obsolete legacy ETL data and is never this join key.
+    return findings.filter((finding) => (!test.invocation_id || finding.run_id === test.invocation_id) && (
       !test.workflow || finding.workflow === test.workflow || finding.impacted_workflows?.includes(test.workflow)
     ));
   }
 
   async function sumInfraCost(query) {
     let total = 0;
-    let after;
-    do {
-      const response = await osSearch(RUNS_INDEX, {
-        size: 0,
-        query,
-        aggs: {
-          runs: {
-            composite: {
-              size: 1000,
-              sources: [{ runId: { terms: { field: 'run_id' } } }],
-              ...(after ? { after } : {})
-            },
-            aggs: { infraCost: { max: { field: 'infra_cost_usd' } } }
+    async function sumBy(field, scopedQuery) {
+      let subtotal = 0;
+      let after;
+      do {
+        const response = await osSearch(RUNS_INDEX, {
+          size: 0,
+          query: scopedQuery,
+          aggs: {
+            runs: {
+              composite: {
+                size: 1000,
+                sources: [{ correlationId: { terms: { field } } }],
+                ...(after ? { after } : {})
+              },
+              aggs: { infraCost: { max: { field: 'infra_cost_usd' } } }
+            }
           }
+        });
+        const aggregation = response.aggregations?.runs;
+        for (const bucket of bucketList(aggregation)) {
+          if (bucket.infraCost?.value != null) subtotal += bucket.infraCost.value;
         }
-      });
-      const aggregation = response.aggregations?.runs;
-      for (const bucket of bucketList(aggregation)) {
-        if (bucket.infraCost?.value != null) total += bucket.infraCost.value;
-      }
-      after = aggregation?.after_key;
-    } while (after);
+        after = aggregation?.after_key;
+      } while (after);
+      return subtotal;
+    }
+    total += await sumBy('invocation_id', addFilter(query, { exists: { field: 'invocation_id' } }));
+    // Historical ETL documents used execution.run_id for the value now carried
+    // by invocation_id. It is only a fallback when invocation_id is absent.
+    const legacyQuery = addFilter(addFilter(query, { bool: { must_not: [{ exists: { field: 'invocation_id' } }] } }),
+      { exists: { field: 'run_id' } });
+    total += await sumBy('run_id', legacyQuery);
     const coverage = await osSearch(RUNS_INDEX, {
       size: 0,
       query,
       aggs: {
         values: { value_count: { field: 'infra_cost_usd' } },
-        linkable: { filter: { exists: { field: 'run_id' } }, aggs: {
+        linkable: { filter: { bool: { should: [
+          { exists: { field: 'invocation_id' } },
+          { exists: { field: 'run_id' } }
+        ], minimum_should_match: 1 } }, aggs: {
           values: { value_count: { field: 'infra_cost_usd' } }
         } }
       }
@@ -381,90 +654,165 @@ module.exports = function registerRoutes(router, context) {
    * /api/modules/workflow-validation/test-suites:
    *   get:
    *     summary: Test runs grouped by telemetry suite and invocation
+   *     description: In paged mode, rhoaiVersion uses the latest observed operator_image.version from the image index, with an optional leading v removed. Missing or empty image versions fall back to the execution version. Version filtering and sorting use this resolved value.
+   *       fbcFragment is null when there is no recorded FBC observation. Otherwise it contains status, reference, digest, provenance, reason and observedAt for the exact suite and invocation.
    *     tags: [Workflow Validation]
    *     parameters:
    *       - { in: query, name: suite, schema: { type: string } }
+   *       - { in: query, name: suites, schema: { type: array, maxItems: 50, items: { type: string } }, style: form, explode: true, description: Match any selected test suite; paged mode only; cannot combine with suite }
    *       - { in: query, name: version, schema: { type: string } }
+   *       - { in: query, name: versions, schema: { type: array, maxItems: 50, items: { type: string } }, style: form, explode: true, description: Match any selected version; paged mode only; cannot combine with version }
+   *       - { in: query, name: sortField, schema: { type: string, enum: [timestamp, version, suite, buildDate], default: timestamp }, description: Global sort column in paged mode }
    *       - { in: query, name: latest, schema: { type: boolean } }
+   *       - { in: query, name: limit, schema: { type: integer, minimum: 1, maximum: 200 }, description: Limit run groups after ordering newest first }
+   *       - { in: query, name: includeBugs, schema: { type: boolean, default: true }, description: Set false for lightweight run metadata without RCA retrieval }
+   *       - { in: query, name: includeBugTickets, schema: { type: boolean, default: false }, description: Add per-row Jira search links in paged mode; exclude rca-scope-internal using verified Jira labels }
+   *       - { in: query, name: includeSummary, schema: { type: boolean, default: false }, description: 'Add per-run counts and a summary across all filtered runs. workflowOutcomes counts recorded execution verdicts. workflowCoverage gives planned, recorded, and missing workflow totals across verified suite plans, with suiteRuns, verifiedRuns, and unavailableRuns counts. Coverage totals are null if no applicable run can be verified. The summary counts distinct verified Jira issues. bugsIncomplete indicates unresolved counts. Requires pageSize.' }
+   *       - { in: query, name: bugsOnly, schema: { type: boolean, default: false }, description: 'Include runs with at least one verified eligible Jira issue before pagination, even if other keys are unresolved. Exact counts can remain null and bugFilterIncomplete reports incomplete coverage. Requires pageSize.' }
+   *       - { in: query, name: suiteRunsOnly, schema: { type: boolean, default: false }, description: 'Include only runs announced as a suite run in the workflow-suite-runs index, before pagination. Requires pageSize.' }
    *       - { in: query, name: dateFrom, schema: { type: string, format: date } }
    *       - { in: query, name: dateTo, schema: { type: string, format: date } }
+   *       - { in: query, name: pageSize, schema: { type: integer, minimum: 1, maximum: 200 }, description: Opt into lightweight pagination across all run groups }
+   *       - { in: query, name: cursor, schema: { type: string }, description: Recent-run cursor bound to filters and sort order; version-sorted cursors also track the set of run versions }
+   *       - { in: query, name: sortDir, schema: { type: string, enum: [asc, desc], default: desc }, description: Selected column sort direction; requires pageSize }
+   *       - { in: query, name: runQuery, schema: { type: string, maxLength: 256 }, description: Run ID substring; requires pageSize }
+   *       - { in: query, name: refresh, schema: { type: boolean, default: false }, description: Bypass the 10-second metadata cache; requires pageSize }
    *     responses:
-   *       200: { description: Test run rows }
+   *       200: { description: "Run groups default to recorded execution timestamp descending. Paged mode returns rows, total, start, end, pageSize, nextCursor, previousCursor, options (versions and suites), sortField and sortDir. includeBugTickets adds bugTickets with ready, empty or unavailable status; ready includes a Jira search URL. buildDate is the newest verified RHOAI operator image build time for the invocation, normalized from a valid explicit-zone ISO timestamp, or null. buildDateStatus is verified, unavailable, or null when no image group exists. sortField buildDate sorts by build date, then time, with missing values last. Run and build metadata share a 10-second cache; refresh bypasses both. In paged mode suiteRun is true for an announced run, false for an ad hoc run, and absent when announcements cannot be read. Announced runs without executions have hasExecutions false and a null timestamp. Their announcedAt supplies the time used in sorting and date filters. A suite run adds suiteName, workflowsExpected, workflowsRan (planned workflows with at least one execution, or null when coverage is unknown) and workflowsMissing (workflowId and title of each planned workflow without an execution, or null)." }
+   *       400: { description: "Invalid limit, page parameters, or cursor" }
+   *       409: { description: "Version-sorted results changed, or the saved version cursor predates change detection. Restart from the first page with the same filters and sort order." }
    */
   router.get('/test-suites', requireAuth, safe(async function (req, res) {
-    let query = runFilters({
+    let disconnected = Boolean(res.destroyed);
+    const onEarlyClose = () => { disconnected = true; };
+    res.once('close', onEarlyClose);
+    let tools;
+    try { tools = await recentRunTools; } finally { res.removeListener('close', onEarlyClose); }
+    if (disconnected) return;
+    const { parseRecentRuns, pageRecentRuns, selectRuns } = tools;
+    const recent = parseRecentRuns(req.query);
+    let limit = null;
+    if (req.query.limit !== undefined) {
+      if (!/^[1-9]\d*$/.test(String(req.query.limit)) || Number(req.query.limit) > 200) {
+        return res.status(400).json({ error: 'limit must be an integer between 1 and 200' });
+      }
+      limit = Number(req.query.limit);
+    }
+    let query = runFilters(recent ? {} : {
       version: req.query.version,
       dateFrom: req.query.dateFrom,
       dateTo: req.query.dateTo
     });
     query = addFilter(query, { exists: { field: 'telemetry_suite' } });
     query = addFilter(query, { exists: { field: 'invocation_id' } });
-    if (req.query.suite) query = addFilter(query, { term: { telemetry_suite: req.query.suite } });
+    if (!recent && req.query.suite) query = addFilter(query, { term: { telemetry_suite: req.query.suite } });
 
-    const buckets = [];
-    let after;
-    do {
-      const response = await osSearch(RUNS_INDEX, {
-        size: 0,
-        query,
-        aggs: {
-          suite_runs: {
-            composite: {
-              size: 500,
-              sources: [
-                { suite: { terms: { field: 'telemetry_suite' } } },
-                { invocation: { terms: { field: 'invocation_id' } } }
-              ],
-              ...(after ? { after } : {})
-            },
-            aggs: {
-              pass_rate: { avg: { field: 'passed_int' } },
-              passed: { filter: { term: { verdict: 'PASS' } } },
-              failed: { filter: { term: { verdict: 'FAIL' } } },
-              errors: { filter: { term: { verdict: 'ERROR' } } },
-              duration: { sum: { field: 'duration_s' } },
-              duration_count: { value_count: { field: 'duration_s' } },
-              latest: { top_hits: {
-                size: 1,
-                sort: [{ timestamp: 'desc' }, { execution_id: 'asc' }],
-                _source: ['timestamp', 'rhoai_version', 'rhods_operator_digest', 'run_id', 'cluster_name']
-              } }
+    if (recent) {
+      let closed = res.destroyed;
+      const onClose = () => { closed = true; };
+      res.once('close', onClose);
+      try {
+        const client = (await getRuntimeClient()).client;
+        if (closed) return;
+        let rows = !recent.refresh && recentGroupsCache?.client === client && (!recent.includeSummary || recentGroupsCache.includeCounts)
+          && Date.now() < recentGroupsCache.expiresAt ? recentGroupsCache.rows : null;
+        if (!rows) {
+          const scanSequence = ++recentScanSequence;
+          rows = await readSuiteRunGroups(query, (index, body) => client.search(index, body), {
+            metadataOnly: true, includeCounts: recent.includeSummary, isClosed: () => closed
+          });
+          if (rows === null || closed) return;
+          rows = await markSuiteRuns(rows, (index, body) => client.search(index, body), () => closed);
+          if (closed) return;
+          if (recent.includeSummary) rows = rows.map(row => row.hasExecutions === false ? { ...row, ...emptyExecutionCounts() } : row);
+          if (rows.length) {
+            const fields = await imageMetadataFields(client);
+            if (closed) return;
+            rows = await addImageMetadata(rows, (index, body) => client.search(index, body), fields, () => closed);
+            if (rows === null || closed) return;
+          }
+          if (cachedClient === client && scanSequence > (recentGroupsCache?.sequence || 0)) {
+            recentGroupsCache = { client, rows, includeCounts: recent.includeSummary, sequence: scanSequence, expiresAt: Date.now() + 10_000 };
+          }
+        }
+        const includeGlobalBugs = recent.includeSummary || recent.filters.bugsOnly;
+        if (includeGlobalBugs) {
+          const sourceRows = rows;
+          const { bugsOnly: _bugsOnly, ...scopeFilters } = recent.filters;
+          const filterScope = JSON.stringify(scopeFilters);
+          if (!recent.refresh && recentRunCountsCache?.sourceRows === sourceRows && recentRunCountsCache.filterScope === filterScope
+            && (!recent.includeSummary || recentRunCountsCache.includeSummary) && Date.now() < recentRunCountsCache.expiresAt) {
+            rows = recentRunCountsCache.rows;
+          } else {
+            const selectedRows = selectRuns(sourceRows, scopeFilters);
+            const enriched = [];
+            const search = (index, body) => client.search(index, body);
+            const isClosed = () => closed;
+            // Bound the execution correlation query below OpenSearch's Boolean-clause limit.
+            for (let offset = 0; offset < selectedRows.length; offset += 200) {
+              let batch = selectedRows.slice(offset, offset + 200);
+              if (recent.includeSummary) {
+                batch = await recoverSkipped(batch, search, isClosed);
+                if (closed) return;
+                batch = await addCoverage(batch, search, isClosed);
+              }
+              if (closed) return;
+              enriched.push(...await enrichBugTickets(batch, { search, isClosed, refresh: recent.refresh, includeKeys: true }));
+              if (closed) return;
+            }
+            const byRun = new Map(enriched.map(row => [JSON.stringify([row.suite, row.invocationId]), row]));
+            rows = sourceRows.map(row => byRun.get(JSON.stringify([row.suite, row.invocationId])) || row);
+            if (recentGroupsCache?.rows === sourceRows && enriched.every(row => !row._bugKeysIncomplete && (!recent.includeSummary || !row._skippedCoverage || row.skipped != null))) {
+              recentRunCountsCache = { sourceRows, filterScope, rows, includeSummary: recent.includeSummary, expiresAt: Date.now() + 10_000 };
             }
           }
         }
-      });
-      const aggregation = response.aggregations?.suite_runs;
-      buckets.push(...bucketList(aggregation));
-      after = aggregation?.after_key;
-    } while (after);
-
-    let rows = buckets.map((bucket) => {
-      const latest = bucket.latest?.hits?.hits?.[0]?._source || {};
-      return {
-        suite: bucket.key.suite,
-        invocationId: bucket.key.invocation,
-        timestamp: latest.timestamp || null,
-        tests: bucket.doc_count,
-        passed: bucket.passed?.doc_count || 0,
-        failed: bucket.failed?.doc_count || 0,
-        errors: bucket.errors?.doc_count || 0,
-        duration: bucket.duration_count?.value === bucket.doc_count ? valueOrNull(bucket.duration) : null,
-        passRate: bucket.pass_rate?.value ?? null,
-        rhoaiVersion: latest.rhoai_version || null,
-        rhodsOperatorDigest: latest.rhods_operator_digest || null,
-        runId: latest.run_id || null,
-        clusterName: latest.cluster_name || null
-      };
-    }).sort((a, b) => String(b.timestamp || '').localeCompare(String(a.timestamp || '')));
+        const page = pageRecentRuns(rows, recent, jiraHost);
+        // Summary requests already have coverage for all selected runs.
+        if (!recent.includeSummary) {
+          page.rows = await addCoverage(page.rows, (index, body) => client.search(index, body), () => closed);
+        }
+        if (closed) return;
+        if (req.query.includeBugTickets === 'true' && !includeGlobalBugs) {
+          page.rows = await enrichBugTickets(page.rows, {
+            search: (index, body) => client.search(index, body), refresh: recent.refresh, isClosed: () => closed
+          });
+        }
+        if (req.query.includeBugTickets !== 'true') for (const row of page.rows) delete row.bugTickets;
+        if (!closed) return res.json(page);
+      } catch (err) {
+        if (!closed) throw err;
+      } finally {
+        res.removeListener('close', onClose);
+      }
+      return;
+    }
+    let rows = await readSuiteRunGroups(query, osSearch);
+    rows.sort((a, b) => {
+      const time = row => Number.isFinite(Date.parse(row.timestamp)) ? Date.parse(row.timestamp) : -Infinity;
+      const left = time(a), right = time(b);
+      if (left !== right) return right > left ? 1 : -1;
+      const key = row => JSON.stringify([row.suite, row.invocationId]);
+      return key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0;
+    });
 
     if (req.query.latest === 'true' && req.query.suite) rows = rows.slice(0, 1);
+    if (limit !== null) rows = rows.slice(0, limit);
+    if (req.query.includeBugs === 'false') {
+      return res.json({
+        rows: rows.map(({ suite, invocationId, timestamp, rhoaiVersion }) => ({
+          suite, invocationId, timestamp, rhoaiVersion
+        })) });
+    }
+    // Naming mismatch: RCA run_id joins to the test-run invocation_id.
+    // Execution run_id is obsolete legacy ETL data and is never this join key.
     const findings = await productBugFindings({}, {
-      runIds: [...new Set(rows.map((row) => row.runId).filter(Boolean))]
+      invocationIds: [...new Set(rows.map((row) => row.invocationId).filter(Boolean))]
     });
     res.json({
       rows: rows.map((row) => ({
         ...row,
-        productBugs: row.runId ? findings.filter((finding) => finding.run_id === row.runId) : []
+        productBugs: findings.filter((finding) => finding.run_id === row.invocationId)
       }))
     });
   }));
@@ -473,13 +821,13 @@ module.exports = function registerRoutes(router, context) {
    * @openapi
    * /api/modules/workflow-validation/test-suites/{suite}/{invocationId}:
    *   get:
-   *     summary: One test run with its tests and product bugs
+   *     summary: One test run with its tests and product or UX issues
    *     tags: [Workflow Validation]
    *     parameters:
    *       - { in: path, name: suite, required: true, schema: { type: string } }
    *       - { in: path, name: invocationId, required: true, schema: { type: string } }
    *     responses:
-   *       200: { description: Test run detail }
+   *       200: { description: "Test run detail. Fields for suite coverage have the same meaning as in the paged run list. Announced runs without executions return hasExecutions false and an empty tests list." }
    *       404: { description: Test run not found }
    */
   router.get('/test-suites/:suite/:invocationId', requireAuth, safe(async function (req, res) {
@@ -491,22 +839,25 @@ module.exports = function registerRoutes(router, context) {
       ] } },
       sort: [{ timestamp: 'desc' }, { execution_id: 'asc' }],
       _source: [
-        'execution_id', 'run_id', 'workflow', 'workflow_label', 'timestamp', 'verdict',
+        'execution_id', 'invocation_id', 'workflow', 'workflow_label', 'timestamp', 'verdict',
         'passed_int', 'tasks_total', 'tasks_passed', 'tasks_failed', 'rhoai_version',
         'rhods_operator_digest', 'cluster_name', 'duration_s', 'telemetry_origin'
       ]
     });
-    if (!hits.length) return res.status(404).json({ error: 'Test run not found' });
     const tests = hits.map((hit) => ({ id: hit._id, ...hit._source }));
-    const runIds = [...new Set(tests.map((test) => test.run_id).filter(Boolean))];
-    const findings = await productBugFindings({}, { runIds });
+    const suiteRun = await suiteRunDetail(suite, invocationId, osSearch, tests.length > 0);
+    if (!tests.length && suiteRun.suiteRun !== true) return res.status(404).json({ error: 'Test run not found' });
+    // Naming mismatch: RCA run_id is the execution invocation_id.
+    // Execution run_id is obsolete legacy ETL data and is never this join key.
+    const findings = await productBugFindings({}, { invocationIds: [invocationId] });
     const passed = tests.filter((test) => test.verdict === 'PASS').length;
     const failed = tests.filter((test) => test.verdict === 'FAIL').length;
     const errors = tests.filter((test) => test.verdict === 'ERROR').length;
-    const latest = tests[0];
+    const latest = tests[0] || {};
     res.json({
       suite,
       invocationId,
+      ...suiteRun,
       timestamp: latest.timestamp || null,
       rhoaiVersion: latest.rhoai_version || null,
       rhodsOperatorDigest: latest.rhods_operator_digest || null,
@@ -577,10 +928,7 @@ module.exports = function registerRoutes(router, context) {
     };
     const bugsBody = {
       size: 0,
-      query: addFilter(
-        addFilter(await rootCauseQuery(req.query), { term: { category: 'PRODUCT_BUG' } }),
-        { exists: { field: 'bug_key' } }
-      ),
+      query: visibleJiraIssues(await rootCauseQuery(req.query)),
       aggs: {
         total: { value_count: { field: 'root_cause_id' } },
         opened: { filter: { term: { opened: true } } },
@@ -681,7 +1029,7 @@ module.exports = function registerRoutes(router, context) {
     };
     const bugsBody = {
       size: 0,
-      query: rootCauseFilter,
+      query: visibleJiraIssues(rootCauseFilter),
       aggs: {
         by_category: { terms: { field: 'category', size: 20 } },
         by_action: { terms: { field: 'action', size: 20 } },
@@ -692,7 +1040,7 @@ module.exports = function registerRoutes(router, context) {
       query: runFilters(req.query),
       sort: [{ timestamp: 'desc' }, { execution_id: 'asc' }],
       _source: [
-        'execution_id', 'run_id', 'workflow', 'workflow_label', 'rhoai_version',
+        'execution_id', 'invocation_id', 'workflow', 'workflow_label', 'rhoai_version',
         'timestamp', 'verdict', 'tasks_passed', 'tasks_failed', 'duration_s', 'cost_usd',
         'telemetry_origin'
       ]
@@ -702,14 +1050,16 @@ module.exports = function registerRoutes(router, context) {
       osSearch(BUGS_INDEX, bugsBody),
       searchAll(RUNS_INDEX, dashboardTestsBody)
     ]);
-    const dashboardRunIds = [...new Set(dashboardTestHits.map((hit) => hit._source?.run_id).filter(Boolean))];
+    // Naming mismatch: RCA run_id joins to execution invocation_id.
+    // Execution run_id is obsolete legacy ETL data and is never this join key.
+    const dashboardInvocationIds = [...new Set(dashboardTestHits.map((hit) => hit._source?.invocation_id).filter(Boolean))];
     const dashboardWorkflows = [...new Set(dashboardTestHits.map((hit) => hit._source?.workflow).filter(Boolean))];
     const productBugs = await productBugFindings(req.query, {
-      runIds: dashboardRunIds,
+      invocationIds: dashboardInvocationIds,
       // A workflow name alone spans many test runs and would attach
       // historical bugs to the selected run. Only use it to narrow an exact
-      // run_id correlation; without a run_id there is no safe RCA linkage.
-      workflows: dashboardRunIds.length ? dashboardWorkflows : []
+      // invocation correlation; without invocation_id there is no safe link.
+      workflows: dashboardInvocationIds.length ? dashboardWorkflows : []
     });
     const a = runsR.aggregations || {};
     const b = bugsR.aggregations || {};
@@ -787,7 +1137,7 @@ module.exports = function registerRoutes(router, context) {
       sort: [{ [sortBy]: { order: sortDir, missing: '_last' } }, { execution_id: 'asc' }],
       ...(searchAfter ? { search_after: searchAfter } : {}),
       _source: [
-        'schema_version', 'identity_version', 'execution_id', 'invocation_id', 'run_id',
+        'schema_version', 'identity_version', 'execution_id', 'invocation_id',
         'workflow', 'workflow_label', 'rhoai_version',
         'verdict', 'tasks_total', 'tasks_passed', 'tasks_failed',
         'cost_usd', 'infra_cost_usd', 'duration_s', 'num_turns', 'model',
@@ -798,8 +1148,10 @@ module.exports = function registerRoutes(router, context) {
     const hits = r.hits?.hits || [];
     const pageHits = hits.slice(0, size);
     const runs = pageHits.map((h) => ({ id: h._id, ...h._source }));
+    // Naming mismatch: RCA run_id stores execution invocation_id.
+    // Execution run_id is obsolete legacy ETL data and is never this join key.
     const productBugs = await productBugFindings(req.query, {
-      runIds: [...new Set(runs.map((run) => run.run_id).filter(Boolean))],
+      invocationIds: [...new Set(runs.map((run) => run.invocation_id).filter(Boolean))],
       workflows: [...new Set(runs.map((run) => run.workflow).filter(Boolean))]
     });
     res.json({
@@ -839,15 +1191,17 @@ module.exports = function registerRoutes(router, context) {
     const tasks = taskHits.map((taskHit) => ({ id: taskHit._id, ...taskHit._source }));
 
     let bugs = [];
-    if (run.run_id) {
+    if (run.invocation_id) {
       const bugHits = await searchAll(BUGS_INDEX, {
-        query: { bool: { filter: [
-          { term: { run_id: run.run_id } },
+        query: withoutHiddenIssues({ bool: { filter: [
+          // Naming mismatch: RCA run_id matches execution invocation_id.
+          // Execution run_id is obsolete legacy ETL data and is never this join key.
+          { term: { run_id: run.invocation_id } },
           ...(run.workflow ? [{ bool: { should: [
             { term: { workflow: run.workflow } },
             { term: { impacted_workflows: run.workflow } }
           ], minimum_should_match: 1 } }] : [])
-        ] } },
+        ] } }),
         sort: [{ timestamp: 'desc' }, { root_cause_id: 'asc' }]
       });
       bugs = bugHits.map((h) => ({ id: h._id, ...h._source }));
@@ -857,12 +1211,44 @@ module.exports = function registerRoutes(router, context) {
 
   /**
    * @openapi
-   * /api/modules/workflow-validation/bugs:
+   * /api/modules/workflow-validation/bugs/open-priority:
    *   get:
-   *     summary: Paginated bug list with KPIs and breakdowns (respects filters)
+   *     summary: Open Blocker and Critical Jira bugs linked to the selected workflow executions
    *     tags: [Workflow Validation]
    *     parameters:
-   *       - { in: query, name: version, schema: { type: string } }
+   *       - { in: query, name: version, schema: { type: string }, description: Match the version on linked workflow executions. }
+   *       - { in: query, name: testSuite, schema: { type: string } }
+   *       - { in: query, name: invocationId, schema: { type: string } }
+   *       - { in: query, name: workflow, schema: { type: string } }
+   *       - { in: query, name: q, schema: { type: string } }
+   *       - { in: query, name: dateFrom, schema: { type: string } }
+   *       - { in: query, name: dateTo, schema: { type: string } }
+   *       - { in: query, name: refresh, schema: { type: boolean, default: false }, description: Bypass the Jira metadata cache }
+   *     responses:
+   *       200: { description: Unique open priority bugs and their count. Incomplete counts reflect verified records and can be null. }
+   *       502: { description: OpenSearch search failed or returned incomplete results }
+   *       503: { description: OpenSearch unavailable }
+   */
+  router.get('/bugs/open-priority', requireAuth, safe(async function (req, res) {
+    const q = req.query;
+    const isClosed = () => Boolean(res.destroyed);
+    const summary = await readOpenPriorityBugs(osSearch, {
+      findingQuery: visibleJiraIssues(bugFilters({ ...q, version: '', testSuite: '' })),
+      executionQuery: runFilters({ ...q, q: '' }),
+      lookup: enrichBugTickets.lookupPriorityIssues,
+      refresh: q.refresh === 'true', isClosed
+    });
+    if (!isClosed()) res.json(summary);
+  }));
+
+  /**
+   * @openapi
+   * /api/modules/workflow-validation/bugs:
+   *   get:
+   *     summary: Paginated Jira-linked issue list, excluding environment, credential, precondition, and automation findings
+   *     tags: [Workflow Validation]
+   *     parameters:
+   *       - { in: query, name: version, schema: { type: string }, description: Match the version on linked workflow executions. }
    *       - { in: query, name: testSuite, schema: { type: string } }
    *       - { in: query, name: invocationId, schema: { type: string } }
    *       - { in: query, name: category, schema: { type: string } }
@@ -871,49 +1257,82 @@ module.exports = function registerRoutes(router, context) {
    *       - { in: query, name: q, schema: { type: string }, description: Failure summary text }
    *       - { in: query, name: dateFrom, schema: { type: string, format: date } }
    *       - { in: query, name: dateTo, schema: { type: string, format: date } }
-   *       - { in: query, name: cursor, schema: { type: string }, description: Opaque search-after cursor }
+   *       - { in: query, name: distinct, schema: { type: boolean, default: false }, description: Group by Jira key and return the latest matching occurrence per issue }
+   *       - { in: query, name: cursor, schema: { type: string }, description: Opaque pagination cursor for the selected mode }
    *       - { in: query, name: size, schema: { type: integer, default: 50 } }
    *     responses:
-   *       200: { description: Bugs page with KPIs }
+   *       200: { description: Jira issues or occurrences with KPIs and the linked execution version when available. }
    */
   router.get('/bugs', requireAuth, safe(async function (req, res) {
     const size = paginationSize(req.query.size, 50);
-    const searchAfter = decodeCursor(req.query.cursor);
-    const query = await rootCauseQuery(req.query);
+    const distinct = req.query.distinct === 'true';
+    const cursor = decodeCursor(req.query.cursor);
+    if (distinct && cursor && (cursor.length !== 1 || typeof cursor[0] !== 'string')) {
+      const err = new Error('Invalid pagination cursor');
+      err.code = 'BAD_REQUEST';
+      throw err;
+    }
+    const query = visibleJiraIssues(await jiraIssueQuery(req.query));
     const body = {
-      size: size + 1,
+      size: distinct ? 0 : size + 1,
       track_total_hits: true,
       query,
-      sort: [{ timestamp: 'desc' }, { root_cause_id: 'asc' }],
-      ...(searchAfter ? { search_after: searchAfter } : {}),
+      ...(!distinct ? {
+        sort: [{ timestamp: 'desc' }, { root_cause_id: 'asc' }],
+        ...(cursor ? { search_after: cursor } : {})
+      } : {}),
       aggs: {
         total: { value_count: { field: 'root_cause_id' } },
         opened: { filter: { term: { opened: true } } },
-        distinct_jira: { cardinality: { field: 'bug_key' } },
+        distinct_jira: { cardinality: { field: 'bug_key', precision_threshold: 40000 } },
         by_category: { terms: { field: 'category', size: 20 } },
-        by_action: { terms: { field: 'action', size: 20 } }
+        by_action: { terms: { field: 'action', size: 20 } },
+        ...(distinct ? { issues: {
+          composite: {
+            size,
+            sources: [{ jiraKey: { terms: { field: 'bug_key' } } }],
+            ...(cursor ? { after: { jiraKey: cursor[0] } } : {})
+          },
+          aggs: { latest: { top_hits: {
+            size: 1,
+            sort: [{ timestamp: 'desc' }, { root_cause_id: 'asc' }]
+          } } }
+        } } : {})
       }
     };
     const r = await osSearch(BUGS_INDEX, body);
     const a = r.aggregations || {};
-    const hits = r.hits?.hits || [];
-    const pageHits = hits.slice(0, size);
+    const hits = distinct
+      ? bucketList(a.issues).map((bucket) => ({
+        ...bucket.latest?.hits?.hits?.[0],
+        occurrenceCount: bucket.doc_count
+      })).filter((hit) => hit._id)
+      : (r.hits?.hits || []);
+    const pageHits = distinct ? hits : hits.slice(0, size);
     const occurrenceRunIds = [...new Set(pageHits.map((hit) => hit._source?.run_id).filter(Boolean))];
+    // Naming mismatch: RCA run_id is looked up as execution invocation_id.
+    // Execution run_id is obsolete legacy ETL data and is never this join key.
     const linkedExecutions = occurrenceRunIds.length ? await searchAll(RUNS_INDEX, {
-      query: { terms: { run_id: occurrenceRunIds } },
+      query: req.query.version
+        ? addFilter(runFilters({ version: req.query.version }), { terms: { invocation_id: occurrenceRunIds } })
+        : { terms: { invocation_id: occurrenceRunIds } },
       sort: [{ timestamp: 'desc' }, { execution_id: 'asc' }],
-      _source: ['execution_id', 'run_id', 'workflow']
+      _source: ['execution_id', 'invocation_id', 'workflow', 'rhoai_version']
     }) : [];
     const executionByOccurrence = new Map();
     for (const execution of linkedExecutions) {
       const source = execution._source || {};
-      const key = `${source.run_id || ''}\u0000${source.workflow || ''}`;
-      if (!executionByOccurrence.has(key)) executionByOccurrence.set(key, source.execution_id || execution._id);
+      const key = `${source.invocation_id || ''}\u0000${source.workflow || ''}`;
+      if (!executionByOccurrence.has(key)) executionByOccurrence.set(key, {
+        execution_id: source.execution_id || execution._id, execution_rhoai_version: source.rhoai_version
+      });
     }
     res.json({
-      total: r.hits?.total?.value || 0,
+      total: distinct ? (a.distinct_jira?.value || 0) : (r.hits?.total?.value || 0),
       size,
-      nextCursor: hits.length > size ? encodeCursor(pageHits.at(-1)?.sort) : null,
+      nextCursor: distinct
+        ? encodeCursor(a.issues?.after_key ? [a.issues.after_key.jiraKey] : null)
+        : (hits.length > size ? encodeCursor(pageHits.at(-1)?.sort) : null),
       kpis: {
         total: a.total?.value || 0,
         opened: a.opened?.doc_count || 0,
@@ -924,10 +1343,11 @@ module.exports = function registerRoutes(router, context) {
       bugs: pageHits.map((h) => {
         const bug = h._source || {};
         const candidateWorkflows = [bug.workflow, ...(bug.impacted_workflows || [])].filter(Boolean);
-        const executionId = candidateWorkflows
+        const execution = candidateWorkflows
           .map((workflow) => executionByOccurrence.get(`${bug.run_id || ''}\u0000${workflow}`))
           .find(Boolean);
-        return { id: h._id, ...bug, ...(executionId ? { execution_id: executionId } : {}) };
+        return { id: h._id, ...bug, ...(distinct ? { occurrenceCount: h.occurrenceCount } : {}),
+          ...(execution?.execution_id ? execution : {}) };
       })
     });
   }));
@@ -940,6 +1360,7 @@ module.exports = function registerRoutes(router, context) {
    *     tags: [Workflow Validation]
    *     parameters:
    *       - { in: query, name: version, schema: { type: string } }
+   *       - { in: query, name: testSuite, schema: { type: string } }
    *       - { in: query, name: verdict, schema: { type: string } }
    *       - { in: query, name: q, schema: { type: string }, description: Partial workflow name }
    *       - { in: query, name: dateFrom, schema: { type: string, format: date } }
@@ -1042,7 +1463,7 @@ module.exports = function registerRoutes(router, context) {
       query: runFilters({ ...req.query, workflow, q: '', verdict: '' }),
       sort: [{ timestamp: 'asc' }, { execution_id: 'asc' }],
       _source: [
-        'execution_id', 'run_id', 'rhoai_version', 'verdict', 'timestamp',
+        'execution_id', 'invocation_id', 'rhoai_version', 'verdict', 'timestamp',
         'duration_s', 'tasks_total', 'tasks_passed', 'tasks_failed',
         'cost_usd', 'model', 'cluster_name', 'classification', 'confidence', 'workflow', 'workflow_label',
         'telemetry_origin'
@@ -1051,19 +1472,21 @@ module.exports = function registerRoutes(router, context) {
     const runs = runHits.map((h) => ({ id: h._id, ...h._source }));
 
     let bugs = [];
-    const runIds = [...new Set(runs.map((r) => r.run_id).filter(Boolean))];
-    if (runIds.length) {
+    // Naming mismatch: RCA run_id joins to execution invocation_id.
+    // Execution run_id is obsolete legacy ETL data and is never this join key.
+    const invocationIds = [...new Set(runs.map((r) => r.invocation_id).filter(Boolean))];
+    if (invocationIds.length) {
       const bugHits = await searchAll(BUGS_INDEX, {
-        query: {
+        query: withoutHiddenIssues({
           bool: {
-            filter: [{ terms: { run_id: runIds } }],
+            filter: [{ terms: { run_id: invocationIds } }],
             should: [
               { term: { workflow } },
               { term: { impacted_workflows: workflow } }
             ],
             minimum_should_match: 1
           }
-        },
+        }),
         sort: [{ timestamp: 'desc' }, { root_cause_id: 'asc' }]
       });
       bugs = bugHits.map((h) => ({ id: h._id, ...h._source }));
@@ -1168,13 +1591,12 @@ module.exports = function registerRoutes(router, context) {
                 passed: { filter: { term: { passed: true } } },
                 failed: { filter: { term: { verdict: 'FAIL' } } },
                 errors: { filter: { term: { verdict: 'ERROR' } } },
-                run_ids: { terms: { field: 'run_id', size: 1000 } },
                 latest: {
                   top_hits: {
                     size: 1,
                     sort: [{ timestamp: 'desc' }, { execution_id: 'asc' }],
                     _source: [
-                      'execution_id', 'run_id', 'workflow', 'workflow_label', 'rhoai_version',
+                      'execution_id', 'invocation_id', 'workflow', 'workflow_label', 'rhoai_version',
                       'verdict', 'timestamp', 'tasks_passed', 'tasks_failed', 'telemetry_origin'
                     ]
                   }
@@ -1200,7 +1622,6 @@ module.exports = function registerRoutes(router, context) {
             errors,
             unknown: bucket.doc_count - knownOutcomes,
             passRate: knownOutcomes ? passed / knownOutcomes : null,
-            runIds: bucketList(bucket.run_ids).map((run) => run.key),
             latest: { id: hit._id, ...hit._source }
             });
           }
@@ -1216,15 +1637,15 @@ module.exports = function registerRoutes(router, context) {
     const workflows = [...new Set([...mapA.keys(), ...mapB.keys()])].sort();
     const [baselineProductBugs, targetProductBugs] = await Promise.all([
       productBugFindings({}, {
-        // RCA documents use the invocation ID as run_id even when the
-        // execution documents omit run_id. Always include the exact selected
-        // invocation so a comparison cannot fall back to historical matches
-        // based only on a shared workflow name.
-        runIds: [...new Set([baselineInvocation, ...baselineRows.flatMap((row) => row.runIds)])],
+        // Naming mismatch: RCA run_id is the selected execution invocation_id.
+        // Execution run_id is obsolete legacy ETL data and is never this join key.
+        invocationIds: [baselineInvocation],
         workflows: [...mapA.keys()]
       }),
       productBugFindings({}, {
-        runIds: [...new Set([targetInvocation, ...targetRows.flatMap((row) => row.runIds)])],
+        // Naming mismatch: RCA run_id is the selected execution invocation_id.
+        // Execution run_id is obsolete legacy ETL data and is never this join key.
+        invocationIds: [targetInvocation],
         workflows: [...mapB.keys()]
       })
     ]);

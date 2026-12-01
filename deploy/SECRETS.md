@@ -1,6 +1,9 @@
 # Secrets Reference
 
-All secrets used by Org Pulse, organized by platform group and module. No structural deployment changes are needed — existing OpenShift Secret objects and `.env` files continue to work.
+All secrets used by Org Pulse, organized by platform group and module. Existing
+OpenShift Secret objects and `.env` files continue to work, but a Secret key only
+reaches a container when the deployment wiring injects it — see the ai-catalyst
+section for a key this repo wires through the environment overlay.
 
 ## Platform Secret Groups
 
@@ -78,6 +81,38 @@ Dynamic secrets: `GITLAB_*_TOKEN` — per-instance GitLab tokens configured via 
 | `PRODUCT_PAGES_TOKEN` | No | auth (exclusive) | Personal token fallback for local dev |
 | `FEATURE_TRAFFIC_GITLAB_TOKEN` | No | | GitLab PAT for CI artifact fetching |
 | `SMARTSHEET_API_TOKEN` | No | | SmartSheet API token for release discovery |
+
+### ai-catalyst
+
+| Env Var | Required | Description |
+|---------|----------|-------------|
+| `POC_EXPLORER_FEED_URL` | No | Base URL for the POC Explorer board/run feeds (defaults to `https://pocexplorer.redhataicatalyst.com`) |
+| `POC_EXPLORER_FEED_TOKEN` | Yes | Bearer token for all POC Explorer feed endpoints (minted by the POC Explorer operators) |
+| `POC_EXPLORER_SHOWCASE_FEED_URL` | No | Base URL for the POC Explorer showcase feed (defaults to `https://showcase.redhataicatalyst.com`) |
+
+Non-secret flag: `POC_EXPLORER_ALLOW_LOOPBACK=1` (plain environment variable for
+local development and integration stubs) permits loopback feed URLs; fail-closed
+by default.
+
+Feed-URL overrides saved in the module settings UI only sync when their origin
+is operator-approved (`POC_EXPLORER_FEED_URL` / `POC_EXPLORER_SHOWCASE_FEED_URL`
+or the documented defaults); any other origin fails closed at save time. A base
+URL must not embed credentials or a query/fragment.
+
+Feed requests use the deployment's `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`
+(the production backend's ArgoCD-injected corporate proxy), like the
+workflow-validation OpenSearch client. Loopback stubs stay direct.
+
+`POC_EXPLORER_FEED_TOKEN` is provisioned into the `team-tracker-secrets` Secret
+by the environment's GitOps/Vault administrator and is injected into the backend
+container from that Secret by the AI Engineering overlay
+(`deploy/openshift/overlays/ai-eng/backend-secrets-patch.yaml`); creating the
+Secret key alone does not expose it to the backend. The injection is
+`optional: true`, so a cluster without the key still rolls out, and the module
+stays unconfigured and fails closed until the token is present. Environments
+that do not use the AI Engineering overlay must add an equivalent
+`secretKeyRef`. The two URL secrets keep their documented defaults and need no
+injection.
 
 ### ai-impact
 

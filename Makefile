@@ -5,7 +5,7 @@ BACKEND_IMAGE ?= backend-smoke-local
 CORE_TAG ?= v$(shell node -p "require('@org-pulse/core/package.json').version")
 FRONTEND_CONTAINER := frontend-smoke-local
 BACKEND_CONTAINER := backend-smoke-local
-PLAYWRIGHT_IMAGE := quay.io/browser/playwright-chromium:playwright-1.60.0
+PLAYWRIGHT_IMAGE := quay.io/browser/playwright-chromium:playwright-1.65.0
 BACKEND_PORT := 3001
 FRONTEND_PORT := 8080
 WORKSPACE := /workspace
@@ -146,6 +146,7 @@ test-module: ## Run integration tests for a module (MODULE=<name>)
 	# Run integration tests filtered by module tag
 	@echo "Running Playwright tests tagged with @$(MODULE)..."
 	$(CONTAINER_RUNTIME) run $(CONTAINER_FLAGS) $(COMMON_ENV) \
+		-e CI=true \
 		$(PLAYWRIGHT_IMAGE) \
 		bash -c "$(SETUP_CMD) && npx playwright test --grep @$(MODULE)" || \
 		(EXIT_CODE=$$?; $(MAKE) clean-integration-test; exit $$EXIT_CODE)

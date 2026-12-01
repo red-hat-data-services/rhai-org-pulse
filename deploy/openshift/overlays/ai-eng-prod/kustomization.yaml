@@ -12,14 +12,17 @@ configMapGenerator:
   - API_PUBLIC_URL=https://api-team-tracker.apps.int.spoke.prod.us-west-2.aws.paas.redhat.com
   - AUTH_EMAIL_DOMAIN=cluster.local
   - GOOGLE_OAUTH_CALLBACK_URL=https://team-tracker.apps.int.spoke.prod.us-west-2.aws.paas.redhat.com/api/modules/customer-insights/auth/google/callback
+  - WORKFLOW_VALIDATION_OPENSEARCH_URL=https://search-workflow-validation-prod-7ceovjjyz762jeayr44zues3ie.us-east-1.es.amazonaws.com
   name: team-tracker-config
 
 patches:
 - path: route-patch.yaml
 - path: api-route-patch.yaml
+- path: backend-memory-patch.yaml
+- path: chatbot-disable-patch.yaml
 
 images:
 - name: quay.io/org-pulse/team-tracker-backend
-  newTag: e12f52ac17f0b1d1b55fe15de0c6e17e67dc4096
+  newTag: 82cf52c625486af04f7a700ca495f21c715ba23c
 - name: quay.io/org-pulse/team-tracker-frontend
-  newTag: e12f52ac17f0b1d1b55fe15de0c6e17e67dc4096
+  newTag: 28e5da271aeca4d71cafaad961be849b3c1ee89d

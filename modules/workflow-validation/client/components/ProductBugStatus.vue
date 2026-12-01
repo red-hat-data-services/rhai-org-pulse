@@ -1,8 +1,8 @@
 <template>
   <div class="space-y-1 text-xs">
-    <template v-if="productBugs.length">
-      <template v-for="issue in productBugs" :key="issue.id">
-        <span :title="productBugTooltip(issue)" class="block font-semibold text-gray-600 dark:text-gray-300">
+    <template v-if="visibleIssues.length">
+      <template v-for="issue in visibleIssues" :key="issue.id">
+        <span :title="issueTooltip(issue)" class="block font-semibold text-gray-600 dark:text-gray-300">
           <a
             v-if="safeExternalUrl(issue.jira_url)"
             :href="safeExternalUrl(issue.jira_url)"
@@ -12,53 +12,59 @@
             @click.stop
           >{{ issue.bug_key }}</a>
           <span v-else class="border-b border-dotted border-gray-400 cursor-help">{{ issue.bug_key }}</span>
-          <span> — {{ productBugDescription(issue) }}</span>
+          <span> — {{ issueDescription(issue) }}</span>
         </span>
       </template>
     </template>
     <span
       v-else
+      role="img"
       tabindex="0"
+      :aria-label="neutralTooltip"
       :title="emptyTooltip"
       class="inline-block text-gray-500 dark:text-gray-400 border-b border-dotted border-gray-400 cursor-help"
-    >{{ emptyMessage }}</span>
+    >{{ neutralMessage }}</span>
   </div>
 </template>
 
 <script setup>
 import { computed } from 'vue'
 import { safeExternalUrl } from '../utils/external-url'
-import { isVisibleProductBug } from '../utils/product-bugs'
+import { isVisibleJiraIssue } from '../utils/product-bugs'
 
 const props = defineProps({
   findings: { type: Array, default: () => [] },
   verdict: { type: String, default: '' },
-  neutralMessage: { type: String, default: 'No product bugs observed in the filtered executions.' },
-  neutralTooltip: { type: String, default: 'No product bug was observed for this test in the selected version and date range.' }
+  neutralMessage: { type: String, default: '—' },
+  neutralTooltip: { type: String, default: 'No Jira-linked issue recorded.' }
 })
 
-const productBugs = computed(() => props.findings.filter(isVisibleProductBug))
+const visibleIssues = computed(() => props.findings.filter(isVisibleJiraIssue))
 const unsuccessful = computed(() => ['FAIL', 'ERROR'].includes(String(props.verdict).toUpperCase()))
-const emptyMessage = computed(() => unsuccessful.value
-  ? 'Environmental failure detected. No product bug detected.'
-  : props.neutralMessage)
 const emptyTooltip = computed(() => unsuccessful.value
-  ? 'The test failed or was terminated due to a problem in the test execution environment. No product bug was observed.'
+  ? 'The test failed or was terminated without a Jira-linked issue recorded.'
   : props.neutralTooltip)
 
-function productBugDescription(issue) {
-  if (issue.action === 'EXISTING' || issue.action === 'MATCH') return 'Pre-existing product bug detected.'
-  if (issue.action === 'FILED' || issue.opened) return 'New product bug opened.'
-  return 'Product bug detected.'
+function issueName(issue) {
+  if (issue.category === 'UX_DEFECT') return 'UX defect'
+  if (issue.category === 'PRODUCT_BUG') return 'product bug'
+  if (issue.category === 'FEATURE_REQUEST' || issue.category === 'RFE') return 'feature request'
+  if (issue.category === 'SPEC_DEFECT') return 'test specification defect'
+  return 'Jira issue'
 }
 
-function productBugTooltip(issue) {
-  if (issue.action === 'EXISTING') {
-    return 'The test failed after encountering an already reported bug. No new issue was opened, but a new occurrence was logged and the issue was updated.'
-  }
+function issueDescription(issue) {
+  const name = issueName(issue)
+  if (issue.action === 'EXISTING' || issue.action === 'MATCH') return `Pre-existing ${name} detected.`
+  if (issue.action === 'FILED' || issue.opened) return `New ${name} opened.`
+  return `${name[0].toUpperCase()}${name.slice(1)} detected.`
+}
+
+function issueTooltip(issue) {
+  if (issue.action === 'EXISTING' || issue.action === 'MATCH') return `The test encountered an already reported ${issueName(issue)}. No new issue was opened.`
   if (issue.action === 'FILED' || issue.opened) {
-    return `A new product bug was detected. ${issue.bug_key} has been opened.`
+    return `A new ${issueName(issue)} was detected. ${issue.bug_key} has been opened.`
   }
-  return 'A product bug was detected, but its issue-handling status is unavailable.'
+  return `A ${issueName(issue)} was detected, but its issue-handling status is unavailable.`
 }
 </script>

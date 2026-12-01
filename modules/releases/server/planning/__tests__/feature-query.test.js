@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const {
   fetchFeatures,
@@ -6,7 +6,8 @@ const {
   normalizeIssue,
   enrichChildEpicCounts,
   JQL,
-  QUERY_FIELDS
+  QUERY_FIELDS,
+  _resetFeatureCacheForTests
 } = require('../feature-query')
 const { CUSTOM_FIELDS } = require('../../hygiene/jira-fetch')
 
@@ -64,6 +65,11 @@ describe('feature-query', function() {
       expect(QUERY_FIELDS).toContain('project')
     })
 
+    it('includes parent and Epic Link so outcome linkage does not depend on the candidates cache', function() {
+      expect(QUERY_FIELDS).toContain('parent')
+      expect(QUERY_FIELDS).toContain('customfield_10014')
+    })
+
     it('omits description to keep the Features List request path light', function() {
       expect(QUERY_FIELDS).not.toContain('description')
     })
@@ -101,6 +107,27 @@ describe('feature-query', function() {
     it('handles null assignee', function() {
       var result = normalizeIssue({ key: 'RHAISTRAT-4', fields: { assignee: null } })
       expect(result.assignee).toBeNull()
+    })
+
+    it('extracts parentKey from the standard parent field', function() {
+      var result = normalizeIssue({
+        key: 'RHAISTRAT-2117',
+        fields: { parent: { key: 'RHAISTRAT-1339' } }
+      })
+      expect(result.parentKey).toBe('RHAISTRAT-1339')
+    })
+
+    it('falls back to Epic Link when parent field is absent', function() {
+      var result = normalizeIssue({
+        key: 'RHAISTRAT-2118',
+        fields: { customfield_10014: 'RHAISTRAT-1339' }
+      })
+      expect(result.parentKey).toBe('RHAISTRAT-1339')
+    })
+
+    it('sets parentKey to null when neither parent nor Epic Link is present', function() {
+      var result = normalizeIssue({ key: 'RHAISTRAT-2119', fields: {} })
+      expect(result.parentKey).toBeNull()
     })
 
     it('extracts component names from objects', function() {
@@ -358,6 +385,10 @@ describe('feature-query', function() {
   })
 
   describe('fetchFeaturesWithTimeout', function() {
+    beforeEach(function() {
+      _resetFeatureCacheForTests()
+    })
+
     it('returns null when jiraClient is missing', async function() {
       expect(await fetchFeaturesWithTimeout(null)).toBeNull()
     })
@@ -369,6 +400,16 @@ describe('feature-query', function() {
       var result = await fetchFeaturesWithTimeout(client, 5000)
       expect(result).toBeInstanceOf(Map)
       expect(result.get('RHAISTRAT-1').summary).toBe('Fast')
+    })
+
+    it('shares a cached result across callers so two tabs do not race independent live fetches', async function() {
+      var client = mockJiraClient([
+        { key: 'RHAISTRAT-1', fields: { summary: 'Fast' } }
+      ])
+      var first = await fetchFeaturesWithTimeout(client, 5000)
+      var second = await fetchFeaturesWithTimeout(client, 5000)
+      expect(second).toBe(first)
+      expect(client.fetchAllJqlResults).toHaveBeenCalledTimes(1)
     })
 
     it('returns null when the live fetch exceeds the timeout', async function() {
