@@ -82,6 +82,23 @@ function saveApprovals() {
 }
 
 export function useFeatureScheduling() {
+  // Filter out archived versions (3.6 and earlier) and other non-release markers.
+  // Only show: 3.7+, unreleased versions, and future versions.
+  function isUnreleasedVersion(versionStr) {
+    if (!versionStr || typeof versionStr !== 'string') return false
+    const v = versionStr.trim()
+    if (!v) return false
+    if (v.toLowerCase() === 'unreleased') return true
+    if (/\s\s+/.test(versionStr)) return false
+    const match = v.match(/^(\d+)\.(\d+)/)
+    if (!match) return true
+    const major = parseInt(match[1], 10)
+    const minor = parseInt(match[2], 10)
+    if (major < 3) return false
+    if (major === 3 && minor < 7) return false
+    return true
+  }
+
   async function loadFeatures() {
     loading.value = true
     error.value = null
@@ -172,6 +189,7 @@ export function useFeatureScheduling() {
   // Dropdown options for the filter bar, derived from the current dataset.
   const filterMeta = computed(() => {
     const versions = new Set()
+    const versionsNormalized = new Set()
     const teams = new Set()
     const components = new Set()
     const priorities = new Set()
@@ -180,12 +198,15 @@ export function useFeatureScheduling() {
     const assignees = new Set()
     scheduledRows.value.forEach(r => {
       const tv = (r['Target Versions'] || '').trim()
-      // Filter: only include "Unreleased" or future releases (not archived/released versions)
-      // Heuristic: exclude versions that look like past releases (3.6, 3.5, etc.)
-      // Keep only: Unreleased, future versions (3.8+), EA/GA labels without archive indicators
-      if (tv && isUnreleasedVersion(tv)) versions.add(tv)
+      if (tv && isUnreleasedVersion(tv) && !versionsNormalized.has(tv.toLowerCase())) {
+        versions.add(tv)
+        versionsNormalized.add(tv.toLowerCase())
+      }
       const fv = (r['Fix Version'] || '').trim()
-      if (fv && isUnreleasedVersion(fv)) versions.add(fv)
+      if (fv && isUnreleasedVersion(fv) && !versionsNormalized.has(fv.toLowerCase())) {
+        versions.add(fv)
+        versionsNormalized.add(fv.toLowerCase())
+      }
       ;(r['Team'] || '').split(';').map(s => s.trim()).filter(Boolean).forEach(t => teams.add(t))
       ;(r['Components'] || '').split(';').map(s => s.trim()).filter(Boolean).forEach(c => components.add(c))
       if (r['Priority']) priorities.add(r['Priority'])
@@ -203,23 +224,6 @@ export function useFeatureScheduling() {
       assignees: [...assignees].sort()
     }
   })
-
-  // Filter out archived/released versions. Keep only "Unreleased" and active/future versions.
-  // Heuristic: 3.8+ are future, 3.7 EA1+ are in-progress, exclude 3.6 and older (released/archived).
-  // This prevents archived releases from cluttering the release filter dropdown.
-  function isUnreleasedVersion(version) {
-    if (!version) return false
-    const v = version.toLowerCase()
-    // Explicitly include Unreleased marker
-    if (v.includes('unreleased')) return true
-    // Exclude past/released versions
-    if (v.includes('3.6')) return false  // 3.6 is released (all variants: EA2, GA, etc.)
-    if (v.includes('3.5')) return false  // 3.5 is released
-    if (v.includes('3.4')) return false  // 3.4 is released
-    if (v.includes('3.3')) return false  // 3.3 is released
-    // Keep 3.7+, 3.8+, and anything unrecognized (might be future versions)
-    return true
-  }
 
   // Executive tab summary -- unlike placementCounts above, this honors the shared
   // filter bar (index.html lines 4364-4366, Nov 3 fix: "previously this always
