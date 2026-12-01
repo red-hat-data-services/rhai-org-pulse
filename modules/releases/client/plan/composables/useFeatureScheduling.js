@@ -198,12 +198,12 @@ export function useFeatureScheduling() {
     const assignees = new Set()
     scheduledRows.value.forEach(r => {
       const tv = (r['Target Versions'] || '').trim()
-      if (tv && !versionsNormalized.has(tv.toLowerCase())) {
+      if (tv && isUnreleasedVersion(tv) && !versionsNormalized.has(tv.toLowerCase())) {
         versions.add(tv)
         versionsNormalized.add(tv.toLowerCase())
       }
       const fv = (r['Fix Version'] || '').trim()
-      if (fv && !versionsNormalized.has(fv.toLowerCase())) {
+      if (fv && isUnreleasedVersion(fv) && !versionsNormalized.has(fv.toLowerCase())) {
         versions.add(fv)
         versionsNormalized.add(fv.toLowerCase())
       }
