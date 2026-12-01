@@ -499,22 +499,23 @@ function extractRubricData(feature) {
 }
 
 function computeFPDoRReadiness(feature) {
+  // Map each MANDATORY_ITEM to its evaluator function and the name the evaluator returns
   var evaluatorMap = {
-    'Target Version': evalTargetVersion,
-    'Feature Human Signoff': evalFeatureHumanSignOff,
-    'Components': evalComponents,
-    'PM': evalPm,
-    'Assignee': evalDeliveryOwner,
-    'Release Type': evalReleaseType,
-    'Product Documentation Required': evalDocsImpact
+    'Target Version': { fn: evalTargetVersion, returnedName: 'Target Version' },
+    'Feature Human Signoff': { fn: evalFeatureHumanSignOff, returnedName: 'Feature human sign-off' },
+    'Components': { fn: evalComponents, returnedName: 'Components' },
+    'PM': { fn: evalPm, returnedName: 'PM' },
+    'Assignee': { fn: evalDeliveryOwner, returnedName: 'Delivery Owner' },
+    'Release Type': { fn: evalReleaseType, returnedName: 'Release Type' },
+    'Product Documentation Required': { fn: evalDocsImpact, returnedName: 'Docs impact' }
   }
 
   var items = []
   for (var i = 0; i < MANDATORY_ITEMS.length; i++) {
     var itemName = MANDATORY_ITEMS[i]
-    var evalFn = evaluatorMap[itemName]
-    if (evalFn) {
-      var evaluated = evalFn(feature)
+    var mapping = evaluatorMap[itemName]
+    if (mapping) {
+      var evaluated = mapping.fn(feature)
       evaluated.name = itemName
       evaluated.group = 'mandatory'
       items.push(evaluated)
