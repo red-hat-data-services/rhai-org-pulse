@@ -132,20 +132,10 @@ test.describe('Releases Build Health @releases', () => {
 
     await page.goto('/#/releases/reports?report=build-health');
     await expect(page.getByRole('button', { name: 'ODH nightly', exact: true })).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByRole('group', { name: 'Downstream product versions' })).toHaveCount(0);
-    await expect(page.getByRole('region', { name: 'ODH nightly' })).toHaveCount(0);
-    await page.getByRole('button', { name: 'About ODH nightly' }).click();
-    await expect(page.getByRole('note')).toContainText('catches product integration issues early in the development cycle');
     await page.getByRole('tab', { name: 'Trend' }).click();
-    await expect(page.getByRole('button', { name: 'About ODH nightly' })).toBeVisible();
-
     const downstreamRequest = page.waitForRequest(request => new URL(request.url()).searchParams.get('version') === '3.6');
-    await page.getByRole('button', { name: 'Downstream product' }).click();
+    await page.getByRole('navigation', { name: 'Build health navigator' }).getByRole('button', { name: '3.6', exact: true }).click();
     await downstreamRequest;
-    await expect(page.getByRole('region', { name: 'Downstream product' })).toHaveCount(0);
-    await page.getByRole('button', { name: 'About downstream product' }).click();
-    await expect(page.getByRole('note')).toContainText('grouped by canonical RHOAI release version');
-    await expect(page.getByRole('button', { name: 'Downstream product', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByRole('button', { name: '3.6', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByRole('button', { name: '3.5', exact: true })).toHaveAttribute('aria-pressed', 'false');
 
@@ -490,6 +480,33 @@ test.describe('Releases Build Health @releases', () => {
     expect(bins.at(-1)).toMatchObject({ date: '2026-10-01', partial: true, total: 0 });
   });
 
+  test('navigates streams and selects recent builds with keyboard', async ({ page }) => {
+    const runs = buildHealthFixture.runs.map((run, index) => ({
+      ...run, run: { ...run.run, completedAt: new Date(Date.now() - (index + 1) * 60000).toISOString() }
+    }));
+    const odhReport = makeReport(runs, 'stream:odh-nightly', 14);
+    const downstreamReport = { ...odhReport, latestRun: odhReport.recentRuns[1], recentRuns: odhReport.recentRuns.slice(1) };
+    await page.route(url => url.pathname.endsWith('/build-health/versions'), route => route.fulfill({ json: { versions: [
+      { version: 'stream:odh-nightly', label: 'ODH nightly' }, { version: '3.6', label: '3.6' }
+    ] } }));
+    await page.route(url => url.pathname.endsWith('/build-health/report'), route => route.fulfill({
+      json: new URL(route.request().url()).searchParams.get('version') === '3.6' ? downstreamReport : odhReport
+    }));
+    await page.goto('/#/releases/reports?report=build-health');
+    const nav = page.getByRole('navigation', { name: 'Build health navigator' });
+    const latest = odhReport.latestRun.jenkins.buildNumber;
+    const older = odhReport.recentRuns[1].jenkins.buildNumber;
+    await expect(nav.getByRole('button', { name: new RegExp(`Build #${latest}.*Latest`) })).toHaveAttribute('aria-pressed', 'true');
+    const olderButton = nav.getByRole('button', { name: new RegExp(`Build #${older}`) });
+    await olderButton.focus();
+    await page.keyboard.press('Enter');
+    await expect(olderButton).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('region', { name: 'Selected build' })).toContainText(`Build #${older}`);
+    await nav.getByRole('button', { name: '3.6', exact: true }).click();
+    await expect(nav.getByRole('button', { name: new RegExp(`Build #${older}.*Latest`) })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('region', { name: 'Selected build' })).toContainText(`Build #${older}`);
+  });
+
   test('shows every published ODH nightly build in the report', async ({ page }) => {
     const now = Date.now();
     const runs = buildHealthFixture.runs.map((run, index) => ({
@@ -510,10 +527,9 @@ test.describe('Releases Build Health @releases', () => {
     await expect(page.getByRole('note')).toContainText('Health summarizes published builds');
     await page.keyboard.press('Escape');
     await expect(page.getByRole('button', { name: 'ODH nightly', exact: true })).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByRole('button', { name: 'Downstream product' })).toBeDisabled();
     await expect(page.getByRole('group', { name: 'Downstream product versions' })).toHaveCount(0);
     await expect(page.getByRole('heading', { name: 'At least one environment is failing' })).toBeVisible();
-    await expect(page.getByText('Build #8')).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Selected build' })).toContainText('Build #8');
     await expect(page.getByText('50%', { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Open details for build #8' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Open details for build #10' })).toBeVisible();
@@ -840,7 +856,7 @@ test.describe('Releases Build Health @releases', () => {
     await page.route(url => url.pathname.endsWith('/build-health/report'), route => route.fulfill({ json: report }));
 
     await page.goto('/#/releases/reports?report=build-health');
-    const latestProductAreas = page.getByRole('region', { name: 'Latest product areas' });
+    const latestProductAreas = page.getByRole('region', { name: 'Selected build product areas' });
     await expect(latestProductAreas.getByText('Test results unavailable')).toBeVisible();
     await expect(latestProductAreas.getByText('Build #3693 did not publish passed or failed test cases, so product areas cannot be shown. This can happen when cluster or operator setup fails before the E2E tests start.')).toBeVisible();
     await latestProductAreas.getByRole('button', { name: 'Investigate build #3693' }).click();
@@ -936,7 +952,7 @@ test.describe('Releases Build Health @releases', () => {
     await expect(page.getByRole('heading', { name: 'At least one environment is failing' })).toBeVisible();
     await expect(page.getByText('ROSA · 4 failed tests · Dashboard Experience mapped to 1/4')).toBeVisible();
     await expect(page.getByRole('tab', { name: 'Investigate' })).toHaveCount(0);
-    const latestProductAreas = page.getByRole('region', { name: 'Latest product areas' });
+    const latestProductAreas = page.getByRole('region', { name: 'Selected build product areas' });
     await expect(latestProductAreas).toBeVisible();
     const latestBuild = page.locator('section[aria-labelledby="release-health-title"]');
     const recentBuilds = page.getByRole('region', { name: 'Recent builds' });
