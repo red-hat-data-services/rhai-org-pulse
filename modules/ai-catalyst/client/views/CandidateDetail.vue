@@ -25,7 +25,7 @@ async function load() {
   const month = candidateMonth.value
   if (!id) {
     candidate.value = null
-    error.value = null
+    error.value = 'This link is missing a candidate ID.'
     loading.value = false
     return
   }
@@ -139,6 +139,11 @@ function goBack() {
     <!-- Error -->
     <div v-else-if="error" class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4">
       <p class="text-sm text-red-700 dark:text-red-400">{{ error }}</p>
+      <a
+        v-if="!candidateId"
+        :href="`#/ai-catalyst/board${candidateMonth ? `?month=${encodeURIComponent(candidateMonth)}` : ''}`"
+        class="mt-2 inline-block text-sm underline"
+      >Open Monthly Board</a>
     </div>
 
     <template v-else-if="candidate">

@@ -33,6 +33,7 @@ async function loadBoards() {
 }
 
 async function loadCandidates() {
+  if (!boards.value) return
   const requestId = ++candidateRequestId
   const month = selectedMonth.value
   error.value = null

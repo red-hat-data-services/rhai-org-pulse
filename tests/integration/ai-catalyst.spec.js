@@ -46,6 +46,35 @@ for (const [path, heading] of [
     await expect(page.getByText(/No candidates (found|for this month)/)).toBeVisible();
   });
 }
+test('@ai-catalyst Board filters preserve index loading and errors', async ({ page }) => {
+  let releaseIndex;
+  const pending = new Promise(resolve => { releaseIndex = resolve; });
+  await page.route('**/api/modules/ai-catalyst/boards', async route => {
+    await pending;
+    await route.fulfill({ status: 503, json: { error: 'Board index fetch failed' } });
+  });
+  const status = page.getByRole('combobox').filter({ has: page.getByRole('option', { name: 'All statuses' }) });
+  try {
+    await page.goto('/#/ai-catalyst/board?month=2026-09');
+    await status.selectOption('approved');
+    await expect(page.locator('main .animate-pulse').first()).toBeVisible();
+  } finally {
+    releaseIndex();
+  }
+  const error = page.getByText('Board index fetch failed');
+  await expect(error).toBeVisible();
+  await status.selectOption('');
+  await expect(error).toBeVisible();
+});
+
+test('@ai-catalyst incomplete candidate links lead to the requested board', async ({ page }) => {
+  await page.goto('/#/ai-catalyst/candidate-detail?month=2026-06');
+  await expect(page.getByText('This link is missing a candidate ID.')).toBeVisible();
+  await page.getByRole('link', { name: 'Open Monthly Board' }).click();
+  await expect(page.getByRole('heading', { name: 'Monthly Board' })).toBeVisible();
+  await expect(page.locator('main select').first()).toHaveValue('2026-06');
+});
+
 /**
  * Integration tests for AI Catalyst module (includes Showcase)
  *
