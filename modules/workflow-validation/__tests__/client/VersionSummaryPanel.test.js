@@ -12,6 +12,7 @@ describe('Version summary panel', () => {
     expect(wrapper.get('[data-testid="summary-tasks"] dt').text()).toBe('Total tasks')
     expect(wrapper.get('[aria-label="Task outcomes"]').findAll('dd').map(count => count.text())).toEqual(['29', '19', '4', '6'])
     expect(wrapper.get('[data-testid="summary-suiteRuns"] dd').text()).toBe('1')
+    expect(wrapper.get('[data-testid="summary-workflows"] dt').text()).toBe('Recorded workflows')
     expect(wrapper.get('[data-testid="summary-workflows"] dd').text()).toBe('10')
     expect(wrapper.get('[role="img"]').attributes('aria-label')).toBe('19 passed, 4 failed, 6 skipped tasks')
     expect(wrapper.text()).toContain('66% passed')
@@ -89,6 +90,32 @@ describe('Version summary panel', () => {
     await wrapper.setProps({ summary: { ...summary, workflows: 11 } })
     expect(wrapper.text()).toContain('Workflow outcomes do not add up to recorded executions.')
     expect(wrapper.findAll('[role="img"]')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('shows missing results beside recorded outcomes without changing the workflow donut', () => {
+    const summary = { ...props.summary, workflowOutcomes: { passed: 6, failed: 4, skipped: 0, errors: 0, unknown: 0 },
+      workflowCoverage: { missing: 8, unavailableRuns: 0 } }
+    const wrapper = mount(VersionSummaryPanel, { props: { summary } })
+    const coverage = wrapper.get('[data-testid="summary-workflow-missing"]')
+    expect(coverage.get('dt').text()).toBe('No recorded results')
+    expect(coverage.findAll('dd').map(count => count.text())).toEqual(['8'])
+    expect(wrapper.get('[aria-label="Recorded workflow outcomes"]').findAll('dt').map(label => label.text())).toEqual(['Passed', 'Failed', 'Skipped'])
+    expect(wrapper.get('[aria-label="Recorded workflow outcomes"]').findAll('dd').at(-1).findAll('span').map(value => value.text())).toEqual(['0', '0%'])
+    expect(wrapper.get('[role="img"]').text()).toBe('60% passed')
+    expect(wrapper.get('[data-testid="summary-skipped"] dd').text()).toBe('6')
+    wrapper.unmount()
+  })
+
+  it.each([
+    [undefined, ['—', 'Suite coverage is unavailable.']],
+    [{ missing: null, unavailableRuns: 76, suiteRuns: 0 }, ['—', 'Suite plans could not be verified.']],
+    [{ missing: null, unavailableRuns: 1 }, ['—', 'Suite coverage is unavailable for 1 run.']],
+    [{ missing: 0, unavailableRuns: 0 }, ['0']],
+    [{ missing: 8, unavailableRuns: 2 }, ['8 confirmed', 'Suite coverage is unavailable for 2 runs.']]
+  ])('shows only verified coverage from %j', (workflowCoverage, expected) => {
+    const wrapper = mount(VersionSummaryPanel, { props: { summary: { ...props.summary, workflowCoverage } } })
+    expect(wrapper.get('[data-testid="summary-workflow-missing"]').findAll('dd').map(count => count.text())).toEqual(expected)
     wrapper.unmount()
   })
 

@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events'
 const registerRoutes = require('../../server/index')
 const { groupCounts, recoverSkipped, summarizeRuns } = require('../../server/run-summary')
 const execution = (invocation_id, workflow, counters = {}, version = '3.6') => ({
-  telemetry_suite: 'release_gate', invocation_id, workflow, rhoai_version: version,
+  telemetry_suite: 'release_gate', invocation_id, workflow, workflow_id: workflow, rhoai_version: version,
   timestamp: '2026-11-19T12:00:00Z', tasks_total: 4, tasks_passed: 2, tasks_failed: 1, tasks_skipped: 1, ...counters
 })
 const executions = [
@@ -23,6 +23,12 @@ const findings = [
 ]
 const json = data => ({ ok: true, json: async () => data })
 const hits = data => ({ hits: { hits: data.map(_source => ({ _source })) } })
+const announcement = (invocation_id, ...workflowIds) => ({
+  telemetry_suite: 'release_gate', invocation_id, suite: 'release-gate',
+  expected_workflows: workflowIds.map(workflow_id => ({ workflow_id }))
+})
+const selected = (doc, body) => body.query.bool.should.some(clause =>
+  clause.bool.filter.every(filter => Object.entries(filter.term).every(([key, value]) => doc[key] === value)))
 const buckets = ['run-a', 'run-b', 'run-c'].map(invocation => {
   const docs = executions.filter(doc => doc.invocation_id === invocation)
   const verdicts = [...new Set(docs.map(doc => doc.verdict))]
@@ -34,7 +40,7 @@ const buckets = ['run-a', 'run-b', 'run-c'].map(invocation => {
     ])) }
 })
 
-function setup({ missingIssue = false, partial = false, partialImages = {}, legacyTasks = executions[3].tasks, indexedTasks = [], repeatCompositeCursor = false } = {}) {
+function setup({ missingIssue = false, partial = false, partialImages = {}, legacyTasks = executions[3].tasks, indexedTasks = [], repeatCompositeCursor = false, announcements = [] } = {}) {
   const requests = []
   let compositeReads = 0
   vi.stubGlobal('fetch', vi.fn(async (url, options) => {
@@ -47,6 +53,18 @@ function setup({ missingIssue = false, partial = false, partialImages = {}, lega
     if (url.includes('/workflow-execution-images/')) return json({ ...partialImages, aggregations: { builds: { buckets: [{ key: 'run-a',
       latestImage: hits([{ operator_image: { version: 'v3.7.0-ea.1' } }])
     }] } } })
+    if (url.includes('/workflow-suite-runs/')) {
+      return json(hits(body.query ? announcements.filter(doc => selected(doc, body)) : announcements))
+    }
+    if (body.aggs?.suite_runs?.aggs?.workflow_ids) {
+      const coverageBuckets = buckets.flatMap(({ key }) => {
+        const docs = executions.filter(doc => doc.invocation_id === key.invocation && selected(doc, body))
+        if (!docs.length) return []
+        return [{ key, doc_count: docs.length, identified: { value: docs.length },
+          workflow_ids: { buckets: [...new Set(docs.map(doc => doc.workflow_id))].map(key => ({ key })) } }]
+      })
+      return json({ aggregations: { suite_runs: { buckets: coverageBuckets } } })
+    }
     if (body.aggs?.suite_runs) {
       compositeReads += 1
       const after = body.aggs.suite_runs.composite.after
@@ -63,8 +81,7 @@ function setup({ missingIssue = false, partial = false, partialImages = {}, lega
         known: { doc_count: indexedTasks.filter(status => known.filter.terms.status.includes(status)).length },
         skipped: { doc_count: indexedTasks.filter(status => skipped.filter.terms.status.includes(status)).length } }] } } })
     }
-    if (url.includes('/workflow-executions/')) return json(hits(executions.filter(doc => body.query.bool.should.some(clause =>
-      clause.bool.filter.every(filter => Object.entries(filter.term).every(([key, value]) => doc[key] === value))))))
+    if (url.includes('/workflow-executions/')) return json(hits(executions.filter(doc => selected(doc, body))))
     if (url.includes('/workflow-root-causes/')) return json(hits(findings.filter(doc => body.query.bool.filter[0].terms.run_id.includes(doc.run_id))))
     throw new Error(`Unexpected test request: ${url}`)
   }))
@@ -101,6 +118,35 @@ describe('Recent Runs version summary API', () => {
     expect(scans).toHaveLength(2)
     expect(scans[0].body.aggs.suite_runs.aggs.skipped_count).toEqual({ value_count: { field: 'tasks_skipped' } })
     expect(scans[0].body.aggs.suite_runs.aggs.workflow_verdicts.terms.field).toBe('verdict')
+  })
+
+  it('counts missing planned workflows across pages, even when retries increase recorded executions', async () => {
+    const { get, requests } = setup({ announcements: [
+      announcement('run-a', 'repeated', 'other', 'missing-a'),
+      announcement('run-b', 'legacy', 'missing-b1', 'missing-b2'),
+      announcement('run-c', 'older', 'missing-c')
+    ] })
+    const first = await get()
+    expect(first.body.rows[0]).toMatchObject({ invocationId: 'run-a', workflows: 3, workflowsRan: 2, workflowsExpected: 3,
+      workflowsMissing: [{ workflowId: 'missing-a' }], skipped: 3 })
+    expect(first.body.summary).toMatchObject({ workflows: 5,
+      workflowCoverage: { planned: 8, recorded: 4, missing: 4, suiteRuns: 3, verifiedRuns: 3, unavailableRuns: 0 } })
+    const second = await get({ cursor: first.body.nextCursor })
+    expect(second.body.rows[0].workflowsMissing).toHaveLength(2)
+    expect(second.body.summary.workflowCoverage).toEqual(first.body.summary.workflowCoverage)
+    expect(requests.filter(({ body }) => body?.aggs?.suite_runs?.aggs?.workflow_ids)).toHaveLength(1)
+    expect((await get({ bugsOnly: 'true' })).body.summary.workflowCoverage).toMatchObject({ planned: 6, recorded: 3, missing: 3, unavailableRuns: 0 })
+    expect((await get({ versions: '3.7.0-ea.1' })).body.summary.workflowCoverage).toMatchObject({ planned: 3, recorded: 2, missing: 1, unavailableRuns: 0 })
+  })
+
+  it('keeps verified missing results when other suite coverage is unavailable', async () => {
+    const { get } = setup({ announcements: [
+      announcement('run-a', 'repeated', 'other', 'missing-a'),
+      { ...announcement('run-b'), expected_workflows: null }
+    ] })
+    expect((await get()).body.summary.workflowCoverage).toEqual({ planned: 3, recorded: 2, missing: 1, suiteRuns: 2, verifiedRuns: 1, unavailableRuns: 1 })
+    expect((await get({ runQuery: 'run-b' })).body.summary.workflowCoverage).toEqual({ planned: null, recorded: null, missing: null, suiteRuns: 1, verifiedRuns: 0, unavailableRuns: 1 })
+    expect((await get({ runQuery: 'run-c' })).body.summary.workflowCoverage).toEqual({ planned: 0, recorded: 0, missing: 0, suiteRuns: 0, verifiedRuns: 0, unavailableRuns: 0 })
   })
 
   it('accounts for missing verdicts and leaves an incomplete distribution unavailable', () => {
@@ -210,7 +256,8 @@ describe('Recent Runs version summary API', () => {
     const { get } = setup()
     expect((await get({ versions: '9.9.9' })).body.summary)
       .toEqual({ suiteRuns: 0, workflows: 0, tasks: 0, passed: 0, failed: 0, skipped: 0, bugs: 0,
-        workflowOutcomes: { passed: 0, failed: 0, skipped: 0, errors: 0, unknown: 0 } })
+        workflowOutcomes: { passed: 0, failed: 0, skipped: 0, errors: 0, unknown: 0 },
+        workflowCoverage: { planned: 0, recorded: 0, missing: 0, suiteRuns: 0, verifiedRuns: 0, unavailableRuns: 0 } })
     const partial = setup({ partial: true })
     expect((await partial.get()).statusCode).toBe(502)
   })
