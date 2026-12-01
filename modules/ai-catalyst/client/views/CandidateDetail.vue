@@ -55,7 +55,7 @@ const feasibilityMeta = computed(() => getFeasibilityMeta(candidate.value?.feasi
 const feasibilityReason = computed(() => String(candidate.value?.feasibilityReason || '').trim())
 const gateNote = computed(() => {
   const text = String(candidate.value?.boardGateReason || '').trim()
-  if (!text || /\bfeasibility\s+\d/i.test(text)) return ''
+  if (/^Repo feasibility -?\d+(?:\.\d+)? (?:meets|is below) the >= -?\d+ monthly board gate\.$/i.test(text)) return ''
   return text
 })
 

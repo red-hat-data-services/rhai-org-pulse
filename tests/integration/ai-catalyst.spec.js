@@ -16,11 +16,34 @@ for (const [path, heading] of [
     await expect(page.getByText('September fetch failed')).toBeVisible();
     await page.evaluate(() => { window.location.hash = window.location.hash.replace('2026-09', '2026-08'); });
     await expect(page.getByText('Board for 2026-08 is unavailable.')).toBeVisible();
+    await page.evaluate(() => { window.location.hash = window.location.hash.replace('2026-08', '%'); });
+    await expect(page.getByText('Board for % is unavailable.', { exact: true })).toBeVisible();
     failSeptember = false;
     await page.locator('main select').first().selectOption('2026-09');
     await expect(page).toHaveURL(/month=2026-09$/);
     await expect(page.getByText('Board for 2026-08 is unavailable.')).toHaveCount(0);
     await expect(page.getByTestId(heading === 'Monthly Board' ? 'feasibility-verdict' : 'highlight-card').first()).toBeVisible();
+  });
+
+  test(`@ai-catalyst ${heading} waits for the index and finishes loading an empty list`, async ({ page }) => {
+    let releaseIndex;
+    const pending = new Promise(resolve => { releaseIndex = resolve; });
+    await page.route('**/api/modules/ai-catalyst/boards', async route => {
+      await pending;
+      await route.fulfill({ json: { boards: [] } });
+    });
+    try {
+      await page.goto(`/#/${path}?month=2026-06`);
+      await expect(page.getByRole('heading', { name: heading })).toBeVisible();
+      await page.evaluate(() => { window.location.hash = window.location.hash.replace('2026-06', '2026-09'); });
+      await expect(page.locator('main .animate-pulse').first()).toBeVisible();
+      await expect(page.getByText('Board for 2026-09 is unavailable.')).toHaveCount(0);
+      await page.evaluate(() => { window.location.hash = window.location.hash.split('?')[0]; });
+      await expect(page).not.toHaveURL(/\?month=/);
+    } finally {
+      releaseIndex();
+    }
+    await expect(page.getByText(/No candidates (found|for this month)/)).toBeVisible();
   });
 }
 /**

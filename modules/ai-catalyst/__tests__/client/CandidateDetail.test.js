@@ -133,13 +133,13 @@ describe('CandidateDetail feed-field rendering', () => {
       feasibilityReason: '',
       boardPassesGate: false,
       boardGateBasis: 'repo-feasibility',
-      boardGateReason: 'Requires proprietary drivers',
+      boardGateReason: 'Confirmed feasibility 2 weeks ago. The required hardware is now unavailable.',
     })
     await flushPromises()
 
     expect(wrapper.find('[data-testid="feasibility-verdict"]').text()).toBe('Unassessed')
     expect(wrapper.text()).toContain('Gate: Fail')
-    expect(wrapper.text()).toContain('Requires proprietary drivers')
+    expect(wrapper.text()).toContain('Confirmed feasibility 2 weeks ago. The required hardware is now unavailable.')
   })
 
   it('reloads when route month changes and ignores stale out-of-order responses', async () => {

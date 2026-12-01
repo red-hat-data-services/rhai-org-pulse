@@ -163,6 +163,9 @@ describe('ai-catalyst server module', () => {
     const invalidStats = { json: vi.fn(), status: vi.fn().mockReturnThis() }
     await handlers['/stats']({ query: { month: '2026-13' } }, invalidStats)
     expect(invalidStats.status).toHaveBeenCalledWith(400)
+    const aggregate = { json: vi.fn() }
+    await handlers['/stats']({ query: { month: '' } }, aggregate)
+    expect(aggregate.json).toHaveBeenCalledWith(expect.objectContaining({ total: 1, avgImpactScore: 9 }))
     expect(storage.readFromStorage).not.toHaveBeenCalledWith('ai-catalyst/boards/2026-13.json')
   })
 

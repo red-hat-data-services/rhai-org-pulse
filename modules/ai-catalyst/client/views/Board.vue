@@ -1,14 +1,14 @@
 <script setup>
 import { ref, computed, onMounted, watch, inject } from 'vue'
 import { apiRequest } from '@shared/client/services/api'
-import { isBoardRoute } from '../board-route.js'
+import { isBoardRoute, saveBoardMonth } from '../board-route.js'
 import BoardFilters from '../components/BoardFilters.vue'
 import CandidateCard from '../components/CandidateCard.vue'
 
 const nav = inject('moduleNav')
 const MODULE_API = '/modules/ai-catalyst'
 
-const boards = ref([])
+const boards = ref(null)
 const selectedMonth = ref('')
 const candidates = ref([])
 const pillars = ref([])
@@ -28,6 +28,7 @@ async function loadBoards() {
     boards.value = data.boards || []
   } catch (err) {
     error.value = err.message || 'Failed to load boards'
+    loading.value = false
   }
 }
 
@@ -84,9 +85,9 @@ watch([selectedMonth, selectedCategory, selectedStatus, selectedSource, selected
 })
 
 watch([boards, () => nav.params.value?.month], ([available, month]) => {
-  if (!isBoardRoute('board')) return
+  if (!available || !isBoardRoute('board')) return
   selectedMonth.value = month === undefined ? available[0]?.month ?? '' : available.find(board => board.month === month)?.month ?? ''
-  if (month !== undefined && !selectedMonth.value) loading.value = false
+  if (!selectedMonth.value) loading.value = false
 })
 
 onMounted(async () => {
@@ -122,9 +123,9 @@ const summaryText = computed(() => {
       </div>
 
       <select
-        v-if="boards.length"
+        v-if="boards?.length"
         v-model="selectedMonth"
-        @change="nav.updateParams?.({ month: $event.target.value }, { push: false })"
+        @change="saveBoardMonth(nav, $event.target.value)"
         class="text-sm bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-md px-3 py-1.5 text-gray-700 dark:text-gray-300"
       >
         <option v-for="b in boards" :key="b.month" :value="b.month">

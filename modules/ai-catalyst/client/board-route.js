@@ -6,3 +6,14 @@ export function isBoardRoute(view) {
     .split('/').map(decodeURIComponent).filter(Boolean)
   return module === 'ai-catalyst' && activeView === view
 }
+
+export function saveBoardMonth(nav, month) {
+  const [path, query] = window.location.hash.split('?')
+  if (query) {
+    // Core reads with URLSearchParams but its writer expects valid URI escapes.
+    const normalized = [...new URLSearchParams(query)]
+      .map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`).join('&')
+    if (normalized !== query) history.replaceState(history.state, '', `${path}?${normalized}`)
+  }
+  nav.updateParams?.({ month }, { push: false })
+}
