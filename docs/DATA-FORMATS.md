@@ -1032,7 +1032,15 @@ keyed by issue key, with `latest` + `history` snapshots:
 
 The CVE sustaining snapshot may include `slaCompliance` for quarterly SLA and
 possibly-closable counts, and `actionReportRecords` for the component-scoped CVE
-Action Report. Each open issue projection includes a `possiblyClosable` flag
+Action Report. Open issues are tickets not in the `Closed` or `Resolved`
+statuses (Release Pending included). The count of `Release Pending` CVE
+tickets is exposed separately via top-level `releasePending` (integer) and
+`releasePending_jql` (Jira drill-down link using `status = "Release Pending"`);
+snapshots cached before these fields existed get them derived on read from the
+cached open issue records. The component-scoped CVE Action Report exposes the
+same count via `summary.releasePending` (`count` + `jql`), and its
+`actionReportRecords` items now carry a `status` projection. Each open issue
+projection includes a `possiblyClosable` flag
 used to highlight matching tickets in drill-down lists. Newly aggregated snapshots
 set top-level `upstreamComponentDataVersion` to `2`; each `openIssueRecords` item
 includes Jira `labels` as a string array, `upstreamComponent` as a trimmed string

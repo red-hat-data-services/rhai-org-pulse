@@ -36,8 +36,9 @@
     <template v-else>
       <p class="text-xs text-gray-500 dark:text-gray-400">As of {{ data.asOfDate }} · Window ends {{ data.windowEndDate }} · Last refreshed {{ formatDate(data.lastRefreshed) }}</p>
 
-      <section class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <section class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <SummaryCard label="All open vulnerabilities" :item="data.summary?.openVulnerabilities" />
+        <SummaryCard label="Open CVES for which a release is pending" :item="data.summary?.releasePending" />
         <SummaryCard label="SLA breached" :item="data.summary?.slaBreached" :emphasis="true" />
         <SummaryCard label="Obsolete issues" :item="data.summary?.obsoleteIssues" />
         <SummaryCard label="No SLA date" :item="data.summary?.noSlaDate" />

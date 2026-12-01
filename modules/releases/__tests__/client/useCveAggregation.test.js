@@ -24,4 +24,38 @@ describe('useCveAggregation Jira links', () => {
       'project in (RHAI, RHAIENG, RHOAIENG, INFERENG, AIPCC)'
     )
   })
+
+  it('counts release-pending tickets from the filtered cohort with a status-scoped link', () => {
+    const issues = [
+      { component: 'Model Serving', components: ['Model Serving'], versions: ['rhoai-3.4'], status: 'In Progress', assignee: 'Alice', duedate: null },
+      { component: 'Model Serving', components: ['Model Serving'], versions: ['rhoai-3.4'], status: 'Release Pending', assignee: 'Alice', duedate: null },
+      { component: 'Pipelines', components: ['Pipelines'], versions: ['rhoai-3.4'], status: 'Release Pending', assignee: 'Bob', duedate: null }
+    ]
+    const aggregation = useCveAggregation(
+      ref(issues),
+      ref('https://jira.example/issues/?jql='),
+      ref({})
+    )
+
+    expect(aggregation.totalOpen.value).toBe(3)
+    expect(aggregation.releasePending.value).toBe(2)
+    expect(decodeURIComponent(aggregation.releasePending_jql.value)).toContain('status = "Release Pending"')
+    expect(decodeURIComponent(aggregation.releasePending_jql.value)).not.toContain('status not in')
+    expect(aggregation.openCvesByComponent.value).toEqual([
+      expect.objectContaining({ component: 'Model Serving', count: 2, releasePendingCount: 1 }),
+      expect.objectContaining({ component: 'Pipelines', count: 1, releasePendingCount: 1 })
+    ])
+
+    // Mirror the component wiring: filters.filterItems() narrows the records
+    // before they reach the composable; activeFilterDisplay only drives JQL.
+    const filtered = useCveAggregation(
+      ref(issues.filter(issue => issue.component === 'Pipelines')),
+      ref('https://jira.example/issues/?jql='),
+      ref({ component: ['Pipelines'] })
+    )
+
+    expect(filtered.totalOpen.value).toBe(1)
+    expect(filtered.releasePending.value).toBe(1)
+    expect(decodeURIComponent(filtered.releasePending_jql.value)).toContain('component = "Pipelines"')
+  })
 })

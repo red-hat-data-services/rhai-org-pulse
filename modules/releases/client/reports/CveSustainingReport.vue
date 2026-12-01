@@ -81,13 +81,22 @@
 
       <!-- Total count banner -->
       <div class="bg-gradient-to-r from-red-600 to-orange-600 dark:from-red-700 dark:to-orange-700 rounded-lg px-6 py-4 text-white shadow">
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 items-center">
+        <div class="grid grid-cols-1 md:grid-cols-4 gap-4 items-center">
           <div>
             <p class="text-xs font-semibold uppercase tracking-widest text-red-200">Open CVEs{{ filters.hasActiveFilters.value ? ' (filtered)' : '' }}</p>
             <a :href="agg.totalOpen_jql.value" target="_blank" rel="noopener noreferrer"
               class="text-3xl font-extrabold hover:underline decoration-dotted cursor-pointer inline-flex items-center gap-1.5"
               title="View open CVEs in Jira">
               {{ agg.totalOpen.value.toLocaleString() }}
+              <svg class="w-4 h-4 opacity-60" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" /></svg>
+            </a>
+          </div>
+          <div>
+            <p class="text-xs font-semibold uppercase tracking-widest text-red-200">Open CVES for which a release is pending{{ filters.hasActiveFilters.value ? ' (filtered)' : '' }}</p>
+            <a :href="agg.releasePending_jql.value" target="_blank" rel="noopener noreferrer"
+              class="text-3xl font-extrabold hover:underline decoration-dotted cursor-pointer inline-flex items-center gap-1.5"
+              title="View release pending CVEs in Jira">
+              {{ agg.releasePending.value.toLocaleString() }}
               <svg class="w-4 h-4 opacity-60" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" /></svg>
             </a>
           </div>
@@ -346,6 +355,17 @@
         </p>
       </section>
 
+      <!-- 1b. Open CVEs vs Release Pending (stacked bar chart) -->
+      <section class="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-5">
+        <h3 class="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-4">Open CVEs vs Release Pending</h3>
+        <div style="height: 340px;">
+          <Bar :data="openVsReleasePendingData" :options="openVsReleasePendingOptions" />
+        </div>
+        <p class="text-xs text-gray-400 dark:text-gray-500 mt-2 text-right">
+          Issues by Components &middot; {{ agg.releasePending.value.toLocaleString() }} release pending of {{ agg.totalOpen.value.toLocaleString() }} open
+        </p>
+      </section>
+
       <!-- 4. Open RHAI CVEs across all versions (pie) + 6. False Positive by VEX (doughnut) -->
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <section class="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-5">
@@ -557,7 +577,7 @@ import {
 import { useCveSustaining } from './composables/useCveSustaining'
 import { apiRequest } from '@shared/client/services/api.js'
 import { useReportFilters } from './composables/useReportFilters.js'
-import { useCveAggregation } from './composables/useCveAggregation.js'
+import { useCveAggregation, isReleasePendingStatus } from './composables/useCveAggregation.js'
 import ReportFilterModal from './components/ReportFilterModal.vue'
 import ReportFilterNarrative from './components/ReportFilterNarrative.vue'
 import CveIssueListModal from './components/CveIssueListModal.vue'
@@ -910,6 +930,90 @@ const openCvesChartData = computed(() => {
     }]
   }
 })
+
+// ─── 1b. Open CVEs vs Release Pending (stacked bar chart) ────────────────────
+
+const openVsReleasePendingData = computed(() => {
+  const top = agg.openCvesByComponent.value.slice(0, 20)
+  return {
+    labels: top.map(i => isSecurityComponentName(i.component)
+      ? [SECURITY_OWNER_LABEL, SECURITY_OWNER_NOTE]
+      : truncateLabel(i.component, 18)),
+    datasets: [
+      {
+        label: 'Open (not Release Pending)',
+        data: top.map(i => i.count - i.releasePendingCount),
+        backgroundColor: 'rgba(99, 102, 241, 0.8)',
+        borderWidth: 0,
+        borderRadius: 3
+      },
+      {
+        label: 'Release Pending',
+        data: top.map(i => i.releasePendingCount),
+        backgroundColor: 'rgba(239, 68, 68, 0.8)',
+        borderWidth: 0,
+        borderRadius: 3
+      }
+    ]
+  }
+})
+
+function drillDownByComponentStatus(componentName, releasePending) {
+  const issues = filteredIssues.value.filter(i =>
+    (i.component === componentName || (componentName === 'None' && i.component === 'None')) &&
+    isReleasePendingStatus(i.status) === releasePending
+  )
+  const item = agg.openCvesByComponent.value.find(c => c.component === componentName)
+  openDrillDown(
+    `${securityComponentDisplayLabel(componentName)} — ${releasePending ? 'Release Pending' : 'Open (not Release Pending)'}`,
+    issues,
+    item?.jql
+  )
+}
+
+const openVsReleasePendingOptions = computed(() => ({
+  responsive: true,
+  maintainAspectRatio: false,
+  indexAxis: 'x',
+  onClick: (_event, elements) => {
+    if (elements.length > 0) {
+      const element = elements[0]
+      const items = agg.openCvesByComponent.value
+      const item = items[element.index]
+      if (item) drillDownByComponentStatus(item.component, element.datasetIndex === 1)
+    }
+  },
+  onHover: (event, elements) => {
+    event.native.target.style.cursor = elements.length > 0 ? 'pointer' : 'default'
+  },
+  plugins: {
+    legend: {
+      display: true,
+      position: 'top',
+      labels: { color: '#9ca3af', boxWidth: 12, font: { size: 11 } }
+    },
+    tooltip: {
+      callbacks: {
+        label: (ctx) => {
+          const items = agg.openCvesByComponent.value
+          const item = items[ctx.dataIndex]
+          const suffix = item ? ` of ${item.count} open in ${item.component}` : ''
+          return `${ctx.dataset.label}: ${ctx.raw}${suffix} — click to view list`
+        }
+      }
+    }
+  },
+  scales: {
+    x: { stacked: true, ticks: { color: '#9ca3af', font: { size: 10 }, maxRotation: 45, minRotation: 30 }, grid: { display: false } },
+    y: {
+      stacked: true,
+      beginAtZero: true,
+      ticks: { color: '#9ca3af', font: { size: 11 } },
+      grid: { color: 'rgba(156, 163, 175, 0.15)' },
+      title: { display: true, text: 'Issue Count', color: '#9ca3af', font: { size: 11 } }
+    }
+  }
+}))
 
 const openCvesChartOptions = computed(() => ({
   responsive: true,
