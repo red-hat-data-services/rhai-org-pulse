@@ -308,12 +308,13 @@ module.exports = function registerRoutes(router, context) {
     const saved = imageFields.get(client);
     if (saved && Date.now() < saved.expiresAt) return saved.pending;
     const pending = client.fieldCaps(IMAGES_INDEX, ['invocation_id', 'invocation_id.keyword',
-      'execution_id', 'execution_id.keyword', FBC_RUN_KEY]).then(({ fields }) => {
+      'execution_id', 'execution_id.keyword', FBC_RUN_KEY, 'fbc_fragment.observed_at']).then(({ fields }) => {
         const invocationField = exactKeyword(fields, 'invocation_id');
         if (!invocationField) throw new Error('Image index invocation_id must be a keyword field or have a keyword subfield');
         const key = fields?.[FBC_RUN_KEY]?.keyword;
-        const fbcExecutionField = key?.searchable && key.aggregatable && exactKeyword(fields, 'execution_id');
-        if (fields?.[FBC_RUN_KEY] && !fbcExecutionField) throw new Error('Image index FBC fields are not mapped for exact lookup');
+        const observedAt = fields?.['fbc_fragment.observed_at'];
+        const fbcExecutionField = key?.searchable && key.aggregatable && (!observedAt || observedAt.date?.aggregatable)
+          ? exactKeyword(fields, 'execution_id') : undefined;
         return { invocationField, fbcExecutionField };
       }).catch((error) => {
         if (imageFields.get(client)?.pending === pending) imageFields.delete(client);

@@ -21,6 +21,17 @@ function hit(fragment, overrides = {}) {
   return { _source: { telemetry_suite: suite, invocation_id: invocationId, fbc_fragment: fragment, ...overrides } }
 }
 
+async function recentRuns() {
+  const routes = new Map()
+  registerRoutes({ get(path, ...handlers) { routes.set(path, handlers.at(-1)) }, post() {} }, { requireAuth() {} })
+  const res = Object.assign(new EventEmitter(), {
+    statusCode: 200, status(code) { this.statusCode = code; return this }, json(body) { this.body = body; return this },
+  })
+  await routes.get('/test-suites')({ query: { pageSize: '20', includeBugs: 'false' } }, res)
+  expect(res.statusCode, JSON.stringify(res.body)).toBe(200)
+  return res.body.rows
+}
+
 describe('FBC image metadata', () => {
   afterEach(() => vi.unstubAllGlobals())
 
@@ -67,17 +78,33 @@ describe('FBC image metadata', () => {
       } })
     })
     vi.stubGlobal('fetch', fetch)
-    const routes = new Map()
-    registerRoutes({ get(path, ...handlers) { routes.set(path, handlers.at(-1)) }, post() {} }, { requireAuth() {} })
-    const res = Object.assign(new EventEmitter(), {
-      statusCode: 200, status(code) { this.statusCode = code; return this }, json(body) { this.body = body; return this },
-    })
-    await routes.get('/test-suites')({ query: { pageSize: '20', includeBugs: 'false' } }, res)
-    expect(res.statusCode, JSON.stringify(res.body)).toBe(200)
+    const rows = await recentRuns()
     expect(fetch.mock.calls.filter(([url]) => url.endsWith('/workflow-execution-images/_search'))).toHaveLength(1)
-    const bySuite = Object.fromEntries(res.body.rows.map(row => [row.suite, row]))
+    const bySuite = Object.fromEntries(rows.map(row => [row.suite, row]))
     expect(bySuite[suite].fbcFragment).toMatchObject({ status: 'unavailable', reason: 'timeout', reference: null, digest: null })
     expect(bySuite.aramco.fbcFragment).toBeNull()
     expect(bySuite.aramco.rhoaiVersion).toBe('3.6')
+  })
+
+  it.each([
+    ['a text-only execution ID', { execution_id: { text: { searchable: true } } }],
+    ['an incompatible observation date', { execution_id: exact, 'fbc_fragment.observed_at': { text: {} } }],
+  ])('keeps build metadata available with %s', async (_description, fields) => {
+    vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+      if (url.includes('/workflow-suite-runs/')) return new Response('{}', { status: 404 })
+      if (url.includes('/_field_caps?')) return response({ fields: { invocation_id: exact, [FBC_RUN_KEY]: exact, ...fields } })
+      if (url.endsWith('/workflow-executions/_search')) return response({
+        aggregations: { suite_runs: { buckets: [{ key: { suite, invocation: invocationId } }] } },
+      })
+      expect(url).toContain('/workflow-execution-images/_search')
+      const body = JSON.parse(options.body)
+      expect(body.query).toEqual({ terms: { invocation_id: [invocationId] } })
+      expect(body.aggs.fragments).toBeUndefined()
+      return response({ aggregations: { builds: { buckets: [{
+        key: invocationId,
+        verified: { latest: { hits: { hits: [{ _source: { operator_image: { build_date: timestamp } } }] } } },
+      }] } } })
+    }))
+    expect(await recentRuns()).toMatchObject([{ buildDate: '2026-11-24T17:00:00.000Z', fbcFragment: null }])
   })
 })
