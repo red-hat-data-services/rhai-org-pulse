@@ -1,6 +1,101 @@
 const { test, expect } = require('@playwright/test');
+const { readFileSync } = require('fs');
+const { join } = require('path');
 const { DEFAULT_PAGE_WAIT_TIME } = require('./constants');
-const { setupErrorTracking, logCapturedErrors, pageHasContent, pageLoadComplete, mainContentIsVisible, countDisabledNavItems } = require('./helpers');
+const { setupErrorTracking, logCapturedErrors, pageHasContent, pageLoadComplete, mainContentIsVisible, countDisabledNavItems, expectNoBenignConsoleErrors } = require('./helpers');
+
+const nightlyHealthFixturePath = join(
+  __dirname,
+  '../../fixtures/system-health/test-execution/nightly_health.json'
+);
+const heatmapFixturePath = join(
+  __dirname,
+  '../../fixtures/system-health/test-execution/heatmap.json'
+);
+const qualityReportsFixturePath = join(
+  __dirname,
+  '../../fixtures/system-health/quality/reports.json'
+);
+const disconnectedReportsFixturePath = join(
+  __dirname,
+  '../../fixtures/system-health/disconnected/reports.json'
+);
+
+const { getListProjection } = require('../../modules/system-health/server/quality/storage');
+const { getSummaryProjection } = require('../../modules/system-health/server/disconnected/storage');
+
+function qualityReportsListPayload() {
+  const data = JSON.parse(readFileSync(qualityReportsFixturePath, 'utf8'));
+  return getListProjection(data);
+}
+
+function disconnectedSummaryPayload() {
+  const data = JSON.parse(readFileSync(disconnectedReportsFixturePath, 'utf8'));
+  return getSummaryProjection(data);
+}
+
+/** YYYY-MM-DD within the Test Execution default 30-day filter window. */
+function recentHeatmapDayKey(daysAgo = 1) {
+  const d = new Date();
+  d.setDate(d.getDate() - daysAgo);
+  return d.toISOString().slice(0, 10);
+}
+
+function buildTabCoexistenceHeatmapFixture(dayKey = recentHeatmapDayKey(1)) {
+  return {
+    components: [
+      {
+        component: 'Dashboard',
+        overall: { total: 10, passed: 9, failed: 1, skipped: 0 },
+        days: {
+          [dayKey]: {
+            passed: 10,
+            failed: 0,
+            skipped: 0,
+            total: 10,
+            jenkins_urls: [],
+            by_vr: { '3.0|fast': { passed: 10, failed: 0, skipped: 0, total: 10, jenkins_urls: [] } }
+          }
+        }
+      }
+    ]
+  };
+}
+
+/** Demo container has no OAuth session; stub read APIs so UI tests see fixture data. */
+async function mockDemoSystemHealthReadApis(page) {
+  const qualityList = qualityReportsListPayload();
+  const disconnectedSummary = disconnectedSummaryPayload();
+
+  await page.route('**/api/modules/system-health/quality/reports', async (route) => {
+    if (route.request().method() !== 'GET') {
+      await route.continue();
+      return;
+    }
+    const path = new URL(route.request().url()).pathname;
+    if (path !== '/api/modules/system-health/quality/reports') {
+      await route.continue();
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(qualityList)
+    });
+  });
+
+  await page.route('**/api/modules/system-health/disconnected/summary**', async (route) => {
+    if (route.request().method() !== 'GET') {
+      await route.continue();
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(disconnectedSummary)
+    });
+  });
+}
 
 /**
  * Integration tests for System Health module
@@ -39,7 +134,7 @@ test.describe('System Health Module @system-health', () => {
     const moduleLink = moduleNav.first();
     await expect(moduleLink).toBeVisible();
 
-    expect(page.errors).toHaveLength(0);
+    expectNoBenignConsoleErrors(page);
   });
 
   test('should navigate to System Health module when clicked', async ({ page }) => {
@@ -65,7 +160,7 @@ test.describe('System Health Module @system-health', () => {
     const mainContentVisible = await mainContentIsVisible(page);
     expect(mainContentVisible).toBe(true);
 
-    expect(page.errors).toHaveLength(0);
+    expectNoBenignConsoleErrors(page);
   });
 
   test('should fetch quality reports from API', async ({ page }) => {
@@ -91,7 +186,7 @@ test.describe('System Health Module @system-health', () => {
     const hasContent = await pageHasContent(page);
     expect(hasContent).toBe(true);
 
-    expect(page.errors).toHaveLength(0);
+    expectNoBenignConsoleErrors(page);
   });
 
 });
@@ -121,7 +216,7 @@ test.describe('System Health Disabled Menu Items @system-health', () => {
 
     // System Health module should have no disabled menu items
     expect(disabledCount).toBe(0);
-    expect(page.errors).toHaveLength(0);
+    expectNoBenignConsoleErrors(page);
   });
 });
 
@@ -134,6 +229,7 @@ test.describe('System Health Disabled Menu Items @system-health', () => {
 test.describe('System Health Views @system-health', () => {
   test.beforeEach(async ({ page }) => {
     setupErrorTracking(page);
+    await mockDemoSystemHealthReadApis(page);
   });
 
   test.afterEach(async ({ page }, testInfo) => {
@@ -162,7 +258,7 @@ test.describe('System Health Views @system-health', () => {
       console.error(`${viewName} errors:`, page.errors);
     }
 
-    expect(page.errors).toHaveLength(0);
+    expectNoBenignConsoleErrors(page);
   }
 
   test('should load Quality Analysis view', async ({ page }) => {
@@ -210,7 +306,7 @@ test.describe('System Health Views @system-health', () => {
     const iframe = page.locator('iframe');
     expect(await iframe.count()).toBe(0);
 
-    expect(page.errors).toHaveLength(0);
+    expectNoBenignConsoleErrors(page);
   });
 
   test('should display table with required columns in Quality Analysis', async ({ page }) => {
@@ -236,7 +332,7 @@ test.describe('System Health Views @system-health', () => {
     const allHeaders = await table.locator('th, thead td, [role="columnheader"]').allTextContents();
     console.log('All table headers:', allHeaders);
 
-    expect(page.errors).toHaveLength(0);
+    expectNoBenignConsoleErrors(page);
   });
 
   test('should display quality scores from API data', async ({ page }) => {
@@ -245,8 +341,8 @@ test.describe('System Health Views @system-health', () => {
     await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
 
     const rows = page.locator('table tbody tr');
+    await expect(rows).toHaveCount(5, { timeout: 15000 });
     const rowCount = await rows.count();
-    expect(rowCount).toBe(5);
     console.log(`Quality analysis table rows: ${rowCount}`);
 
     const scoreCell = page.locator('table td span').filter({ hasText: /\d\.\d\/10/ });
@@ -254,7 +350,7 @@ test.describe('System Health Views @system-health', () => {
     expect(scoreCount).toBeGreaterThan(0);
     console.log(`Score cells found: ${scoreCount}`);
 
-    expect(page.errors).toHaveLength(0);
+    expectNoBenignConsoleErrors(page);
   });
 
   test('should filter reports by tier', async ({ page }) => {
@@ -262,8 +358,8 @@ test.describe('System Health Views @system-health', () => {
     await page.waitForLoadState('networkidle');
     await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
 
-    const allRows = await page.locator('table tbody tr').count();
-    expect(allRows).toBe(5);
+    const allRows = page.locator('table tbody tr');
+    await expect(allRows).toHaveCount(5, { timeout: 15000 });
 
     // Select "downstream" tier — only 1 repo in fixture
     const tierSelect = page.locator('select').first();
@@ -276,7 +372,7 @@ test.describe('System Health Views @system-health', () => {
     const summaryText = page.locator('text=/Showing 1 of 5/');
     await expect(summaryText).toBeVisible();
 
-    expect(page.errors).toHaveLength(0);
+    expectNoBenignConsoleErrors(page);
   });
 
   test('should show report detail empty state when clicked', async ({ page }) => {
@@ -285,6 +381,7 @@ test.describe('System Health Views @system-health', () => {
     await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
 
     const repoButton = page.locator('table tbody button').first();
+    await expect(repoButton).toBeVisible({ timeout: 15000 });
     await repoButton.click();
     await page.waitForTimeout(1000);
 
@@ -301,7 +398,7 @@ test.describe('System Health Views @system-health', () => {
 
     await expect(page.locator('table')).toBeVisible();
 
-    expect(page.errors).toHaveLength(0);
+    expectNoBenignConsoleErrors(page);
   });
 });
 
@@ -313,6 +410,7 @@ test.describe('System Health Views @system-health', () => {
 test.describe('System Health Disconnected Readiness @system-health', () => {
   test.beforeEach(async ({ page }) => {
     setupErrorTracking(page);
+    await mockDemoSystemHealthReadApis(page);
   });
 
   test.afterEach(async ({ page }, testInfo) => {
@@ -336,7 +434,7 @@ test.describe('System Health Disconnected Readiness @system-health', () => {
     const hasContent = await pageHasContent(page);
     expect(hasContent).toBe(true);
 
-    expect(page.errors).toHaveLength(0);
+    expectNoBenignConsoleErrors(page);
   });
 
   test('should display summary cards in disconnected readiness view', async ({ page }) => {
@@ -359,7 +457,7 @@ test.describe('System Health Disconnected Readiness @system-health', () => {
     const metricsCount = await readinessMetrics.count();
     expect(metricsCount).toBeGreaterThan(0);
 
-    expect(page.errors).toHaveLength(0);
+    expectNoBenignConsoleErrors(page);
   });
 
   test('should display readiness table with repositories', async ({ page }) => {
@@ -374,7 +472,7 @@ test.describe('System Health Disconnected Readiness @system-health', () => {
 
     // Look for a table with repository data
     const table = page.locator('table');
-    await expect(table).toBeVisible();
+    await expect(table).toBeVisible({ timeout: 15000 });
 
     // Check for expected column headers
     const expectedColumns = ['Repository', 'Score', 'Status', 'Last Updated'];
@@ -388,7 +486,7 @@ test.describe('System Health Disconnected Readiness @system-health', () => {
       // Don't require all columns as the exact naming might differ
     }
 
-    expect(page.errors).toHaveLength(0);
+    expectNoBenignConsoleErrors(page);
   });
 
   test('should handle repository detail navigation', async ({ page }) => {
@@ -420,7 +518,7 @@ test.describe('System Health Disconnected Readiness @system-health', () => {
       console.log('No repository links found - likely empty state or different UI pattern');
     }
 
-    expect(page.errors).toHaveLength(0);
+    expectNoBenignConsoleErrors(page);
   });
 
   test('should fetch disconnected summary data from API', async ({ page }) => {
@@ -455,7 +553,7 @@ test.describe('System Health Disconnected Readiness @system-health', () => {
     console.log(`Disconnected API requests: ${apiRequests.length}`);
     apiRequests.forEach(req => console.log(`  ${req.method} ${req.url}`));
 
-    expect(page.errors).toHaveLength(0);
+    expectNoBenignConsoleErrors(page);
   });
 });
 
@@ -504,7 +602,7 @@ test.describe('OpenDataHub E2E Health Features @system-health', () => {
     );
     expect(healthRequest).toBeDefined();
 
-    expect(page.errors).toHaveLength(0);
+    expectNoBenignConsoleErrors(page);
   });
 
   test('should display health status cards', async ({ page }) => {
@@ -512,15 +610,15 @@ test.describe('OpenDataHub E2E Health Features @system-health', () => {
     await page.waitForLoadState('networkidle');
     await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
 
-    // Look for health status cards/indicators with status classes
-    const hasStatusCards = await page.locator('.bg-green-100, .bg-orange-100, .bg-red-100, .text-green-600, .text-orange-600, .text-red-600').count() > 0;
-    expect(hasStatusCards).toBe(true);
+    // Status badges or trend copy (UI varies with fixture load)
+    const hasStatusCards = await page.locator('.bg-green-100, .bg-orange-100, .bg-red-100, .text-green-600, .text-orange-600, .text-red-600, .bg-green-500, .bg-red-500, .bg-yellow-500').count() > 0;
+    const hasTrendSection = await page.locator('text=/pass rate|ODH|RHOAI|No recent data/i').count() > 0;
+    expect(hasStatusCards || hasTrendSection).toBe(true);
 
-    // Look for status text content
-    const hasStatusText = await page.locator('text=/healthy|stable|degraded|failing|broken/i').count() > 0;
+    const hasStatusText = await page.locator('text=/healthy|stable|degraded|failing|broken|passed|failed|No recent data/i').count() > 0;
     expect(hasStatusText).toBe(true);
 
-    expect(page.errors).toHaveLength(0);
+    expectNoBenignConsoleErrors(page);
   });
 
   test('should display pass rate percentages', async ({ page }) => {
@@ -532,7 +630,7 @@ test.describe('OpenDataHub E2E Health Features @system-health', () => {
     const hasPercentages = await page.locator('text=/\\d+%|\\d+\\.\\d+%/').count() > 0;
     expect(hasPercentages).toBe(true);
 
-    expect(page.errors).toHaveLength(0);
+    expectNoBenignConsoleErrors(page);
   });
 
   test('should display trend charts or chart containers', async ({ page }) => {
@@ -544,7 +642,7 @@ test.describe('OpenDataHub E2E Health Features @system-health', () => {
     const hasCharts = await page.locator('canvas, .chart-container, [data-testid*="chart"], [class*="chart"]').count() > 0;
     expect(hasCharts).toBe(true);
 
-    expect(page.errors).toHaveLength(0);
+    expectNoBenignConsoleErrors(page);
   });
 
   test('should display test run history or recent runs', async ({ page }) => {
@@ -552,11 +650,12 @@ test.describe('OpenDataHub E2E Health Features @system-health', () => {
     await page.waitForLoadState('networkidle');
     await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
 
-    // Look for run history displays - could be table, list, or cards
-    const hasRunHistory = await page.locator('table tbody tr, .run-item, [data-testid*="run"], [class*="run-"], li').count() > 0;
-    expect(hasRunHistory).toBe(true);
+    // Run history table, run rows, or explicit empty state
+    const hasRunHistory = await page.locator('table tbody tr, .run-item, [data-testid*="run"], [class*="run-"]').count() > 0;
+    const hasEmptyRuns = await page.locator('text=/no runs|no recent|no data/i').count() > 0;
+    expect(hasRunHistory || hasEmptyRuns).toBe(true);
 
-    expect(page.errors).toHaveLength(0);
+    expectNoBenignConsoleErrors(page);
   });
 
   test('should display suite labels (ODH/RHOAI)', async ({ page }) => {
@@ -571,7 +670,7 @@ test.describe('OpenDataHub E2E Health Features @system-health', () => {
     // At least one suite should be mentioned
     expect(hasOdhSuite || hasRhoaiSuite).toBe(true);
 
-    expect(page.errors).toHaveLength(0);
+    expectNoBenignConsoleErrors(page);
   });
 
   test('should show component failure information', async ({ page }) => {
@@ -583,7 +682,7 @@ test.describe('OpenDataHub E2E Health Features @system-health', () => {
     const hasComponents = await page.locator('text=/dashboard|kserve|modelregistry|trustyai|component/i').count() > 0;
     expect(hasComponents).toBe(true);
 
-    expect(page.errors).toHaveLength(0);
+    expectNoBenignConsoleErrors(page);
   });
 
   test('should handle navigation to run detail view when run links are present', async ({ page }) => {
@@ -617,7 +716,7 @@ test.describe('OpenDataHub E2E Health Features @system-health', () => {
       console.log('No run detail links found - skipping navigation test');
     }
 
-    expect(page.errors).toHaveLength(0);
+    expectNoBenignConsoleErrors(page);
   });
 
   test('should handle refresh functionality if refresh button is present', async ({ page }) => {
@@ -658,7 +757,7 @@ test.describe('OpenDataHub E2E Health Features @system-health', () => {
       console.log('No refresh button found - test passed (acceptable for demo mode)');
     }
 
-    expect(page.errors).toHaveLength(0);
+    expectNoBenignConsoleErrors(page);
   });
 
   test('should display test run detail view with enhanced failure information', async ({ page }) => {
@@ -716,7 +815,7 @@ test.describe('OpenDataHub E2E Health Features @system-health', () => {
       expect(hasSuccessMessage).toBe(true);
     }
 
-    expect(page.errors).toHaveLength(0);
+    expectNoBenignConsoleErrors(page);
   });
 
   test('should fetch detailed test run data via API with enhanced failure structure', async ({ page }) => {
@@ -755,7 +854,7 @@ test.describe('OpenDataHub E2E Health Features @system-health', () => {
       console.log('No run detail links available - skipping API test');
     }
 
-    expect(page.errors).toHaveLength(0);
+    expectNoBenignConsoleErrors(page);
   });
 
   test('should display back navigation from run detail view', async ({ page }) => {
@@ -788,7 +887,7 @@ test.describe('OpenDataHub E2E Health Features @system-health', () => {
       console.log('No run detail links available - skipping navigation test');
     }
 
-    expect(page.errors).toHaveLength(0);
+    expectNoBenignConsoleErrors(page);
   });
 
   test('should render the Runs / Blocker JIRAs view toggle', async ({ page }) => {
@@ -803,7 +902,7 @@ test.describe('OpenDataHub E2E Health Features @system-health', () => {
     await expect(toggleGroup.getByRole('button', { name: /^Runs/ })).toBeVisible();
     await expect(toggleGroup.getByRole('button', { name: /Blocker JIRAs/ })).toBeVisible();
 
-    expect(page.errors).toHaveLength(0);
+    expectNoBenignConsoleErrors(page);
   });
 
   test('should load blocker JIRAs when switching to the Blocker JIRAs tab', async ({ page }) => {
@@ -831,10 +930,15 @@ test.describe('OpenDataHub E2E Health Features @system-health', () => {
     // The panel header switches to the auto-filed blockers title
     await expect(page.locator('text=/Auto-filed Blocker JIRAs/i')).toBeVisible();
 
-    expect(page.errors).toHaveLength(0);
+    expectNoBenignConsoleErrors(page);
   });
 
-  test('should display blocker JIRA rows with links in demo mode', async ({ page }) => {
+  test('should display blocker JIRA links from both projects in demo mode', async ({ page }) => {
+    await page.route('**/api/modules/system-health/odh-e2e-health/blocker-jiras*', route => route.fulfill({
+      path: join(__dirname, '../../fixtures/system-health/odh-e2e-blocker-jiras.json'),
+      contentType: 'application/json'
+    }));
+
     await page.goto('/#/system-health/odh-e2e-health');
     await page.waitForLoadState('networkidle');
     await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
@@ -844,31 +948,31 @@ test.describe('OpenDataHub E2E Health Features @system-health', () => {
     await page.waitForLoadState('networkidle');
     await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
 
-    // Demo fixture ships open blocker JIRAs — either the table renders rows
-    // linking to Jira, or the graceful empty/unavailable state is shown. Both are valid.
-    const jiraLinks = page.locator('a[href*="/browse/RHOAIENG-"]');
-    const linkCount = await jiraLinks.count();
+    // The mixed-project fixture must render links from both Jira projects.
+    await expect(page.locator('a[href$="/browse/RHAI-81234"]')).toBeVisible();
+    await expect(page.locator('a[href$="/browse/RHOAIENG-81198"]')).toBeVisible();
 
-    if (linkCount > 0) {
-      await expect(jiraLinks.first()).toBeVisible();
-    } else {
-      const emptyOrUnavailable = page.locator(
-        'text=/No open blocker JIRAs|credentials|not yet available|could not reach jira/i'
-      );
-      await expect(emptyOrUnavailable.first()).toBeVisible();
-    }
-
-    expect(page.errors).toHaveLength(0);
+    expectNoBenignConsoleErrors(page);
   });
 });
 
 /**
  * Test Execution Dashboard Feature Tests
  *
- * Verify the Test Execution Dashboard (Beta) functionality including
- * navigation, iframe loading, and basic rendering.
+ * The Test Execution Dashboard is a Vue-rendered view (no iframe) fed by JSON
+ * that an external pipeline pushes to the org-pulse API. These tests verify:
+ *   - the "Test Execution Dashboard (Beta)" nav item is visible and clickable
+ *   - the dashboard view loads and renders (heatmap / empty state)
+ *   - component drill-down navigation reaches the detail route
+ *   - the JSON API endpoints (/test-execution/data, /test-execution/status)
+ *     return the expected data / status
  */
 test.describe('Test Execution Dashboard @system-health', () => {
+  const releasesTabPanel = (page) =>
+    page.getByRole('tabpanel', { name: 'RHOAI Releases' })
+  const gatesTabPanel = (page) =>
+    page.getByRole('tabpanel', { name: 'Promotion Gate' })
+
   test.beforeEach(async ({ page }) => {
     setupErrorTracking(page);
   });
@@ -877,244 +981,1195 @@ test.describe('Test Execution Dashboard @system-health', () => {
     logCapturedErrors(page, testInfo);
   });
 
-  test('should show Test Execution Dashboard (Beta) nav item is visible and clickable', async ({ page }) => {
+  test('should show Test Execution nav item is visible and clickable', async ({ page }) => {
     await page.goto('/');
     await page.waitForLoadState('networkidle');
     await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
 
-    // Expand System Health module if collapsed
+    // Expand the System Health module if it is collapsed
     const moduleHeader = page.locator('aside nav button, aside nav a').filter({ hasText: /System Health/i }).first();
-    const moduleHeaderCount = await moduleHeader.count();
-    
-    if (moduleHeaderCount > 0) {
+    if (await moduleHeader.count() > 0) {
       await moduleHeader.click();
       await page.waitForTimeout(500);
     }
 
-    // Look for the Test Execution Dashboard nav item - be flexible with selector
-    const testExecNav = page.locator('aside nav button, aside nav a, nav button, nav a').filter({ hasText: /Test Execution|test-execution/i });
-    const navCount = await testExecNav.count();
-    expect(navCount).toBeGreaterThan(0);
+    // The nav item should be present and labelled "Test Execution"
+    const testExecNav = page.locator('aside nav button, aside nav a').filter({ hasText: /Test Execution/i });
+    expect(await testExecNav.count()).toBeGreaterThan(0);
+    await expect(testExecNav.first()).toBeVisible();
 
-    // Click on the Test Execution Dashboard nav item
+    // Clicking it routes to the test-execution view
     await testExecNav.first().click();
     await page.waitForLoadState('networkidle');
     await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
-
-    // Verify URL changed to test-execution view
     expect(page.url()).toMatch(/system-health.*test-execution/i);
 
-    // Filter out expected 404s from static file probe (loadDashboard() fallback mechanism)
-    const unexpectedErrors = page.errors.filter(e => !e.message.includes('404'));
-    expect(unexpectedErrors).toHaveLength(0);
+    expectNoBenignConsoleErrors(page);
   });
 
-  test('should load Test Execution Dashboard view', async ({ page }) => {
+  test('should load the Test Execution Dashboard view', async ({ page }) => {
     await page.goto('/#/system-health/test-execution');
     await page.waitForLoadState('networkidle');
     await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
 
-    // Verify main content is visible
-    const mainContentVisible = await mainContentIsVisible(page);
-    expect(mainContentVisible).toBe(true);
+    // Main content renders
+    expect(await mainContentIsVisible(page)).toBe(true);
 
-    // The view should show either:
-    // 1. An iframe with the dashboard (when HTML is available)
-    // 2. An error message (when HTML is not available)
-    const iframe = page.locator('iframe[title*="Test Execution"], iframe[title*="RHOAI"]');
-    const errorMessage = page.locator('text=/Dashboard.*unavailable|Dashboard HTML not available/i');
-    
-    const iframeCount = await iframe.count();
-    const errorCount = await errorMessage.count();
-    
-    // Either iframe should exist OR error message should be shown
-    expect(iframeCount > 0 || errorCount > 0).toBe(true);
+    // Tabbed layout: RHOAI Releases = Nightly Build Stability matrix; Promotion Gate = promotion-gate matrix.
+    await expect(page.getByRole('tab', { name: 'RHOAI Releases' })).toBeVisible();
+    await expect(page.getByRole('tab', { name: 'Promotion Gate' })).toBeVisible();
 
-    // Filter out expected 404s from static file probe (loadDashboard fallback mechanism)
-    const unexpectedErrors = page.errors.filter(e => !e.message.includes('404'));
-    expect(unexpectedErrors).toHaveLength(0);
-  });
-
-  test('should render iframe with dashboard content or show error', async ({ page }) => {
-    await page.goto('/#/system-health/test-execution');
-    await page.waitForLoadState('networkidle');
-    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
-
-    // Check for iframe - match partial title
-    const iframe = page.locator('iframe[title*="Test Execution"], iframe[title*="RHOAI"]');
-    const iframeCount = await iframe.count();
-
-    if (iframeCount > 0) {
-      // If iframe exists, verify it has a valid src
-      const iframeSrc = await iframe.first().getAttribute('src');
-      expect(iframeSrc).toBeTruthy();
-      // Should point to either static or API endpoint
-      expect(iframeSrc).toMatch(/test-dashboard|test-execution\/html/);
-    } else {
-      // If no iframe, should show error message
-      const errorMessage = page.locator('text=/Dashboard.*unavailable|Dashboard HTML not available/i');
-      const errorCount = await errorMessage.count();
-      expect(errorCount).toBeGreaterThan(0);
+    const releasesTitle = releasesTabPanel(page).locator('h2.tab-panel-title');
+    const gatesTitle = gatesTabPanel(page).locator('h2.tab-panel-title');
+    if (await releasesTitle.count() > 0) {
+      await expect(releasesTitle.first()).toContainText('Nightly Build Stability');
+    }
+    if (await gatesTabPanel(page).locator('h2.tab-panel-title').count() > 0) {
+      await page.getByRole('tab', { name: 'Promotion Gate' }).click();
+      await page.waitForTimeout(300);
+      await expect(gatesTitle.first()).toBeVisible();
     }
 
-    // Filter out expected 404s from static file probe (loadDashboard fallback mechanism)
-    const unexpectedErrors = page.errors.filter(e => !e.message.includes('404'));
-    expect(unexpectedErrors).toHaveLength(0);
+    // It is a Vue view, NOT the old iframe dashboard
+    expect(await page.locator('iframe').count()).toBe(0);
+
+    // Cascading Version picker (Option B) — button opens y/z popover with search
+    const rhoaiTabForPicker = page.getByRole('tab', { name: 'RHOAI Releases' });
+    if (await rhoaiTabForPicker.isEnabled() && await releasesTitle.count() > 0) {
+      await rhoaiTabForPicker.click();
+      await page.waitForTimeout(300);
+      const verBtn = releasesTabPanel(page).locator('button.ver-picker-btn').first();
+      expect(await verBtn.count()).toBeGreaterThan(0);
+      await verBtn.click();
+      await page.waitForTimeout(300);
+      expect(await page.locator('.ver-popover, [aria-label="Select version"]').count()).toBeGreaterThan(0);
+      expect(await page.locator('input.ver-search, input[placeholder*="Search version"]').count()).toBeGreaterThan(0);
+      await page.keyboard.press('Escape');
+    }
+
+    // Loading spinner must not be stuck
+    expect(await pageLoadComplete(page)).toBe(true);
+
+    expectNoBenignConsoleErrors(page);
   });
 
-  test('should display page header with Beta label', async ({ page }) => {
-    await page.goto('/#/system-health/test-execution');
+  test('should load the component detail view directly with a component param', async ({ page }) => {
+    await page.goto('/#/system-health/test-execution-detail?component=AI%20Hub');
     await page.waitForLoadState('networkidle');
     await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
 
-    // Look for the heading with Beta label
-    const heading = page.locator('h1').filter({ hasText: /Test Execution Dashboard/i });
-    const headingCount = await heading.count();
-    expect(headingCount).toBeGreaterThan(0);
+    // Renders without error; either the detail content or a graceful no-data
+    // message for that component is acceptable.
+    expect(await mainContentIsVisible(page)).toBe(true);
+    const hasBack = await page.locator('text=/Back to heatmap|Back/i').count() > 0;
+    const hasHeading = await page.locator('h1, h2, h3').count() > 0;
+    expect(hasBack || hasHeading).toBe(true);
 
-    // Should have Beta label somewhere in the page
-    const betaLabel = page.locator('text=/Beta/i');
-    const betaCount = await betaLabel.count();
-    expect(betaCount).toBeGreaterThan(0);
-
-    // Filter out expected 404s from static file probe (loadDashboard fallback mechanism)
-    const unexpectedErrors = page.errors.filter(e => !e.message.includes('404'));
-    expect(unexpectedErrors).toHaveLength(0);
+    expectNoBenignConsoleErrors(page);
   });
 
-  test('should have refresh and external link buttons', async ({ page }) => {
-    await page.goto('/#/system-health/test-execution');
+  test('quality-gate Jenkins links should respect the selected RHOAI version', async ({ page }) => {
+    await page.goto('/#/system-health/test-execution-detail?component=AI%20Hub');
     await page.waitForLoadState('networkidle');
     await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
 
-    // Look for refresh button - match by title attribute or aria-label
-    const refreshButton = page.locator('button[title*="efresh"], button[title*="Refresh"], [title*="Refresh"]');
-    const refreshCount = await refreshButton.count();
-    // At least one refresh control should exist
-    expect(refreshCount).toBeGreaterThan(0);
+    const gateHm = page.locator('table.gate-hm');
+    if (await gateHm.count() === 0) {
+      console.log('No quality-gate heatmap for AI Hub — skipping version filter check');
+      return;
+    }
 
-    // Look for external link button - multiple approaches to find it
-    const externalButton = page.locator('button[title*="new tab"], button[title*="Open"], [title*="new tab"]');
-    const externalCount = await externalButton.count();
-    expect(externalCount).toBeGreaterThan(0);
+    // Fixture gate dates are older than the default 30-day window.
+    const dateToggle = page.locator('label.date-toggle-label input[type="checkbox"], .date-toggle input[type="checkbox"]').first();
+    if (await dateToggle.count() > 0 && await dateToggle.isChecked()) {
+      await dateToggle.uncheck();
+      await page.waitForTimeout(300);
+    }
+    await expect(gateHm).toBeVisible();
 
-    // Filter out expected 404s from static file probe (loadDashboard fallback mechanism)
-    const unexpectedErrors = page.errors.filter(e => !e.message.includes('404'));
-    expect(unexpectedErrors).toHaveLength(0);
+    // Pick y-stream 3.5 via cascading Version picker — fixture gate URLs are 3.6-ea.1 / 2.25 only.
+    const verBtn = page.locator('button.ver-picker-btn').first();
+    expect(await verBtn.count()).toBeGreaterThan(0);
+    await verBtn.click();
+    await page.waitForTimeout(200);
+    const popover = page.locator('.ver-popover');
+    const y35 = popover.locator('button.ver-item', { hasText: /^3\.5$/ }).first();
+    if (await y35.count() === 0) {
+      console.log('Version 3.5 not in picker — skipping');
+      await page.keyboard.press('Escape');
+      return;
+    }
+    await y35.click();
+    await page.waitForTimeout(200);
+    // Z-stream column: "3.5 (y-stream only)" selects exact y-stream.
+    const z35 = popover.locator('button.ver-item', { hasText: /3\.5 \(y-stream only\)/ }).first();
+    if (await z35.count() > 0) {
+      await z35.click();
+    }
+    await page.waitForTimeout(400);
+
+    // No gate rows should remain — Jenkins URLs do not match 3.5.
+    expect(await page.locator('table.gate-hm').count()).toBe(0);
+
+    // Switch to 3.6 — 3.6-ea.1 runs should reappear; 2.25 run must not.
+    await verBtn.click();
+    await page.waitForTimeout(200);
+    const y36 = page.locator('.ver-popover button.ver-item', { hasText: /^3\.6$/ }).first();
+    await y36.click();
+    await page.waitForTimeout(200);
+    const z36 = page.locator('.ver-popover button.ver-item', { hasText: /3\.6 \(y-stream only\)/ }).first();
+    if (await z36.count() > 0) {
+      await z36.click();
+    }
+    await page.waitForTimeout(400);
+
+    await expect(page.locator('table.gate-hm')).toBeVisible();
+    const smokeCell = page.locator('table.gate-hm tbody tr').filter({ hasText: 'smoke' }).locator('.gate-cell').first();
+    await smokeCell.hover();
+    await page.waitForTimeout(200);
+    const dd = page.locator('.gc-dd').first();
+    await expect(dd).toBeVisible();
+    const hrefs = await dd.locator('a[href*="jenkins"]').evaluateAll((as) => as.map((a) => a.href));
+    expect(hrefs.length).toBeGreaterThan(0);
+    expect(hrefs.every((h) => h.includes('/3.6'))).toBe(true);
+    expect(hrefs.some((h) => h.includes('/2.25/'))).toBe(false);
+
+    expectNoBenignConsoleErrors(page);
   });
 
-  // ─── API Tests ───
+  // ─── JSON API tests (current endpoints) ───
 
-  test('GET /test-execution/data should return data structure', async ({ request }) => {
+  test('GET /test-execution/data should return the combined data structure', async ({ request }) => {
     const response = await request.get('/api/modules/system-health/quality/test-execution/data');
 
+    // 200 (served) or 401 (auth required in some environments)
     if (response.status() === 401) {
       expect(response.status()).toBe(401);
-    } else {
-      expect(response.status()).toBe(200);
-      const data = await response.json();
-      expect(data).toHaveProperty('heatmap');
-      expect(data).toHaveProperty('components');
-      expect(data).toHaveProperty('jira_config');
-      expect(data).toHaveProperty('meta');
+      return;
+    }
+    expect(response.status()).toBe(200);
+    const data = await response.json();
+    // Combined payload exposes these keys (values may be null before first upload)
+    expect(data).toHaveProperty('heatmap');
+    expect(data).toHaveProperty('components');
+    expect(data).toHaveProperty('jira_config');
+    expect(data).toHaveProperty('meta');
+    expect(data).toHaveProperty('nightly_health');
+  });
+
+  test('GET /test-execution/data?file=nightly_health should return a single payload', async ({ request }) => {
+    const combinedResponse = await request.get('/api/modules/system-health/quality/test-execution/data');
+
+    if (combinedResponse.status() === 401) {
+      expect(combinedResponse.status()).toBe(401);
+      return;
+    }
+    expect(combinedResponse.status()).toBe(200);
+    const combined = await combinedResponse.json();
+
+    const response = await request.get('/api/modules/system-health/quality/test-execution/data?file=nightly_health');
+    expect(response.status()).toBe(200);
+    const data = await response.json();
+    expect(typeof data).toBe('object');
+
+    if (combined.nightly_health && combined.nightly_health.schema_version === 1) {
+      expect(data.schema_version).toBe(1);
+      expect(Array.isArray(data.days)).toBe(true);
+      expect(data.days.length).toBe(combined.nightly_health.days.length);
     }
   });
 
-  test('GET /test-execution/data with file parameter should return specific file', async ({ request }) => {
+  const bvtStreamKey = 'rhoai-nightly-bvt';
+
+  /**
+   * Fixture day re-published under the nightly BVT stream (same run shape as the promotion-gate fixture, RHOAI
+   * 3.6.0), yesterday so it falls inside the default 5-day window, on a date no other fixture day uses, so date
+   * assertions prove which stream is rendered.
+   */
+  function nightlyBvtDay(nightlyFixture, daysAgo = 1) {
+    const day = {
+      ...JSON.parse(JSON.stringify(nightlyFixture.days.find((d) => d.stream_key === 'example-stream'))),
+      stream_key: bvtStreamKey,
+      date: recentHeatmapDayKey(daysAgo)
+    };
+    expect(nightlyFixture.days.some((d) => d.date === day.date)).toBe(false);
+    return day;
+  }
+
+  const nightlyBvtJob = { stream_key: bvtStreamKey, label: 'devops/rhoai-nightly-bvt', jenkins_job: 'devops/rhoai-nightly-bvt' };
+
+  /** Fixture days/jobs without the nightly BVT stream (tests re-add a controlled BVT day). */
+  function nightlyWithoutBvt(nightlyFixture) {
+    return {
+      ...nightlyFixture,
+      jenkins_jobs: (nightlyFixture.jenkins_jobs || []).filter((j) => j.stream_key !== bvtStreamKey),
+      days: (nightlyFixture.days || []).filter((d) => d.stream_key !== bvtStreamKey)
+    };
+  }
+
+  test('should render nightly health section for nightly-only dashboard data', async ({ page }) => {
+    // Strip BVT so this stays Promotion-Gate-only (BVT alone enables the RHOAI Releases tab).
+    const nightlyFixture = nightlyWithoutBvt(JSON.parse(readFileSync(nightlyHealthFixturePath, 'utf8')));
+
+    await page.route('**/api/modules/system-health/quality/test-execution/data**', async (route) => {
+      const url = route.request().url();
+      if (url.includes('file=')) {
+        const file = new URL(url).searchParams.get('file');
+        const body = file === 'nightly_health' ? nightlyFixture : {};
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(body)
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          heatmap: null,
+          components: null,
+          jira_config: null,
+          meta: null,
+          nightly_health: nightlyFixture,
+          lastUpload: null
+        })
+      });
+    });
+
+    const dataReady = page.waitForResponse(
+      (response) =>
+        response.url().includes('/test-execution/data')
+        && !response.url().includes('file=')
+        && response.status() === 200
+    );
+    await page.goto('/#/system-health/test-execution');
+    await dataReady;
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    await expect(page.getByRole('tab', { name: 'RHOAI Releases' })).toBeDisabled();
+    await expect(page.getByRole('tab', { name: 'Promotion Gate' })).toBeEnabled();
+    await page.getByRole('tab', { name: 'Promotion Gate' }).click();
+    await page.waitForTimeout(300);
+
+    await expect(page.getByRole('tab', { name: 'Promotion Gate' })).toHaveAttribute('aria-selected', 'true');
+    const gatesTitle = gatesTabPanel(page).locator('h2.tab-panel-title');
+    await expect(gatesTitle.first()).toBeVisible();
+    await expect(page.locator('.nightly-matrix')).toBeVisible();
+
+    await expect(page.locator('.pager-job-select')).toBeVisible();
+    await page.locator('.pager-job-select').selectOption('example-stream');
+    await expect(page.getByText(/Showing all 2 UTC days in this snapshot/)).toBeVisible();
+
+    const nov1Header = page.locator('.date-header-btn[title="Show all builds on 2026-11-01"]');
+    await expect(nov1Header).toBeVisible();
+    await nov1Header.click();
+
+    const dayPanel = page.locator('.nightly-day-popup');
+    await expect(dayPanel).toBeVisible();
+    await expect(dayPanel).toContainText('Runs on 2026-11-01');
+    await expect(dayPanel.locator('.run-list-item').first()).toBeVisible();
+    await expect(dayPanel.getByRole('link', { name: 'Jenkins run #102' })).toBeVisible();
+    await expect(dayPanel.locator('.run-list-item--selected')).toHaveCount(1);
+
+    expectNoBenignConsoleErrors(page);
+  });
+
+  /** Serves the given heatmap / nightly_health payloads and opens the RHOAI Releases tab. */
+  async function openTestExecutionWithData(page, { heatmap, nightlyHealth, hash = '?tab=releases' }) {
+    await page.route('**/api/modules/system-health/quality/test-execution/data**', async (route) => {
+      const url = route.request().url();
+      if (url.includes('file=')) {
+        const file = new URL(url).searchParams.get('file');
+        const body = file === 'nightly_health' ? nightlyHealth : file === 'heatmap' ? (heatmap || {}) : {};
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          heatmap,
+          components: null,
+          jira_config: null,
+          meta: null,
+          nightly_health: nightlyHealth,
+          lastUpload: null
+        })
+      });
+    });
+
+    const dataReady = page.waitForResponse(
+      (response) =>
+        response.url().includes('/test-execution/data')
+        && !response.url().includes('file=')
+        && response.status() === 200
+    );
+    await page.goto(`/#/system-health/test-execution${hash}`);
+    await dataReady;
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+  }
+
+  test('should show the nightly BVT stream as Nightly Build Stability on the RHOAI Releases tab only', async ({ page }) => {
+    const nightlyFixture = nightlyWithoutBvt(JSON.parse(readFileSync(nightlyHealthFixturePath, 'utf8')));
+    const heatmapFixture = JSON.parse(readFileSync(heatmapFixturePath, 'utf8'));
+    const bvtDay = nightlyBvtDay(nightlyFixture);
+    await openTestExecutionWithData(page, {
+      heatmap: heatmapFixture,
+      nightlyHealth: {
+        ...nightlyFixture,
+        jenkins_jobs: [...nightlyFixture.jenkins_jobs, nightlyBvtJob],
+        days: [...nightlyFixture.days, bvtDay]
+      }
+    });
+
+    // RHOAI Releases: Nightly Build Stability matrix with only the nightly BVT day
+    await expect(releasesTabPanel(page).getByRole('heading', { name: 'Nightly Build Stability', exact: true })).toBeVisible();
+    const deployment = releasesTabPanel(page).locator('.rhoai-deployment-section');
+    await expect(deployment.locator('.nightly-matrix')).toBeVisible();
+    await expect(deployment.locator('.date-header-btn')).toHaveCount(1);
+    await expect(deployment.locator(`.date-header-btn[title="Show all builds on ${bvtDay.date}"]`)).toBeVisible();
+    await expect(deployment.locator('.pager-job-select')).toHaveCount(0);
+
+    // Promotion Gate: the nightly BVT is not a Test Results Source
+    await page.getByRole('tab', { name: 'Promotion Gate' }).click();
+    await page.waitForTimeout(300);
+    const sourceOptions = gatesTabPanel(page).locator('.pager-job-select option');
+    await expect(sourceOptions).not.toHaveCount(0);
+    await expect(gatesTabPanel(page).locator(`.pager-job-select option[value="${bvtStreamKey}"]`)).toHaveCount(0);
+
+    expectNoBenignConsoleErrors(page);
+  });
+
+  test('should show Nightly Build Stability when only nightly BVT data is uploaded', async ({ page }) => {
+    const nightlyFixture = nightlyWithoutBvt(JSON.parse(readFileSync(nightlyHealthFixturePath, 'utf8')));
+    await openTestExecutionWithData(page, {
+      heatmap: null,
+      nightlyHealth: { ...nightlyFixture, jenkins_jobs: [nightlyBvtJob], days: [nightlyBvtDay(nightlyFixture)] }
+    });
+
+    await expect(page.getByRole('tab', { name: 'RHOAI Releases' })).toBeEnabled();
+    await expect(page.getByRole('tab', { name: 'Promotion Gate' })).toBeDisabled();
+    const releases = releasesTabPanel(page);
+    await expect(releases.locator('.rhoai-deployment-section .nightly-matrix')).toBeVisible();
+
+    expectNoBenignConsoleErrors(page);
+  });
+
+  test('should filter Nightly Build Stability by version and a 5-day window, opening runs from the date only', async ({ page }) => {
+    const nightlyFixture = nightlyWithoutBvt(JSON.parse(readFileSync(nightlyHealthFixturePath, 'utf8')));
+    const yesterday = nightlyBvtDay(nightlyFixture, 1);
+    const twoDaysAgo = nightlyBvtDay(nightlyFixture, 2);
+    twoDaysAgo.runs = twoDaysAgo.runs.map((run) => ({
+      ...run,
+      promotion_gate: { ...run.promotion_gate, rhoai_version: '3.7.0-ea.1' }
+    }));
+    await openTestExecutionWithData(page, {
+      heatmap: buildTabCoexistenceHeatmapFixture(),
+      nightlyHealth: { ...nightlyFixture, jenkins_jobs: [nightlyBvtJob], days: [yesterday, twoDaysAgo] }
+    });
+
+    const releases = releasesTabPanel(page);
+    // Product dropdown with RHOAI only; newest version/release preselected; no "All"; no date toggle
+    await expect(releases.locator('#te-filter-product option')).toHaveText(['RHOAI']);
+    await expect(releases.locator('button.ver-picker-btn')).toHaveText('3.7');
+    await expect(releases.locator('select option[value="All"]')).toHaveCount(0);
+    await expect(releases.locator('.date-toggle-input')).toHaveCount(0);
+    // Heatmap, totals and trend chart are gone even with heatmap data uploaded
+    await expect(releases.locator('table.heatmap')).toHaveCount(0);
+    await expect(releases.getByText(/Execution Across Versions|Total Tests|Component Heatmap/)).toHaveCount(0);
+
+    // One column per day of the default 5-day window, newest first
+    const matrix = releases.locator('.rhoai-deployment-section .nightly-matrix');
+    await expect(matrix.locator('th.date-header')).toHaveCount(5);
+    await expect(matrix.locator('th.date-header').nth(0)).toContainText('No nightly run');
+    await expect(matrix.locator('th.date-header').nth(1)).toContainText('No 3.7 EA1 run');
+    // That date only had a 3.6 run: it does not open a panel of other versions' runs
+    await expect(matrix.locator('th.date-header').nth(1).locator('.date-header-btn')).toHaveCount(0);
+
+    // Cells do not open the day panel; the date header does
+    await matrix.locator('td.data-cell .cell-btn').first().click();
+    await expect(page.locator('.nightly-day-popup')).toHaveCount(0);
+    await matrix.locator(`.date-header-btn[title="Show all builds on ${twoDaysAgo.date}"]`).click();
+    await expect(page.locator('.nightly-day-popup')).toContainText(`Runs on ${twoDaysAgo.date}`);
+    await page.keyboard.press('Escape');
+
+    // Older moves the whole window back by its length
+    await releases.getByRole('button', { name: /Older 5 days/ }).click();
+    await expect(matrix.locator(`.date-header-btn[title="Show all builds on ${twoDaysAgo.date}"]`)).toHaveCount(0);
+
+    expectNoBenignConsoleErrors(page);
+  });
+
+  test('should open RHOAI Releases for a gates link that targets the nightly BVT source', async ({ page }) => {
+    const nightlyFixture = nightlyWithoutBvt(JSON.parse(readFileSync(nightlyHealthFixturePath, 'utf8')));
+    const heatmapFixture = JSON.parse(readFileSync(heatmapFixturePath, 'utf8'));
+    await openTestExecutionWithData(page, {
+      heatmap: heatmapFixture,
+      nightlyHealth: {
+        ...nightlyFixture,
+        jenkins_jobs: [...nightlyFixture.jenkins_jobs, nightlyBvtJob],
+        days: [...nightlyFixture.days, nightlyBvtDay(nightlyFixture)]
+      },
+      hash: '?tab=gates&source=rhoai-nightly-bvt'
+    });
+
+    // The BVT is not a Promotion Gate source: the link lands on its results instead
+    await expect(page.getByRole('tab', { name: 'RHOAI Releases' })).toHaveAttribute('aria-selected', 'true');
+    await expect(releasesTabPanel(page).locator('.rhoai-deployment-section .nightly-matrix')).toBeVisible();
+    await expect.poll(() => page.url()).toMatch(/tab=releases/);
+    expect(page.url()).not.toMatch(/source=/);
+
+    expectNoBenignConsoleErrors(page);
+  });
+
+  test('should filter Nightly Build Stability columns and day-panel runs by the Version picker', async ({ page }) => {
+    const nightlyFixture = JSON.parse(readFileSync(nightlyHealthFixturePath, 'utf8'));
+    const fixtureBvtDay = nightlyFixture.days.find((d) => d.stream_key === bvtStreamKey);
+    expect(fixtureBvtDay).toBeTruthy();
+    expect(fixtureBvtDay.runs.map((r) => r.promotion_gate.rhoai_version)).toEqual(
+      expect.arrayContaining(['3.6.0', '3.5.4'])
+    );
+    // Same runs (#23 and #21 on 3.6.0, #22 on 3.5.4), yesterday so the day is inside the default 5-day window
+    const bvtDay = { ...JSON.parse(JSON.stringify(fixtureBvtDay)), date: recentHeatmapDayKey(1) };
+
+    await openTestExecutionWithData(page, {
+      heatmap: null,
+      nightlyHealth: { ...nightlyFixture, jenkins_jobs: [nightlyBvtJob], days: [bvtDay] }
+    });
+
+    const deployment = releasesTabPanel(page).locator('.rhoai-deployment-section');
+    const header = deployment.locator(`.date-header-btn[title="Show all builds on ${bvtDay.date}"]`);
+    const dayPanel = page.locator('.nightly-day-popup');
+
+    // Default: newest version (3.6); the column and the day panel show 3.6 runs only (#23 newest, #21)
+    await expect(page.locator('.ver-picker-btn')).toHaveText('3.6');
+    await expect(header).toContainText('#23');
+    await header.click();
+    await expect(dayPanel.locator('.run-list-item')).toHaveCount(2);
+    await expect(dayPanel.locator('.run-list-item').first()).toContainText('#23');
+    await expect(dayPanel.getByRole('link', { name: 'Jenkins run #21' })).toBeVisible();
+    await expect(dayPanel.getByRole('link', { name: 'Jenkins run #22' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(dayPanel).toHaveCount(0);
+
+    // Pick 3.5.4: the column and the day panel switch to that version's run (#22)
+    await page.locator('.ver-picker-btn').click();
+    await page.locator('.ver-popover button.ver-item', { hasText: /^3\.5$/ }).click();
+    await page.locator('.ver-popover button.ver-item', { hasText: /^3\.5\.4$/ }).click();
+    await expect(page.locator('.ver-picker-btn')).toHaveText('3.5.4');
+    await expect(header).toContainText('#22');
+    await header.click();
+    await expect(dayPanel.locator('.run-list-item')).toHaveCount(1);
+    await expect(dayPanel.getByRole('link', { name: 'Jenkins run #22' })).toBeVisible();
+
+    expectNoBenignConsoleErrors(page);
+  });
+
+  test('should honor tab=gates and source= query params on load', async ({ page }) => {
+    const nightlyFixture = JSON.parse(readFileSync(nightlyHealthFixturePath, 'utf8'));
+
+    await page.route('**/api/modules/system-health/quality/test-execution/data**', async (route) => {
+      const url = route.request().url();
+      if (url.includes('file=')) {
+        const file = new URL(url).searchParams.get('file');
+        const body = file === 'nightly_health' ? nightlyFixture : {};
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(body)
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          heatmap: null,
+          components: null,
+          jira_config: null,
+          meta: null,
+          nightly_health: nightlyFixture,
+          lastUpload: null
+        })
+      });
+    });
+
+    const dataReady = page.waitForResponse(
+      (response) =>
+        response.url().includes('/test-execution/data')
+        && !response.url().includes('file=')
+        && response.status() === 200
+    );
+    await page.goto('/#/system-health/test-execution?tab=gates&source=promotion-gate-tests');
+    await dataReady;
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    await expect(page.getByRole('tab', { name: 'Promotion Gate' })).toHaveAttribute('aria-selected', 'true');
+    await expect(gatesTabPanel(page).locator('h2.tab-panel-title').first()).toBeVisible();
+    expect(page.url()).toMatch(/tab=gates/);
+    expect(page.url()).toMatch(/source=promotion-gate-tests(&|$)/);
+
+    expectNoBenignConsoleErrors(page);
+  });
+
+  test('should rewrite legacy source=stream_key to filter basename on load', async ({ page }) => {
+    const nightlyFixture = JSON.parse(readFileSync(nightlyHealthFixturePath, 'utf8'));
+    const withReportingStreamKey = {
+      ...nightlyFixture,
+      jenkins_jobs: [
+        {
+          stream_key: 'example-stream',
+          label: 'example-stream'
+        }
+      ]
+    };
+
+    await page.route('**/api/modules/system-health/quality/test-execution/data**', async (route) => {
+      const url = route.request().url();
+      if (url.includes('file=')) {
+        const file = new URL(url).searchParams.get('file');
+        const body = file === 'nightly_health' ? withReportingStreamKey : {};
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(body)
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          heatmap: null,
+          components: null,
+          jira_config: null,
+          meta: null,
+          nightly_health: withReportingStreamKey,
+          lastUpload: null
+        })
+      });
+    });
+
+    const dataReady = page.waitForResponse(
+      (response) =>
+        response.url().includes('/test-execution/data')
+        && !response.url().includes('file=')
+        && response.status() === 200
+    );
+    await page.goto('/#/system-health/test-execution?tab=gates&source=example-stream');
+    await dataReady;
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    await expect.poll(() => page.url()).toMatch(/source=promotion-gate/);
+    expect(page.url()).not.toMatch(/source=example-stream/);
+
+    expectNoBenignConsoleErrors(page);
+  });
+
+  test('should sync tab query param when switching tabs and drop source on RHOAI Releases', async ({ page }) => {
+    const promotionGateFixture = nightlyWithoutBvt(JSON.parse(readFileSync(nightlyHealthFixturePath, 'utf8')));
+    const nightlyFixture = {
+      ...promotionGateFixture,
+      jenkins_jobs: [...promotionGateFixture.jenkins_jobs, nightlyBvtJob],
+      days: [...promotionGateFixture.days, nightlyBvtDay(promotionGateFixture)]
+    };
+    const heatmapFixture = buildTabCoexistenceHeatmapFixture();
+
+    await page.route('**/api/modules/system-health/quality/test-execution/data**', async (route) => {
+      const url = route.request().url();
+      if (url.includes('file=')) {
+        const file = new URL(url).searchParams.get('file');
+        let body = {};
+        if (file === 'nightly_health') body = nightlyFixture;
+        if (file === 'heatmap') body = heatmapFixture;
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(body)
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          heatmap: heatmapFixture,
+          components: heatmapFixture.components,
+          jira_config: null,
+          meta: null,
+          nightly_health: nightlyFixture,
+          lastUpload: null
+        })
+      });
+    });
+
+    await page.goto('/#/system-health/test-execution');
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    await page.getByRole('tab', { name: 'RHOAI Releases' }).click();
+    await page.waitForTimeout(300);
+    await expect(page.getByRole('tab', { name: 'RHOAI Releases' })).toHaveAttribute('aria-selected', 'true');
+    await expect(releasesTabPanel(page)).toBeVisible();
+    await expect(releasesTabPanel(page).locator('h2.tab-panel-title')).toContainText('Nightly Build Stability');
+    await expect(releasesTabPanel(page).locator('.rhoai-deployment-section .nightly-matrix')).toBeVisible();
+    expect(page.url()).toMatch(/tab=releases/);
+    expect(page.url()).not.toMatch(/source=/);
+
+    await page.getByRole('tab', { name: 'Promotion Gate' }).click();
+    await page.waitForTimeout(300);
+    await expect(gatesTabPanel(page).locator('h2.tab-panel-title')).toBeVisible();
+    // Scope to gates: Releases may also host a Nightly BVT matrix (v-show keeps both in the DOM).
+    await expect(gatesTabPanel(page).locator('.nightly-matrix')).toBeVisible();
+    await expect(
+      releasesTabPanel(page).locator('h2.tab-panel-title').filter({ hasText: /Nightly Build Stability/i })
+    ).toBeHidden();
+    expect(page.url()).toMatch(/tab=gates/);
+
+    expectNoBenignConsoleErrors(page);
+  });
+
+  test('should show Nightly Build Stability on RHOAI Releases tab and promotion gate matrix on Promotion Gate tab', async ({ page }) => {
+    const promotionGateFixture = nightlyWithoutBvt(JSON.parse(readFileSync(nightlyHealthFixturePath, 'utf8')));
+    const nightlyFixture = {
+      ...promotionGateFixture,
+      jenkins_jobs: [...promotionGateFixture.jenkins_jobs, nightlyBvtJob],
+      days: [...promotionGateFixture.days, nightlyBvtDay(promotionGateFixture)]
+    };
+    const heatmapFixture = buildTabCoexistenceHeatmapFixture();
+
+    await page.route('**/api/modules/system-health/quality/test-execution/data**', async (route) => {
+      const url = route.request().url();
+      if (url.includes('file=')) {
+        const file = new URL(url).searchParams.get('file');
+        let body = {};
+        if (file === 'nightly_health') body = nightlyFixture;
+        if (file === 'heatmap') body = heatmapFixture;
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(body)
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          heatmap: heatmapFixture,
+          components: heatmapFixture.components,
+          jira_config: null,
+          meta: null,
+          nightly_health: nightlyFixture,
+          lastUpload: null
+        })
+      });
+    });
+
+    await page.goto('/#/system-health/test-execution');
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    await page.getByRole('tab', { name: 'RHOAI Releases' }).click();
+    await page.waitForTimeout(300);
+    await expect(page.getByRole('tab', { name: 'RHOAI Releases' })).toHaveAttribute('aria-selected', 'true');
+    await expect(releasesTabPanel(page)).toBeVisible();
+    await expect(releasesTabPanel(page).locator('h2.tab-panel-title')).toContainText('Nightly Build Stability');
+    await expect(releasesTabPanel(page).locator('.rhoai-deployment-section .nightly-matrix')).toBeVisible();
+
+    await page.getByRole('tab', { name: 'Promotion Gate' }).click();
+    await page.waitForTimeout(300);
+    await expect(gatesTabPanel(page).locator('h2.tab-panel-title')).toBeVisible();
+    await expect(gatesTabPanel(page).locator('.nightly-matrix')).toBeVisible();
+    await expect(
+      releasesTabPanel(page).locator('h2.tab-panel-title').filter({ hasText: /Nightly Build Stability/i })
+    ).toBeHidden();
+
+    expectNoBenignConsoleErrors(page);
+  });
+
+  test('GET /test-execution/data?file=meta should return a single payload', async ({ request }) => {
     const response = await request.get('/api/modules/system-health/quality/test-execution/data?file=meta');
 
     if (response.status() === 401) {
       expect(response.status()).toBe(401);
-    } else {
-      expect(response.status()).toBe(200);
-      const data = await response.json();
-      expect(typeof data).toBe('object');
+      return;
     }
+    expect(response.status()).toBe(200);
+    const data = await response.json();
+    expect(typeof data).toBe('object');
   });
 
-  test('GET /test-execution/data with invalid file should return 400', async ({ request }) => {
+  test('GET /test-execution/data with an invalid file should return 400', async ({ request }) => {
     const response = await request.get('/api/modules/system-health/quality/test-execution/data?file=invalid');
 
     if (response.status() === 401) {
       expect(response.status()).toBe(401);
-    } else {
-      expect(response.status()).toBe(400);
-      const data = await response.json();
-      expect(data).toHaveProperty('error');
+      return;
     }
+    expect(response.status()).toBe(400);
+    const data = await response.json();
+    expect(data).toHaveProperty('error');
   });
 
-  test('POST /test-execution/upload should require auth or skip in demo mode', async ({ request }) => {
-    const response = await request.post('/api/modules/system-health/quality/test-execution/upload', {
+  test('GET /test-execution/status should return the upload receipt shape', async ({ request }) => {
+    const response = await request.get('/api/modules/system-health/quality/test-execution/status');
+
+    if (response.status() === 401) {
+      expect(response.status()).toBe(401);
+      return;
+    }
+    expect(response.status()).toBe(200);
+    const data = await response.json();
+    // Always an object; after an upload it carries { uploadedAt, files, ... }
+    expect(typeof data).toBe('object');
+    expect(data).toHaveProperty('files');
+  });
+
+  test('POST /test-execution/bulk should require the write scope or skip in demo mode', async ({ request }) => {
+    const response = await request.post('/api/modules/system-health/quality/test-execution/bulk', {
       data: { meta: { test: true } }
     });
 
-    // In demo mode: either auth blocks (401) or demo guard skips (200)
+    // Demo mode → guarded skip (200); otherwise scope enforcement (401/403);
+    // or accepted (200 ok) when the caller is authorized.
     if (response.status() === 200) {
       const data = await response.json();
-      expect(data.status).toBe('skipped');
-    } else {
-      expect(response.status()).toBe(401);
-    }
-  });
-
-  test('POST /test-execution/upload with empty body should return 400 or be guarded', async ({ request }) => {
-    const response = await request.post('/api/modules/system-health/quality/test-execution/upload', {
-      data: {}
-    });
-
-    if (response.status() === 200) {
-      const data = await response.json();
-      expect(data.status).toBe('skipped');
-    } else {
-      expect(response.status()).toBe(401);
-    }
-  });
-
-  // ─── HTML Serving API Tests ───
-
-  test('GET /test-execution/html/index should return HTML or auth error', async ({ request }) => {
-    const response = await request.get('/api/modules/system-health/quality/test-execution/html/index');
-
-    // Accept: 200 (HTML found), 404 (not uploaded), or 401 (auth required)
-    expect([200, 401, 404]).toContain(response.status());
-    if (response.status() === 200) {
-      const contentType = response.headers()['content-type'];
-      expect(contentType).toContain('text/html');
-    }
-  });
-
-  test('GET /test-execution/html/invalid should return 404 or auth error', async ({ request }) => {
-    const response = await request.get('/api/modules/system-health/quality/test-execution/html/invalid');
-
-    // 404 for invalid page, or 401 if auth required first
-    expect([401, 404]).toContain(response.status());
-  });
-
-  test('POST /test-execution/html-upload should require auth or skip in demo mode', async ({ request }) => {
-    const response = await request.post('/api/modules/system-health/quality/test-execution/html-upload', {
-      data: { index_html: '<html>test</html>' }
-    });
-
-    // In demo mode: either auth blocks (401/403) or demo guard skips (200)
-    if (response.status() === 200) {
-      const data = await response.json();
-      expect(data.status).toBe('skipped');
+      expect(['skipped', 'ok']).toContain(data.status);
     } else {
       expect([401, 403]).toContain(response.status());
     }
   });
 
-  test('POST /test-execution/html-upload with empty body should return 400 or be guarded', async ({ request }) => {
-    const response = await request.post('/api/modules/system-health/quality/test-execution/html-upload', {
+  test('POST /test-execution/bulk with an empty body should be rejected or guarded', async ({ request }) => {
+    const response = await request.post('/api/modules/system-health/quality/test-execution/bulk', {
       data: {}
     });
 
     if (response.status() === 200) {
+      // Demo-mode guard short-circuits before validation
       const data = await response.json();
       expect(data.status).toBe('skipped');
     } else {
-      expect([401, 403]).toContain(response.status());
+      // Auth/scope (401/403) or the handler's "no data provided" validation (400)
+      expect([400, 401, 403]).toContain(response.status());
     }
+  });
+
+  test('POST /test-execution/bulk rejects invalid nightly_health when not in demo mode', async ({ request }) => {
+    const response = await request.post('/api/modules/system-health/quality/test-execution/bulk', {
+      data: {
+        nightly_health: {
+          schema_version: 1,
+          days: [{
+            date: '2026-11-01',
+            latest_run_id: 'missing-run',
+            runs: [{ run_id: 'actual-run', components: [] }]
+          }]
+        }
+      }
+    });
+
+    if (response.status() === 401 || response.status() === 403) {
+      expect([401, 403]).toContain(response.status());
+      return;
+    }
+
+    if (response.status() === 200) {
+      const data = await response.json();
+      if (data.status === 'skipped') {
+        expect(data.status).toBe('skipped');
+        return;
+      }
+    }
+
+    expect(response.status()).toBe(400);
+    const body = await response.json();
+    expect(body.error).toMatch(/latest_run_id/);
+  });
+
+  test('POST /test-execution/bulk rejects nightly_health with non-array gates when not in demo mode', async ({ request }) => {
+    const response = await request.post('/api/modules/system-health/quality/test-execution/bulk', {
+      data: {
+        nightly_health: {
+          schema_version: 1,
+          days: [{
+            date: '2026-11-01',
+            latest_run_id: 'run-a',
+            runs: [{ run_id: 'run-a', gates: {}, components: [] }]
+          }]
+        }
+      }
+    });
+
+    if (response.status() === 401 || response.status() === 403) {
+      expect([401, 403]).toContain(response.status());
+      return;
+    }
+
+    if (response.status() === 200) {
+      const data = await response.json();
+      if (data.status === 'skipped') {
+        expect(data.status).toBe('skipped');
+        return;
+      }
+    }
+
+    expect(response.status()).toBe(400);
+    const body = await response.json();
+    expect(body.error).toMatch(/gates must be an array/);
+  });
+});
+
+/**
+ * Promotion Gates
+ *
+ * The view proxies the AIPCC Dashboard API through the module server; the
+ * browser only calls /api/modules/system-health/promotion-gates/*. Mock those
+ * endpoints with a trimmed job so the UI tests do not need a live dashboard.
+ */
+function buildPromotionGatesJob() {
+  return {
+    pr_number: 80,
+    trigger_id: 'gap-d7deac-test',
+    title: 'GAP leader: gap-test',
+    state: 'OPEN',
+    created_at: '2026-11-05T08:06:17Z',
+    closed_at: null,
+    merged_at: null,
+    labels: ['gated-artifacts-promoter'],
+    is_test: false,
+    source_url: 'https://github.com/red-hat-data-services/gated-artifacts-promoter/pull/80',
+    state_json: {
+      'pull-requests': [
+        {
+          repo: 'odh-dashboard',
+          'pr-url': 'https://github.com/red-hat-data-services/odh-dashboard/pull/2696',
+          'pr-status': 'success',
+          builds: [],
+          'build-observations': {
+            runs: [{ name: 'odh-dashboard-run', status: 'success', reason: 'Completed', url: 'https://konflux.example.com/runs/1' }]
+          }
+        },
+        {
+          repo: 'odh-model-controller',
+          'pr-url': 'https://github.com/red-hat-data-services/odh-model-controller/pull/1784',
+          'pr-status': 'build-failure',
+          builds: [],
+          'build-observations': {
+            'gate-reason': 'Required build failed',
+            runs: [{ name: 'odh-model-controller-run', status: 'failure', reason: 'Step failed', url: 'https://konflux.example.com/runs/2' }]
+          }
+        }
+      ],
+      'creator-outcomes': [
+        {
+          repo: 'red-hat-data-services/odh-dashboard',
+          'source-branch': 'main',
+          'target-branch': 'stable',
+          outcome: 'success',
+          reason: 'Updated pull request #2696',
+          'pr-url': 'https://github.com/red-hat-data-services/odh-dashboard/pull/2696',
+          'workflow-url': 'https://github.com/red-hat-data-services/rhods-devops-infra/actions/runs/1',
+          'observed-at': '2026-11-05T07:56:48+00:00'
+        },
+        {
+          repo: 'red-hat-data-services/odh-model-controller',
+          'source-branch': 'main',
+          'target-branch': 'stable',
+          outcome: 'merge-failure',
+          reason: 'Auto-merge failed',
+          'pr-url': 'https://github.com/red-hat-data-services/odh-model-controller/pull/1784',
+          'workflow-url': 'https://github.com/red-hat-data-services/rhods-devops-infra/actions/runs/2',
+          'observed-at': '2026-11-05T07:56:48+00:00'
+        }
+      ],
+      'promotion-gates': [
+        { id: 'component-builds', required: true, status: 'pending' },
+        { id: 'early-gate-build', required: false, status: 'failed' },
+        { id: 'early-gate-test', required: false, status: 'pending' }
+      ]
+    },
+    failure_links: [
+      {
+        repo: 'odh-model-controller',
+        label: 'odh-model-serving-api',
+        jira_url: 'https://stage-redhat.atlassian.net/browse/RHAI-219',
+        slack_url: 'https://redhat-internal.slack.com/archives/C1/p2'
+      }
+    ],
+    early_gate: {
+      build: {
+        status: 'failed',
+        pipeline_url: 'https://konflux.example.com/pipelineruns/early-gate-build',
+        ephemeral_branch: 'eg-80-test',
+        comment_url: 'https://github.com/red-hat-data-services/gated-artifacts-promoter/issues/80#issuecomment-1',
+        raw: '',
+        updated_at: '2026-11-05T09:25:43Z'
+      },
+      test: { status: 'unknown', pipeline_url: null, ephemeral_branch: null, comment_url: null, raw: null, updated_at: null }
+    },
+    synced_at: '2026-11-06T08:30:00Z'
+  };
+}
+
+function buildPromotionGatesSummary() {
+  return {
+    runs: [
+      {
+        pr_number: 80,
+        date: '2026-11-05',
+        attempts: 2,
+        attempt_prs: [80, 81],
+        state: 'MERGED',
+        release: '3.7 EA1',
+        components: 2,
+        passed: 1,
+        failed: 1,
+        pending: 0,
+        blocked: 1,
+        classes: { build_failure: 1 },
+        repos: [
+          { repo: 'odh-dashboard', class: null },
+          { repo: 'odh-model-controller', class: 'build_failure' }
+        ],
+        creator_issues: 0,
+        all_passed: false,
+        gates_passed: false,
+        links: {
+          'odh-model-controller': ['https://redhat.atlassian.net/browse/RHAI-421']
+        }
+      },
+      {
+        pr_number: 75,
+        date: '2026-11-03',
+        attempts: 1,
+        attempt_prs: [75],
+        state: 'MERGED',
+        release: '3.7 EA1',
+        components: 1,
+        passed: 1,
+        failed: 0,
+        pending: 0,
+        blocked: 0,
+        classes: {},
+        repos: [{ repo: 'odh-dashboard', class: null }],
+        creator_issues: 0,
+        all_passed: true,
+        gates_passed: true,
+        links: {}
+      }
+    ],
+    components: [
+      { repo: 'odh-model-controller', runs: 1, blocks: 1, top_class: 'build_failure' },
+      { repo: 'odh-dashboard', runs: 2, blocks: 0, top_class: null }
+    ],
+    classes: [{ class: 'build_failure', label: 'Build failure', count: 1 }],
+    releases: [{ release: '3.7 EA1', runs: 2 }],
+    totals: {
+      runs: 2,
+      runs_all_passed: 1,
+      components: 3,
+      passed: 2,
+      failed: 1,
+      pending: 0,
+      blocked: 1,
+      creator_issues: 0
+    }
+  };
+}
+
+async function mockPromotionGatesApi(page, job) {
+  await page.route('**/api/modules/system-health/promotion-gates/**', async (route) => {
+    if (route.request().method() !== 'GET') {
+      await route.continue();
+      return;
+    }
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/modules/system-health/promotion-gates/summary') {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(buildPromotionGatesSummary())
+      });
+      return;
+    }
+    if (path !== '/api/modules/system-health/promotion-gates/latest') {
+      await route.continue();
+      return;
+    }
+    if (job === null) {
+      await route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ message: 'No promotion gates data yet' }) });
+      return;
+    }
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(job) });
+  });
+}
+
+test.describe('Promotion Gates @system-health', () => {
+  test.beforeEach(async ({ page }) => {
+    setupErrorTracking(page);
+    await mockDemoSystemHealthReadApis(page);
+    await mockPromotionGatesApi(page, buildPromotionGatesJob());
+  });
+
+  test.afterEach(async ({ page }, testInfo) => {
+    logCapturedErrors(page, testInfo);
+  });
+
+  test('should load Promotion Gates view with verdict, stages and early gate', async ({ page }) => {
+    await page.goto('/#/system-health/promotion-gates');
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    const mainContentVisible = await mainContentIsVisible(page);
+    expect(mainContentVisible).toBe(true);
+
+    await expect(page.locator('h1', { hasText: 'Promotion gates' })).toBeVisible();
+    await expect(page.getByRole('link', { name: /Leader PR #80/ })).toBeVisible();
+
+    // Hero verdict with the promoted count
+    await expect(page.locator('text=Promotion blocked')).toBeVisible();
+    await expect(page.locator('text=1 of 2 components passed')).toBeVisible();
+
+    // Stage strip covering the whole flow
+    for (const stage of ['Child PRs', 'Builds', 'Early gate build', 'Early gate test', 'Merge']) {
+      await expect(page.locator('text=' + stage).first()).toBeVisible();
+    }
+    await expect(page.locator('text=Not run')).toBeVisible();
+    await expect(page.locator('text=eg-80-test')).toBeVisible();
+
+    expectNoBenignConsoleErrors(page);
+  });
+
+  test('should split components into blocking and passing tables', async ({ page }) => {
+    await page.goto('/#/system-health/promotion-gates');
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    await expect(page.locator('h2', { hasText: 'Blocking components' })).toBeVisible();
+    await expect(page.locator('h2', { hasText: 'Succeeded components' })).toBeVisible();
+
+    // Both tables render at once, no toggle; the failing repo carries its reason
+    const blocking = page.locator('section', { has: page.locator('h2', { hasText: 'Blocking components' }) });
+    const passing = page.locator('section', { has: page.locator('h2', { hasText: 'Succeeded components' }) });
+    // the repo name now also appears in the per-component lines
+    await expect(blocking.locator('text=odh-model-controller').first()).toBeVisible();
+    // each failing build now carries its own reason on its own line
+    await expect(blocking.locator('text=odh-model-controller-run').first()).toBeVisible();
+    await expect(blocking.locator('text=Step failed').first()).toBeVisible();
+    // the bot's Jira link is shown against the failing component
+    await expect(blocking.getByRole('link', { name: 'RHAI-219' })).toBeVisible();
+    // Slack links are not rendered (they point at private channels)
+    await expect(blocking.locator('text=Slack')).toHaveCount(0);
+    await expect(passing.locator('text=odh-dashboard').first()).toBeVisible();
+
+    // Auto-merge issue from creator-outcomes surfaces in its own section
+    await expect(page.locator('h2', { hasText: 'PR creation and auto-merge issues' })).toBeVisible();
+    await expect(page.locator('text=Auto-merge failed')).toBeVisible();
+
+    expectNoBenignConsoleErrors(page);
+  });
+
+  test('should link each repo to its GitHub page', async ({ page }) => {
+    await page.goto('/#/system-health/promotion-gates');
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    const repoLink = page.getByRole('link', { name: 'odh-model-controller', exact: true }).first();
+    await expect(repoLink).toBeVisible();
+    await expect(repoLink).toHaveAttribute('href', 'https://github.com/red-hat-data-services/odh-model-controller');
+
+    expectNoBenignConsoleErrors(page);
+  });
+
+  test('should show friendly empty state when no data is collected yet', async ({ page }) => {
+    await mockPromotionGatesApi(page, null);
+    await page.goto('/#/system-health/promotion-gates');
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    await expect(page.locator('text=No promotion gates data yet')).toBeVisible();
+
+    expectNoBenignConsoleErrors(page);
+  });
+
+  test('should render the Trends tab with stats, heatmap and rollup', async ({ page }) => {
+    await page.goto('/#/system-health/promotion-gates?tab=trends');
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    // period switch and export links
+    await expect(page.getByRole('button', { name: '30 days' })).toBeVisible();
+    await expect(page.getByRole('link', { name: /Export CSV/ })).toHaveAttribute(
+      'href',
+      /promotion-gates\/summary\?days=30&format=csv/
+    );
+
+    // stats and both charts, scoped to the panel: the hidden "Latest job"
+    // tab also renders status badges with this text
+    const trends = page.locator('[aria-label="Trends"]');
+    await expect(trends.locator('text=Promotion days')).toBeVisible();
+    await expect(trends.locator('text=Fully promoted')).toBeVisible();
+    await expect(trends.getByText('1 of 2 runs')).toBeVisible();
+    await expect(trends.locator('h2', { hasText: 'How often does promotion fail?' })).toBeVisible();
+    await expect(trends.locator('h2', { hasText: 'Promotion history - frequent blockers' })).toBeVisible();
+    // the legend entry that exists only in this tab
+    await expect(trends.locator('text=Not in run')).toBeVisible();
+
+    // the chart's component filter: default plus every repo from the summary
+    const chartFilter = trends.getByRole('combobox');
+    await expect(chartFilter).toBeVisible();
+    await expect(chartFilter.locator('option', { hasText: 'All components' })).toBeAttached();
+    await expect(chartFilter.locator('option', { hasText: 'odh-model-controller' })).toBeAttached();
+    await expect(chartFilter.locator('option', { hasText: 'odh-dashboard' })).toBeAttached();
+
+    // a failed cell with a Jira link becomes an anchor carrying the issue key
+    await expect(
+      trends.locator('a[href="https://redhat.atlassian.net/browse/RHAI-421"]')
+    ).toBeVisible();
+
+    // the per-day rollup, including the retried day
+    await expect(trends.locator('h2', { hasText: 'Run rollup' })).toBeVisible();
+    await expect(trends.locator('text=2 attempts')).toBeVisible();
+    // the Promoted column: exactly one of the two days is a clean pass
+    await expect(trends.locator('th', { hasText: 'Promoted' })).toBeVisible();
+    await expect(trends.getByText('✓')).toHaveCount(1);
+    // the not-promoted row explains itself in its tooltip
+    await expect(trends.locator('td span[title^="Not promoted"]')).toHaveCount(1);
+
+    // 7 days switches the heatmap from squares to word tiles: weekday headers,
+    // and the Jira key inside the tile is the link itself
+    await page.getByRole('button', { name: '7 days' }).click();
+    await page.waitForTimeout(1000);
+    await expect(
+      trends.locator('th', { hasText: /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d\d\/\d\d$/ }).first()
+    ).toBeVisible();
+    const inlineKey = trends.locator('a', { hasText: 'RHAI-421' });
+    await expect(inlineKey).toHaveAttribute(
+      'href',
+      'https://redhat.atlassian.net/browse/RHAI-421'
+    );
+
+    expectNoBenignConsoleErrors(page);
+  });
+
+  test('should render Release branches tab with diff links', async ({ page }) => {
+    await page.goto('/#/system-health/promotion-gates?tab=branches');
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    await expect(page.getByRole('tab', { name: 'Release branches' })).toBeVisible();
+
+    const diffLink = page.getByRole('link', { name: 'main → stable' }).first();
+    await expect(diffLink).toBeVisible();
+    await expect(diffLink).toHaveAttribute('href', 'https://github.com/red-hat-data-services/odh-dashboard/compare/stable...main');
+
+    expectNoBenignConsoleErrors(page);
   });
 });

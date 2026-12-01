@@ -26,14 +26,9 @@
             <span class="text-[10px] font-semibold uppercase tracking-wider text-blue-200 mb-0.5">Code Freeze</span>
             <span class="text-sm font-bold">{{ formatScheduleDate(releaseSchedule.code_freeze_date) }}</span>
           </div>
-          <div v-if="releaseSchedule.ga_date" class="flex flex-col items-center bg-white/15 backdrop-blur-sm rounded-xl px-5 py-2.5 min-w-[90px]">
+          <div class="flex flex-col items-center bg-white/15 backdrop-blur-sm rounded-xl px-5 py-2.5 min-w-[90px]">
             <span class="text-[10px] font-semibold uppercase tracking-wider text-blue-200 mb-0.5">GA Date</span>
-            <span class="text-sm font-bold">{{ formatScheduleDate(releaseSchedule.ga_date) }}</span>
-          </div>
-          <div class="flex flex-col items-center rounded-xl px-5 py-2.5 min-w-[90px]"
-            :class="releaseSchedule.status === 'Released' ? 'bg-emerald-500/30' : 'bg-amber-500/30'">
-            <span class="text-[10px] font-semibold uppercase tracking-wider text-blue-200 mb-0.5">Status</span>
-            <span class="text-sm font-bold">{{ releaseSchedule.status }}</span>
+            <span class="text-sm font-bold">{{ releaseSchedule.ga_date ? formatScheduleDate(releaseSchedule.ga_date) : 'TBD' }}</span>
           </div>
         </div>
       </div>
@@ -71,8 +66,8 @@
           <div class="flex flex-wrap items-center gap-4 mb-3">
             <template v-if="hasSelection">
               <div class="text-sm text-gray-700 dark:text-gray-300">
-                Viewing <strong>{{ familyNarrative }}</strong> version <strong>{{ selection.version }}</strong>,
-                {{ phaseNarrative }} {{ selection.phases.size === 1 ? 'phase' : 'phases' }}.
+                Viewing <strong>{{ familyNarrative }}</strong> version <strong>{{ selection.version }}</strong><template v-if="availablePhases.length > 1">,
+                {{ phaseNarrative }} {{ selection.phases.size === 1 ? 'phase' : 'phases' }}</template>.
               </div>
               <button
                 @click="openModal"
@@ -90,6 +85,15 @@
               Updated {{ formatDate(data.generated_at) }}
             </div>
           </div>
+          <!-- Filter narrative -->
+          <div v-if="hasSelection && hasInitiativeData" class="mb-3">
+            <ReportFilterNarrative
+              :filters="filters"
+              no-filter-text="Showing all components."
+              filter-prefix="Showing components filtered by"
+            />
+          </div>
+
           <!-- Release Decision Status Buttons -->
           <div v-if="director && hasInitiativeData" class="flex flex-wrap gap-2">
             <div
@@ -231,8 +235,9 @@
               <span class="text-xs text-orange-500 dark:text-orange-400">View report →</span>
             </div>
           </button>
-          <!-- TFA Sign Offs summary tile -->
+          <!-- TFA Sign Offs summary tile (legacy layout: <= 3.6.EA1) -->
           <a
+            v-if="!useNewReadinessLayout"
             :href="data.tfa_signoff_jql_url || '#'"
             target="_blank"
             class="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-4 block transition-shadow hover:shadow-md hover:border-blue-300 dark:hover:border-blue-600"
@@ -275,7 +280,7 @@
       </div>
 
       <!-- Section 3: Component Readiness Matrix -->
-      <div v-if="hasInitiativeData && readinessPhases.length" class="mb-6">
+      <div v-if="hasInitiativeData && (readinessPhases.length || allComponents.length)" class="mb-6">
         <div class="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 overflow-hidden">
           <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700 space-y-3">
             <div class="flex items-center justify-between flex-wrap gap-3">
@@ -288,7 +293,8 @@
                   <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-gray-300 dark:bg-gray-600 inline-block"></span> Not started</span>
                 </div>
               </div>
-              <div class="flex items-center gap-2">
+              <!-- Phase filter: only show when more than one phase -->
+              <div v-if="availablePhases.length > 1" class="flex items-center gap-2">
                 <span class="text-xs text-gray-500 dark:text-gray-400">Phase:</span>
                 <div class="flex gap-1">
                   <button
@@ -308,7 +314,7 @@
               <span class="text-xs text-gray-500 dark:text-gray-400">Components:</span>
               <button
                 @click="toggleAllComponents"
-                :class="selectedComponents.length === allComponents.length
+                :class="!filters.activeFilters.component || filters.activeFilters.component.length === 0
                   ? 'bg-blue-600 text-white border-blue-600'
                   : 'bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-400 border-gray-300 dark:border-gray-600 hover:border-blue-400'"
                 class="text-xs px-2 py-0.5 rounded border font-medium transition-colors"
@@ -316,24 +322,52 @@
               <button
                 v-for="comp in allComponents"
                 :key="comp"
-                @click="toggleComponentFilter(comp)"
+                @click="filters.toggleFilterValue('component', comp)"
                 :class="[
-                  selectedComponents.includes(comp) ? componentStatusClass(comp) : 'bg-gray-100 dark:bg-gray-800 text-gray-500 border-gray-300 dark:border-gray-700 opacity-50',
+                  isComponentActive(comp) ? componentStatusClass(comp) : 'bg-gray-100 dark:bg-gray-800 text-gray-500 border-gray-300 dark:border-gray-700 opacity-50',
                   'text-xs px-2 py-0.5 rounded border font-medium transition-colors'
                 ]"
               >{{ comp }}</button>
             </div>
           </div>
 
-          <!-- No phase selected message -->
-          <div v-if="!selectedPhases.length" class="p-8 text-center">
+          <!-- No phase selected message (only when multiple phases exist) -->
+          <div v-if="availablePhases.length > 1 && !selectedPhases.length" class="p-8 text-center">
             <p class="text-sm text-gray-500 dark:text-gray-400">Select the Phases above to view component readiness.</p>
           </div>
 
+          <!-- Fallback: Show component tiles when no phases data but components exist -->
+          <div v-else-if="!availablePhases.length && fallbackComponentTiles.length" class="p-4">
+            <div class="flex items-center gap-2 mb-3">
+              <span class="text-xs font-bold uppercase tracking-wide text-gray-500">Components</span>
+              <span class="flex-1 h-px bg-gray-200 dark:bg-gray-700"></span>
+              <span class="text-xs text-gray-400">{{ fallbackComponentTiles.length }} components</span>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              <div
+                v-for="tile in fallbackComponentTiles"
+                :key="tile.component"
+                class="bg-white dark:bg-gray-900 rounded-lg border border-gray-200 dark:border-gray-700 p-4"
+              >
+                <div class="flex items-center justify-between mb-3">
+                  <h4 class="text-sm font-semibold text-gray-900 dark:text-white truncate">{{ tile.component }}</h4>
+                  <span class="w-3 h-3 rounded-full bg-gray-300 dark:bg-gray-600 inline-block"></span>
+                </div>
+                <div v-if="tile.blockers > 0" class="flex items-center justify-between text-xs">
+                  <span class="text-red-500">Blockers</span>
+                  <a v-if="tile.blockers_jql_url" :href="tile.blockers_jql_url" target="_blank" class="text-red-500 font-bold hover:underline">{{ tile.blockers }} open ↗</a>
+                  <span v-else class="text-red-500 font-bold">{{ tile.blockers }} open</span>
+                </div>
+                <div v-else class="text-xs text-gray-400">No blockers</div>
+              </div>
+            </div>
+          </div>
+
           <!-- Per-phase sections -->
-          <div v-else class="p-4 space-y-6">
+          <div v-else-if="selectedPhases.length" class="p-4 space-y-6">
             <div v-for="phase in visiblePhases" :key="phase.phase">
-              <div class="flex items-center gap-2 mb-3">
+              <!-- Phase header: only show when more than one phase -->
+              <div v-if="availablePhases.length > 1" class="flex items-center gap-2 mb-3">
                 <span class="text-xs font-bold uppercase tracking-wide text-blue-500">{{ phase.phase }}</span>
                 <span class="flex-1 h-px bg-gray-200 dark:bg-gray-700"></span>
                 <span class="text-xs text-gray-400">{{ filteredPhaseTiles(phase).length }} components</span>
@@ -350,8 +384,8 @@
                     <span :class="ragDotSmall(tileOverallRag(tile))"></span>
                   </div>
 
-                  <!-- Line 1: Test Plan Sign Off + Jira key -->
-                  <div class="flex items-center justify-between mb-1.5">
+                  <!-- Line 1: Test Plan Sign Off + Jira key (legacy layout: <= 3.6.EA1) -->
+                  <div v-if="!useNewReadinessLayout" class="flex items-center justify-between mb-1.5">
                     <span class="text-xs text-gray-400">Test Plan Sign Off</span>
                     <a v-if="tile.tfa?.key" :href="jiraBrowseUrl(tile.tfa.key)" target="_blank" class="text-xs text-blue-400 font-mono hover:underline">{{ tile.tfa.key }}</a>
                   </div>
@@ -392,9 +426,9 @@
                     <p class="text-xs text-gray-500 mt-0.5">{{ tile.execution.done }}/{{ tile.execution.total }} tasks done</p>
                   </div>
 
-                  <!-- TFA / Failed / Skipped as stacked bars -->
+                  <!-- TFA (legacy only) / Failed Tests / Skipped as stacked bars -->
                   <div class="pt-3 border-t border-gray-200 dark:border-gray-700 space-y-2">
-                    <a :href="tile.tfa?.jql_url || '#'" target="_blank" class="flex items-center gap-2 hover:opacity-80 transition-opacity">
+                    <a v-if="!useNewReadinessLayout" :href="tile.tfa?.jql_url || '#'" target="_blank" class="flex items-center gap-2 hover:opacity-80 transition-opacity">
                       <span class="text-xs text-gray-400 w-16">TFA ↗</span>
                       <div class="flex-1 h-6 bg-gray-200 dark:bg-gray-800 rounded overflow-hidden flex">
                         <div v-if="tfaBd(tile).done" class="h-full bg-green-500 flex items-center justify-center text-xs font-bold text-white" :style="{ width: tfaBdPct(tile, 'done') + '%', minWidth: '24px' }">{{ tfaBd(tile).done }}</div>
@@ -403,7 +437,7 @@
                       </div>
                     </a>
                     <a :href="tile.failed_jql_url || '#'" target="_blank" class="flex items-center gap-2 hover:opacity-80 transition-opacity">
-                      <span class="text-xs text-gray-400 w-16">Failed ↗</span>
+                      <span class="text-xs text-gray-400" :class="useNewReadinessLayout ? 'w-20' : 'w-16'">{{ useNewReadinessLayout ? 'Failed Tests ↗' : 'Failed ↗' }}</span>
                       <div class="flex-1 h-6 bg-gray-200 dark:bg-gray-800 rounded overflow-hidden flex">
                         <template v-if="failedBd(tile).total > 0">
                           <div v-if="failedBd(tile).done" class="h-full bg-green-500 flex items-center justify-center text-xs font-bold text-white" :style="{ width: bdPct(failedBd(tile), 'done') + '%', minWidth: '24px' }">{{ failedBd(tile).done }}</div>
@@ -456,16 +490,16 @@
             >
               <div class="flex items-center gap-3">
                 <span :class="expandedPhases[phase.epic_key] ? 'rotate-90' : ''" class="transition-transform text-gray-400 text-xs">&#9654;</span>
-                <span :class="phaseIconClass(phase.rag)" class="text-sm">{{ phaseIcon(phase.rag) }}</span>
+                <span :class="phaseIconClass(phaseDisplayRag(phase))" class="text-sm">{{ phaseIcon(phaseDisplayRag(phase)) }}</span>
                 <span class="text-sm font-medium text-gray-700 dark:text-gray-300">{{ phase.name }}</span>
               </div>
               <div class="flex items-center gap-3">
                 <div class="w-24 h-1.5 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden">
-                  <div :class="phaseBarColor(phase.rag)" class="h-full transition-all duration-500" :style="{ width: phasePct(phase) + '%' }"></div>
+                  <div :class="phaseBarColor(phaseDisplayRag(phase))" class="h-full transition-all duration-500" :style="{ width: phasePct(phase) + '%' }"></div>
                 </div>
                 <span class="text-xs font-medium text-gray-600 dark:text-gray-400 w-12 text-right">{{ phase.done }}/{{ phase.total }}</span>
-                <span :class="ragBadgeClass(phase.rag)" class="text-xs px-1.5 py-0.5 rounded font-medium text-white w-16 text-center">
-                  {{ phase.rag === 'GREEN' ? 'Done' : phase.rag === 'AMBER' ? 'Active' : 'Pending' }}
+                <span :class="ragBadgeClass(phaseDisplayRag(phase))" class="text-xs px-1.5 py-0.5 rounded font-medium text-white w-16 text-center">
+                  {{ phaseStatusLabel(phase) }}
                 </span>
               </div>
             </button>
@@ -494,7 +528,76 @@
       </div>
 
 
+      <!-- Section 5: Release Cycle Metrics -->
+      <div v-if="releaseCycleMetrics" class="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 overflow-hidden mb-6">
+        <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
+          <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300">Release Cycle Metrics</h3>
+          <p class="text-xs text-gray-400 dark:text-gray-500 mt-0.5">Working days between key milestones (Mon–Fri, excluding weekends)</p>
+        </div>
+
+        <div class="p-4 space-y-6">
+          <!-- Build Milestones -->
+          <div v-if="releaseCycleMetrics.phases?.length">
+            <p class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide mb-2">Build Milestones — days since code freeze</p>
+            <div class="overflow-x-auto">
+              <table class="w-full text-xs border-collapse">
+                <thead>
+                  <tr class="bg-gray-50 dark:bg-gray-900">
+                    <th class="px-3 py-2 text-left font-medium text-gray-600 dark:text-gray-400">Milestone</th>
+                    <th class="px-3 py-2 text-left font-medium text-gray-600 dark:text-gray-400">Code Freeze</th>
+                    <th class="px-3 py-2 text-left font-medium text-gray-600 dark:text-gray-400">Build Received</th>
+                    <th class="px-3 py-2 text-left font-medium text-gray-600 dark:text-gray-400">Working Days</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+                  <tr v-for="phase in releaseCycleMetrics.phases" :key="phase.epic_key || phase.phase" class="hover:bg-gray-50 dark:hover:bg-gray-750">
+                    <td class="px-3 py-2 font-medium text-gray-800 dark:text-gray-200">{{ phase.phase }}</td>
+                    <td class="px-3 py-2 text-gray-500 dark:text-gray-400">{{ formatMetricDate(releaseCycleMetrics.code_freeze_date) }}</td>
+                    <td class="px-3 py-2 text-gray-700 dark:text-gray-300">{{ formatMetricDate(phase.build_ready_date) }}</td>
+                    <td class="px-3 py-2" :class="daysClass(phase.days_since_code_freeze, 5, 10)">{{ daysLabel(phase.days_since_code_freeze) }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Test Execution Timelines -->
+          <div v-if="releaseCycleMetrics.phases?.length">
+            <p class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide mb-2">Test Execution Timelines — working days since build received</p>
+            <div class="overflow-x-auto">
+              <table class="w-full text-xs border-collapse">
+                <thead>
+                  <tr class="bg-gray-50 dark:bg-gray-900">
+                    <th class="px-3 py-2 text-left font-medium text-gray-600 dark:text-gray-400">Phase</th>
+                    <th class="px-3 py-2 text-left font-medium text-gray-600 dark:text-gray-400">Build Received</th>
+                    <th class="px-3 py-2 text-left font-medium text-gray-600 dark:text-gray-400">Test Started</th>
+                    <th class="px-3 py-2 text-left font-medium text-gray-600 dark:text-gray-400">Test Finished</th>
+                    <th class="px-3 py-2 text-left font-medium text-gray-600 dark:text-gray-400">TFAs Passed</th>
+                    <th class="px-3 py-2 text-left font-medium text-gray-600 dark:text-gray-400">TFAs Triaged</th>
+                    <th class="px-3 py-2 text-left font-medium text-gray-600 dark:text-gray-400">Blockers Resolved</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+                  <tr v-for="phase in releaseCycleMetrics.phases" :key="phase.epic_key || phase.phase" class="hover:bg-gray-50 dark:hover:bg-gray-750">
+                    <td class="px-3 py-2 font-medium text-gray-800 dark:text-gray-200">{{ phase.phase }}</td>
+                    <td class="px-3 py-2 text-gray-500 dark:text-gray-400">{{ formatMetricDate(phase.build_ready_date) }}</td>
+                    <td class="px-3 py-2" :class="daysClass(phase.days_to_test_started, 3, 7)">{{ formatMetricDate(phase.test_started_date) }} {{ daysLabel(phase.days_to_test_started) }}</td>
+                    <td class="px-3 py-2" :class="daysClass(phase.days_to_test_finished, 8, 15)">{{ formatMetricDate(phase.test_finished_date) }} {{ daysLabel(phase.days_to_test_finished) }}</td>
+                    <td class="px-3 py-2" :class="daysClass(phase.days_to_tfas_passed, 3, 7)">{{ formatMetricDate(phase.tfas_passed_date) }} {{ daysLabel(phase.days_to_tfas_passed) }}</td>
+                    <td class="px-3 py-2" :class="daysClass(phase.days_to_tfas_triaged, 5, 10)">{{ formatMetricDate(phase.tfas_triaged_date) }} {{ daysLabel(phase.days_to_tfas_triaged) }}</td>
+                    <td class="px-3 py-2" :class="daysClass(phase.days_to_blockers_resolved, 5, 12)">{{ formatMetricDate(phase.blockers_resolved_date) }} {{ daysLabel(phase.days_to_blockers_resolved) }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
     </div>
+
+    <!-- Filter modal -->
+    <ReportFilterModal :filters="filters" :available-filter-values="availableFilterValues" />
 
     <!-- Select Release Modal -->
     <Teleport to="body">
@@ -539,12 +642,19 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, inject, onMounted, watch } from 'vue'
+import { ref, reactive, computed, inject, onMounted, onUnmounted, watch } from 'vue'
 import { ArrowLeft, Shield } from 'lucide-vue-next'
 import { useReleaseReadiness } from './composables/useReleaseReadiness'
 import { useReleaseSelector, parseReleaseId } from '../composables/useReleaseSelector.js'
+import { useReportFilters } from './composables/useReportFilters.js'
+import ReportFilterModal from './components/ReportFilterModal.vue'
+import ReportFilterNarrative from './components/ReportFilterNarrative.vue'
+import { isNoWorkResolution } from './release-readiness-status.js'
 
 const moduleNav = inject('moduleNav')
+const props = defineProps({
+  initialVersion: { type: String, default: null }
+})
 
 // ─── Pre-release CVE summary ─────────────────────────────────────────────────
 const preReleaseCveCount = ref(null)
@@ -573,11 +683,13 @@ function navigateToPreReleaseCve() {
 const {
   loading,
   error,
+  defaultVersion,
   fetchMetrics,
   fetchReadinessReleases
 } = useReleaseReadiness()
 
 const {
+  releases,
   modalOpen,
   selection,
   draft,
@@ -589,6 +701,7 @@ const {
   canApply,
   fetchRegistry,
   restoreSelection,
+  applySelection,
   openModal,
   cancelModal,
   applyModal,
@@ -603,6 +716,17 @@ const {
 } = useReleaseSelector({
   storageKey: 'tt_cache:readiness-selection',
   fetchReleases: fetchReadinessReleases
+})
+
+// ── Report filters (component filter with presets) ──
+
+const FILTER_FIELDS = [
+  { key: 'component', label: 'Component' }
+]
+
+const filters = useReportFilters({
+  storageKeyPrefix: 'readiness-report',
+  filterFields: FILTER_FIELDS
 })
 
 const phaseDataMap = ref({})
@@ -640,10 +764,31 @@ const phaseTabs = computed(() => {
 const JIRA_HOST = 'https://redhat.atlassian.net'
 const expandedPhases = reactive({})
 
+// ── Escape handler ──
+
+function handleEscape(e) {
+  if (e.key !== 'Escape') return
+  if (filters.filterModalOpen.value) { filters.closeFilterModal(); return }
+  if (modalOpen.value) cancelModal()
+}
+
 onMounted(async () => {
+  document.addEventListener('keydown', handleEscape)
   await fetchRegistry()
-  restoreSelection()
+  const initial = parseReleaseId(props.initialVersion || '')
+  if (initial && releases.value.some(r => r.id === props.initialVersion)) {
+    applySelection(initial.version, new Set([initial.family]), new Set([initial.phase]))
+  } else if (!restoreSelection({ allowFallback: false }) && defaultVersion.value) {
+    const current = parseReleaseId(defaultVersion.value)
+    if (current && releases.value.some(r => r.id === defaultVersion.value)) {
+      applySelection(current.version, new Set([current.family]), new Set([current.phase]))
+    }
+  }
   loadPreReleaseCveSummary()
+})
+
+onUnmounted(() => {
+  document.removeEventListener('keydown', handleEscape)
 })
 
 function goBack() {
@@ -676,8 +821,7 @@ async function loadSelectedPhases() {
     }
 
     if (data.value?.component_readiness) {
-      selectedComponents.value = [...(data.value.component_readiness.all_components || [])]
-      selectedPhases.value = []
+      selectedPhases.value = [...availablePhases.value]
     }
   } catch (err) {
     error.value = err.message || 'Failed to load release readiness metrics'
@@ -720,6 +864,32 @@ const director = computed(() => {
   return data.value && data.value.director_summary ? data.value.director_summary : null
 })
 
+// Rank a release id/version into a comparable number so we can gate UI changes
+// by release. Format: rhoai-<major>.<minor>[.EA<n>|.GA]. GA sorts after any EA
+// of the same minor. Returns null if unparseable.
+function releaseRank(versionOrId) {
+  if (!versionOrId) return null
+  const m = String(versionOrId).match(/(\d+)\.(\d+)(?:\.(EA)(\d+)|\.(GA))?/i)
+  if (!m) return null
+  const major = Number(m[1])
+  const minor = Number(m[2])
+  const isGa = !!m[5] || (!m[3] && !m[5]) // explicit GA, or no suffix => GA
+  // EA phases rank 1..n; GA ranks higher than any EA (use 99).
+  const phaseRank = isGa ? 99 : Number(m[4] || 0)
+  return major * 1_000_000 + minor * 1_000 + phaseRank
+}
+
+// The Overall Summary TFA Sign Offs tile, the per-tile TFA row, and the older
+// "Failed" label are retained for releases up to and including 3.6.EA1, and
+// dropped from 3.6.EA2 onwards. Older releases render unchanged.
+const TFA_LAYOUT_CUTOFF_RANK = releaseRank('3.6.EA2')
+
+const useNewReadinessLayout = computed(() => {
+  const rank = releaseRank(data.value?.version || activeReleaseId.value)
+  if (rank === null) return false // unknown version -> keep legacy layout
+  return rank >= TFA_LAYOUT_CUTOFF_RANK
+})
+
 const overallPct = computed(() => {
   if (!director.value || !director.value.gate_statuses) return 0
   const gates = director.value.gate_statuses
@@ -743,15 +913,26 @@ const productBlockers = computed(() => {
 
   const openComponents = (raw.components || [])
     .filter(c => {
-      const openIssues = (c.issues || []).filter(i => i.status_category !== 'Done')
-      return openIssues.length > 0
+      // Support both formats: issues array or pre-computed open count
+      if (c.issues && c.issues.length > 0) {
+        const openIssues = c.issues.filter(i => i.status_category !== 'Done')
+        return openIssues.length > 0
+      }
+      // Fallback to pre-computed open count (from external scripts)
+      return (c.open || 0) > 0
     })
     .map(c => {
-      const openIssues = (c.issues || []).filter(i => i.status_category !== 'Done')
-      return { ...c, open: openIssues.length, issues: openIssues }
+      // Support both formats: issues array or pre-computed open count
+      if (c.issues && c.issues.length > 0) {
+        const openIssues = c.issues.filter(i => i.status_category !== 'Done')
+        return { ...c, open: openIssues.length, issues: openIssues }
+      }
+      // Fallback to pre-computed open count (from external scripts)
+      return { ...c, open: c.open || 0, issues: [] }
     })
 
-  const totalOpen = openComponents.reduce((sum, c) => sum + c.open, 0)
+  // Use raw total_open if provided, otherwise compute from components
+  const totalOpen = raw.total_open ?? openComponents.reduce((sum, c) => sum + c.open, 0)
 
   let jqlUrl = raw.jql_url || ''
   if (jqlUrl && !jqlUrl.includes('statusCategory')) {
@@ -785,7 +966,7 @@ const testSignOffRag = computed(() => {
 // --- Phase filter ---
 
 const availablePhases = computed(() => {
-  if (!data.value || !data.value.component_readiness) return []
+  if (!data.value || !data.value.component_readiness || !data.value.component_readiness.phases) return []
   return data.value.component_readiness.phases.map(p => p.phase)
 })
 
@@ -801,7 +982,7 @@ function togglePhaseFilter(phase) {
 }
 
 const readinessPhases = computed(() => {
-  if (!data.value || !data.value.component_readiness) return []
+  if (!data.value || !data.value.component_readiness || !data.value.component_readiness.phases) return []
   return data.value.component_readiness.phases
 })
 
@@ -852,6 +1033,24 @@ const phaseTasksMap = computed(() => {
   return map
 })
 
+const SKIPPED_PHASE_RESOLUTIONS = ["Won't Do", 'Obsolete']
+
+function isSkippedPhase(phase) {
+  const tasks = phaseTasksMap.value[phase.epic_key] || []
+  return tasks.length > 0 && tasks.every(task =>
+    task.status_category === 'Done' && SKIPPED_PHASE_RESOLUTIONS.includes(task.resolution)
+  )
+}
+
+function phaseDisplayRag(phase) {
+  return isSkippedPhase(phase) ? 'GRAY' : phase.rag
+}
+
+function phaseStatusLabel(phase) {
+  if (isSkippedPhase(phase)) return 'Not Done'
+  return phase.rag === 'GREEN' ? 'Done' : phase.rag === 'AMBER' ? 'Active' : 'Pending'
+}
+
 const testExecDone = computed(() => {
   if (!director.value || !director.value.test_timeline) return 0
   return director.value.test_timeline.reduce((sum, p) => sum + p.done, 0)
@@ -869,9 +1068,9 @@ const testExecPct = computed(() => {
 // --- Release Decision Status ---
 
 const releaseStatuses = [
-  { id: 'not-ready', label: 'Not Ready', activeClass: 'bg-red-600 text-white border-red-600', tooltip: 'Multiple gates below 50%. Open blockers present. Not all sign-offs complete.' },
-  { id: 'in-progress', label: 'In Progress', activeClass: 'bg-blue-600 text-white border-blue-600', tooltip: 'Testing started but gates are below 80% completion. Work is actively progressing.' },
-  { id: 'at-risk', label: 'At Risk', activeClass: 'bg-amber-500 text-white border-amber-500', tooltip: 'Some gates above 50% but open blockers or sign-offs pending. Timeline may slip.' },
+  { id: 'not-ready', label: 'Not Ready', activeClass: 'bg-red-600 text-white border-red-600', tooltip: 'Any gate below 10%, or open blockers with overall completion under 10%. Release work has not meaningfully started.' },
+  { id: 'in-progress', label: 'In Progress', activeClass: 'bg-blue-600 text-white border-blue-600', tooltip: 'All gates above 10%, or completion above 10% with open blockers. Work is actively progressing.' },
+  { id: 'at-risk', label: 'At Risk', activeClass: 'bg-amber-500 text-white border-amber-500', tooltip: 'Progress above 50% but open blockers, a lagging gate, or GA date imminent. Timeline may slip.' },
   { id: 'on-track', label: 'On Track', activeClass: 'bg-emerald-500 text-white border-emerald-500', tooltip: 'All gates above 80%. No critical blockers. Sign-offs progressing on schedule.' },
   { id: 'ready-to-ship', label: 'Ready to Ship', activeClass: 'bg-green-600 text-white border-green-600', tooltip: 'All gates at 100%. All sign-offs done. Zero open blockers. Go for release.' },
 ]
@@ -881,18 +1080,92 @@ const hasInitiativeData = computed(() => {
   return director.value.gate_statuses && director.value.gate_statuses.length > 0
 })
 
-const releaseDecision = computed(() => {
-  if (!director.value) return 'not-ready'
-  const gates = director.value.gate_statuses || []
-  const avgPct = gates.length ? gates.reduce((s, g) => s + g.pct, 0) / gates.length : 0
-  const openBlockers = productBlockers.value?.total_open || 0
-  const allGatesAbove80 = gates.every(g => g.pct >= 80)
-  const allGates100 = gates.every(g => g.pct >= 100)
+// All decision gates: the director gate_statuses plus the TFA (Test Plan) sign
+// off, each carried as done/total so completion is a true weighted percentage
+// of real work rather than an average of a couple of gate percentages.
+const decisionGates = computed(() => {
+  const gates = (director.value?.gate_statuses || []).map(g => ({
+    name: g.gate,
+    done: Number(g.done) || 0,
+    total: Number(g.total) || 0,
+  }))
+  // Include TFA / Test Plan Sign Off as a gate when the payload carries it and
+  // the director gates don't already include it.
+  const hasTfaGate = gates.some(g => /tfa|test plan sign off/i.test(g.name))
+  if (!hasTfaGate && testSignOffTotal.value > 0) {
+    gates.push({ name: 'TFA Sign Off', done: testSignOffDone.value, total: testSignOffTotal.value })
+  }
+  return gates.filter(g => g.total > 0)
+})
 
+// Whole days from today until the GA date (negative once GA has passed).
+// null when the schedule has no GA date, so any GA-based rule degrades to a
+// no-op rather than firing on missing data (common for EA milestones).
+const daysToGa = computed(() => {
+  const gaDate = releaseSchedule.value?.ga_date
+  if (!gaDate) return null
+  const ga = new Date(`${gaDate}T00:00:00Z`)
+  if (isNaN(ga.getTime())) return null
+  const today = new Date(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`)
+  return Math.round((ga - today) / 86400000)
+})
+
+// Release decision is computed locally using decision_config from the pipeline.
+// This allows real-time updates and keeps all decision logic in one place.
+// Config from pipeline controls which gates to use for early states (Not Ready / In Progress).
+const releaseDecision = computed(() => {
+  const config = director.value?.decision_config || {
+    early_state_gates: ['Test Execution', 'Test Plan Sign Off'],
+    ga_proximity_days: 3
+  }
+  const gates = decisionGates.value
+  if (!gates.length) return 'not-ready'
+
+  const gatePct = g => (g.total > 0 ? (g.done / g.total) * 100 : 0)
+  const openBlockers = productBlockers.value?.total_open || 0
+
+  // Filter gates based on config for early states (Not Ready / In Progress)
+  const earlyGates = gates.filter(g => config.early_state_gates.includes(g.name))
+  const hasEarlyGates = earlyGates.length > 0
+
+  // Metrics for early state gates
+  const earlyTotal = earlyGates.reduce((s, g) => s + g.total, 0)
+  const earlyDone = earlyGates.reduce((s, g) => s + g.done, 0)
+  const earlyCompletion = earlyTotal > 0 ? (earlyDone / earlyTotal) * 100 : 0
+  const earlyAnyBelow10 = hasEarlyGates ? earlyGates.some(g => gatePct(g) < 10) : true
+  const earlyAllAbove10 = hasEarlyGates ? earlyGates.every(g => gatePct(g) > 10) : false
+
+  // Metrics for ALL gates (used for advanced states)
+  const allTotal = gates.reduce((s, g) => s + g.total, 0)
+  const allDone = gates.reduce((s, g) => s + g.done, 0)
+  const allCompletion = allTotal > 0 ? (allDone / allTotal) * 100 : 0
+  const gatesBelow50 = gates.filter(g => gatePct(g) < 50).length
+  const allGatesAbove80 = gates.every(g => gatePct(g) >= 80)
+  const allGates100 = gates.every(g => gatePct(g) >= 100)
+
+  // Days to GA for blocker proximity check
+  const d = daysToGa.value
+  const gaProximityDays = config.ga_proximity_days || 3
+
+  // Evaluate from best to worst state
+  // Ready to Ship: ALL gates 100% AND no blockers
   if (allGates100 && openBlockers === 0) return 'ready-to-ship'
-  if (allGatesAbove80 && openBlockers <= 2) return 'on-track'
-  if (avgPct >= 50 && openBlockers > 0) return 'at-risk'
-  if (avgPct > 0) return 'in-progress'
+
+  // On Track: ALL gates >= 80% AND no blockers
+  if (allGatesAbove80 && openBlockers === 0) return 'on-track'
+
+  // At Risk: blockers > 0 AND within GA proximity days (regardless of completion)
+  if (openBlockers > 0 && d !== null && d >= 0 && d <= gaProximityDays) return 'at-risk'
+
+  // At Risk: meaningful progress (>= 50%) but blockers or lagging gate
+  if (allCompletion >= 50 && (openBlockers > 0 || gatesBelow50 >= 1)) return 'at-risk'
+
+  // Not Ready: any early gate below 10%, OR blockers with < 10% early completion
+  if (earlyAnyBelow10 || (openBlockers > 0 && earlyCompletion < 10)) return 'not-ready'
+
+  // In Progress: all early gates > 10%, OR early completion > 10% with blockers
+  if (earlyAllAbove10 || (earlyCompletion > 10 && openBlockers > 0)) return 'in-progress'
+
   return 'not-ready'
 })
 
@@ -903,41 +1176,61 @@ const allComponents = computed(() => {
   return data.value.component_readiness.all_components || []
 })
 
-const selectedComponents = ref([])
+const availableFilterValues = computed(() => ({
+  component: allComponents.value
+}))
 
-function toggleComponentFilter(comp) {
-  const idx = selectedComponents.value.indexOf(comp)
-  if (idx >= 0) {
-    selectedComponents.value.splice(idx, 1)
-  } else {
-    selectedComponents.value.push(comp)
-  }
+function isComponentActive(comp) {
+  const active = filters.activeFilters.component
+  if (!active || active.length === 0) return true
+  return active.includes(comp)
 }
 
 function toggleAllComponents() {
-  if (selectedComponents.value.length === allComponents.value.length) {
-    selectedComponents.value = []
-  } else {
-    selectedComponents.value = [...allComponents.value]
-  }
+  filters.clearAllFilters()
 }
 
 function filteredPhaseTiles(phase) {
-  if (!selectedComponents.value.length || selectedComponents.value.length === allComponents.value.length) {
-    return phase.tiles
-  }
-  return phase.tiles.filter(t => selectedComponents.value.includes(t.component))
+  return filters.filterItems(phase.tiles || [])
 }
+
+// Fallback tiles when phases data is missing but components are available
+const fallbackComponentTiles = computed(() => {
+  if (!allComponents.value.length) return []
+  const activeComps = filters.activeFilters.component
+  const compsToShow = (activeComps && activeComps.length > 0) ? activeComps : allComponents.value
+  
+  // Get blocker info from product_blockers
+  const blockersByComponent = {}
+  if (productBlockers.value?.components) {
+    for (const c of productBlockers.value.components) {
+      blockersByComponent[c.component] = c
+    }
+  }
+  
+  return compsToShow.map(comp => ({
+    component: comp,
+    blockers: blockersByComponent[comp]?.open || 0,
+    blockers_jql_url: blockersByComponent[comp]?.jql_url || null,
+    // Empty placeholders for missing data
+    tfa_breakdown: null,
+    execution: null,
+    failed_breakdown: null,
+    skipped_breakdown: null,
+    product_signoff: null
+  }))
+})
 
 function componentStatusClass(comp) {
   if (!data.value || !data.value.component_readiness) return 'bg-gray-600 text-white border-gray-600'
-  const phases = data.value.component_readiness.phases
+  const phases = data.value.component_readiness.phases || []
+  if (!phases.length) return 'bg-gray-600 text-white border-gray-600'
   let failedOpen = 0
   let tfaOpen = 0
   let tfaTotal = 0
   let allProductDone = true
   for (const p of phases) {
-    const tile = p.tiles.find(t => t.component === comp)
+    const tile = (p.tiles || []).find(t => t.component === comp)
     if (!tile) continue
     failedOpen += (tile.failed_breakdown?.new || 0) + (tile.failed_breakdown?.in_progress || 0)
     if (tile.tfa_breakdown) {
@@ -993,14 +1286,6 @@ function ragBarClass(rag) {
   return 'bg-gray-400'
 }
 
-// Resolutions that mean the item was closed without completing the work
-// (mirrors the no-work resolutions excluded from person-metrics, see docs/DATA-FORMATS.md)
-const NO_WORK_RESOLUTIONS = ["Won't Do", "Can't Do", 'Obsolete', 'Duplicate', 'Cannot Reproduce']
-
-function isNoWorkResolution(resolution) {
-  return !!resolution && NO_WORK_RESOLUTIONS.includes(resolution)
-}
-
 function statusResolutionLabel(status, resolution) {
   return resolution ? `${status} - ${resolution}` : status
 }
@@ -1032,5 +1317,33 @@ function phaseBarColor(rag) {
 
 function phasePct(phase) {
   return phase.total > 0 ? Math.round((phase.done / phase.total) * 100) : 0
+}
+// --- Release Cycle Metrics ---
+
+const releaseCycleMetrics = computed(() => data.value?.release_cycle_metrics || null)
+
+function formatMetricDate(dateStr) {
+  if (!dateStr) return '—'
+  // Handle both YYYY-MM-DD and ISO timestamp formats
+  const dateOnly = dateStr.includes('T') ? dateStr.split('T')[0] : dateStr
+  const d = new Date(dateOnly + 'T00:00:00')
+  if (isNaN(d.getTime())) return '—'
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+}
+
+function daysLabel(n) {
+  if (n === null || n === undefined || isNaN(n)) return '—'
+  if (n < 0) return '—' // Negative days are invalid for "days since" metrics
+  if (n === 0) return '0 days'
+  return `${n} day${n === 1 ? '' : 's'}`
+}
+
+function daysClass(n, warnAt, alertAt) {
+  if (n === null || n === undefined || isNaN(n) || n < 0) return 'text-gray-400 dark:text-gray-500'
+  // Validate threshold order: alertAt should be >= warnAt
+  const effectiveAlertAt = Math.max(warnAt, alertAt)
+  if (n >= effectiveAlertAt) return 'text-red-600 dark:text-red-400 font-semibold'
+  if (n >= warnAt) return 'text-amber-600 dark:text-amber-400 font-semibold'
+  return 'text-green-600 dark:text-green-400 font-semibold'
 }
 </script>

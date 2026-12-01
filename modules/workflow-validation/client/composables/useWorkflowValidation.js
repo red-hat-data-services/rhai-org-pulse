@@ -1,5 +1,6 @@
 import { reactive } from 'vue'
 import { apiRequest } from '@shared/client/services/api'
+import { isVisibleJiraIssue } from '../utils/product-bugs'
 
 const BASE = '/modules/workflow-validation'
 const EMPTY_FILTER_OPTIONS = { versions: [], providers: [], models: [], workflows: [], testSuites: [] }
@@ -20,6 +21,7 @@ export const filters = reactive({
   action: '',
   q: '',
   jiraScope: '',
+  jiraSuiteMode: 'run',
   testSuite: '',
   invocationId: '',
   datePreset: '90',
@@ -38,6 +40,7 @@ export function resetFilters() {
   filters.action = ''
   filters.q = ''
   filters.jiraScope = ''
+  filters.jiraSuiteMode = 'run'
   filters.testSuite = ''
   filters.invocationId = ''
   filters.datePreset = '90'
@@ -67,7 +70,8 @@ export function filterQueryValues(keys = []) {
 export function buildQuery(extra = {}, base = filters) {
   const params = new URLSearchParams()
   for (const [k, v] of Object.entries({ ...base, ...extra })) {
-    if (v !== '' && v !== null && v !== undefined) params.set(k, v)
+    if (Array.isArray(v)) v.forEach(value => params.append(k, value))
+    else if (v !== '' && v !== null && v !== undefined) params.set(k, v)
   }
   const s = params.toString()
   return s ? `?${s}` : ''
@@ -109,7 +113,7 @@ export function defaultDateRange(days = 90, now = new Date()) {
   return { dateFrom: inputDate(start), dateTo: inputDate(end) }
 }
 
-async function initializeVersionFilter() {
+async function initializeVersionFilter({ requireOptions = false } = {}) {
   if (!filterOptionsPromise) {
     filterOptionsPromise = apiRequest(`${BASE}/filters`)
       .then((options) => {
@@ -117,9 +121,17 @@ async function initializeVersionFilter() {
         if (!explicitDateSelection && !filters.dateFrom && !filters.dateTo) Object.assign(filters, defaultDateRange())
         return options
       })
-      .catch(() => EMPTY_FILTER_OPTIONS)
   }
-  return filterOptionsPromise
+
+  const pending = filterOptionsPromise
+  try {
+    return await pending
+  } catch (error) {
+    if (!requireOptions) return EMPTY_FILTER_OPTIONS
+    // Jira needs the filter options to choose a scope. Let its Retry start a fresh lookup.
+    if (filterOptionsPromise === pending) filterOptionsPromise = null
+    throw error
+  }
 }
 
 async function filteredRequest(path, keys, extra = {}) {
@@ -197,13 +209,24 @@ export function displayedTestOutcome(test = {}) {
   const verdict = String(test.verdict || '').toUpperCase()
   if (test.passed === true || verdict === 'PASS') return 'PASS'
   if (!['FAIL', 'ERROR'].includes(verdict) && test.passed !== false) return verdict || 'UNKNOWN'
-  const hasProductBug = (test.productBugs || []).some((finding) => finding.category === 'PRODUCT_BUG')
-  return hasProductBug ? 'FAIL' : 'SKIP'
+  const hasJiraIssue = (test.productBugs || []).some(isVisibleJiraIssue)
+  return hasJiraIssue ? 'FAIL' : 'SKIP'
 }
 
-export function displayedOutcomeCounts(tests = []) {
+/** Use the execution's recorded verdict for the run overview and its drill-down. */
+export function recordedTestOutcome(test = {}) {
+  const verdict = String(test.verdict || '').trim().toUpperCase()
+  if (verdict === 'SKIPPED') return 'SKIP'
+  if (verdict) return verdict
+  if (test.passed === true) return 'PASS'
+  if (test.passed === false) return 'FAIL'
+  return 'UNKNOWN'
+}
+
+export function displayedOutcomeCounts(tests = [], outcomeForTest = displayedTestOutcome) {
   return tests.reduce((counts, test) => {
-    const outcome = displayedTestOutcome(test).toLowerCase()
+    const verdict = outcomeForTest(test)
+    const outcome = verdict === 'ERROR' ? 'fail' : verdict.toLowerCase()
     if (Object.hasOwn(counts, outcome)) counts[outcome] += 1
     return counts
   }, { pass: 0, fail: 0, skip: 0 })
@@ -213,24 +236,27 @@ export function runOutcomeCounts(run = {}) {
   if (Array.isArray(run.tests)) return displayedOutcomeCounts(run.tests)
   const pass = Number(run.passed) || 0
   const unsuccessful = (Number(run.failed) || 0) + (Number(run.errors) || 0)
-  const productBugTests = new Set((run.productBugs || [])
-    .filter((finding) => finding.category === 'PRODUCT_BUG')
+  const jiraIssueTests = new Set((run.productBugs || [])
+    .filter(isVisibleJiraIssue)
     .map((finding) => finding.workflow || finding.root_cause_id || finding.id)
     .filter(Boolean)).size
-  const fail = Math.min(unsuccessful, productBugTests)
+  const fail = Math.min(unsuccessful, jiraIssueTests)
   return { pass, fail, skip: Math.max(0, unsuccessful - fail) }
 }
 
 // ─── API ───
 
+export const RECENT_RUNS_PAGE_SIZE = 20
+
 export function useWorkflowValidation() {
-  const getFilters = () => initializeVersionFilter()
+  const getRecentRuns = (params = {}, options = {}) => apiRequest(`${BASE}/test-suites${buildQuery({ pageSize: RECENT_RUNS_PAGE_SIZE, includeBugs: false, includeBugTickets: true, includeSummary: true, ...params }, {})}`, options)
   const getOverview = (extra = {}) => filteredRequest('overview', ['version', 'dateFrom', 'dateTo', 'testSuite', 'invocationId'], extra)
   const getCharts = (extra = {}) => filteredRequest('charts', ['version', 'dateFrom', 'dateTo', 'testSuite', 'invocationId'], extra)
   const getRuns = (cursor = '', size = 25, sorting = {}) => filteredRequest('runs', ['version', 'verdict', 'workflow', 'q', 'testSuite', 'invocationId', 'dateFrom', 'dateTo'], { cursor, size, ...sorting })
   const getRun = (executionId) => apiRequest(`${BASE}/runs/${encodeURIComponent(executionId)}`)
-  const getBugs = (cursor = '', size = 50) => filteredRequest('bugs', ['version', 'testSuite', 'invocationId', 'workflow', 'category', 'action', 'q', 'dateFrom', 'dateTo'], { cursor, size })
-  const getWorkflows = (extra = {}) => filteredRequest('workflows', ['version', 'q', 'dateFrom', 'dateTo'], extra)
+  const getBugs = (params, options) => apiRequest(`${BASE}/bugs${buildQuery(params, {})}`, options)
+  const getOpenPriorityBugs = (params, options) => apiRequest(`${BASE}/bugs/open-priority${buildQuery(params, {})}`, options)
+  const getWorkflows = (extra = {}) => filteredRequest('workflows', ['version', 'q', 'testSuite', 'dateFrom', 'dateTo'], extra)
   const getWorkflowHistory = (workflow) => filteredRequest('workflow-history', ['version', 'dateFrom', 'dateTo'], { workflow })
   const getCompareRuns = (testSuite = '') => apiRequest(`${BASE}/compare-runs${buildQuery({ testSuite }, {})}`)
   const getRunCompare = (baselineInvocation, targetInvocation, testSuite) => apiRequest(`${BASE}/run-compare${buildQuery({ baselineInvocation, targetInvocation, testSuite }, {})}`)
@@ -238,7 +264,8 @@ export function useWorkflowValidation() {
   const getTestSuite = (suite, invocationId) => apiRequest(`${BASE}/test-suites/${encodeURIComponent(suite)}/${encodeURIComponent(invocationId)}`)
 
   return {
-    getFilters, getOverview, getCharts, getRuns, getRun, getBugs,
+    getRecentRuns,
+    getFilters: initializeVersionFilter, getOverview, getCharts, getRuns, getRun, getBugs, getOpenPriorityBugs,
     getWorkflows, getWorkflowHistory,
     getCompareRuns, getRunCompare, getTestSuites, getTestSuite
   }

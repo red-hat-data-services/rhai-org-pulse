@@ -16,12 +16,14 @@
       </nav>
     </div>
     <div class="p-6">
-      <DashboardView v-if="activeTab === 'outcomes'" />
-      <FeatureReadinessView v-else-if="activeTab === 'feature-readiness'" />
+      <FeatureReadinessView v-if="activeTab === 'feature-readiness'" />
       <DraftPlansView v-else-if="activeTab === 'draft-plans' && canViewDraftPlans" />
       <BuFeedbackView v-else-if="activeTab === 'bu-feedback'" />
       <PmHubView v-else-if="activeTab === 'pm-hub'" />
-      <AIPlanner v-else-if="activeTab === 'ai-planner'" />
+      <JiraPlanView v-else-if="activeTab === 'jira-plan'" />
+      <!-- Kept mounted once opened. Unmounting destroys the planner's iframe, which
+           resets its filters and selection every time the user visits another tab. -->
+      <AIPlanner v-if="plannerOpened" v-show="activeTab === 'ai-planner'" />
     </div>
   </div>
 </template>
@@ -29,18 +31,18 @@
 <script setup>
 import { ref, computed, inject, watch, onMounted } from 'vue'
 import { apiRequest } from '@shared/client/services/api'
-import DashboardView from '../plan/views/DashboardView.vue'
 import FeatureReadinessView from '../plan/views/FeatureReadinessView.vue'
 import DraftPlansView from '../plan/views/DraftPlansView.vue'
 import BuFeedbackView from '../plan/views/BuFeedbackView.vue'
 import PmHubView from '../plan/views/PmHubView.vue'
+import JiraPlanView from '../plan/views/JiraPlanView.vue'
 import AIPlanner from '../plan/views/AIPlanner.vue'
 
 var ALL_TABS = [
-  { id: 'outcomes', label: 'Big Rocks' },
   { id: 'pm-hub', label: 'PM Hub' },
+  { id: 'jira-plan', label: 'Prioritized Outcomes' },
   { id: 'feature-readiness', label: 'Features List (1-n)' },
-  { id: 'draft-plans', label: 'Draft Plans' },
+  { id: 'draft-plans', label: 'Plan Approval' },
   { id: 'bu-feedback', label: 'Field and BU Feedback' },
   { id: 'ai-planner', label: 'AI Planner' },
 ]
@@ -55,26 +57,47 @@ var tabs = computed(function() {
 })
 
 var moduleNav = inject('moduleNav', null)
+var legacyTechDebtRedirectStarted = false
 
 function validTabIds() {
   return tabs.value.map(function(t) { return t.id })
 }
 
+function currentParams() {
+  return moduleNav && moduleNav.params ? moduleNav.params.value || {} : {}
+}
+
+function redirectLegacyTechDebt(params) {
+  if (!params || params.tab !== 'tech-debt-prioritization') return false
+  if (legacyTechDebtRedirectStarted) return true
+  if (!moduleNav || !moduleNav.navigateTo) return false
+  legacyTechDebtRedirectStarted = true
+  moduleNav.navigateTo('execute', Object.assign({}, params, { tab: 'tech-debt-prioritization' }))
+  return true
+}
+
 function getTabFromParams() {
-  var params = moduleNav && moduleNav.params ? moduleNav.params.value : {}
+  var params = currentParams()
   var tab = params.tab
   var ids = validTabIds()
   if (tab && ids.indexOf(tab) !== -1) return tab
-  return 'outcomes'
+  return 'pm-hub'
 }
 
-const activeTab = ref('outcomes')
+const activeTab = ref('pm-hub')
+
+// Latches on first visit so the planner is not loaded for people who never open it.
+const plannerOpened = ref(false)
+watch(activeTab, function(tab) {
+  if (tab === 'ai-planner') plannerOpened.value = true
+}, { immediate: true })
 
 function syncActiveTab() {
+  if (redirectLegacyTechDebt(currentParams())) return
   var tab = getTabFromParams()
   // Deep-link to draft-plans while gated → fall back until access resolves or deny.
   if (tab === 'draft-plans' && !canViewDraftPlans.value) {
-    activeTab.value = 'outcomes'
+    activeTab.value = 'pm-hub'
     return
   }
   activeTab.value = tab
@@ -88,9 +111,10 @@ watch(activeTab, function(tab) {
 
 if (moduleNav && moduleNav.params) {
   watch(moduleNav.params, function() {
+    if (redirectLegacyTechDebt(currentParams())) return
     var tab = getTabFromParams()
     if (tab === 'draft-plans' && !canViewDraftPlans.value) {
-      if (activeTab.value !== 'outcomes') activeTab.value = 'outcomes'
+      if (activeTab.value !== 'pm-hub') activeTab.value = 'pm-hub'
       return
     }
     if (tab !== activeTab.value) activeTab.value = tab
@@ -102,6 +126,7 @@ watch(canViewDraftPlans, function() {
 })
 
 onMounted(async function() {
+  if (redirectLegacyTechDebt(currentParams())) return
   try {
     var res = await apiRequest('/modules/releases/draft-plans/access')
     canViewDraftPlans.value = !!(res && res.canViewDraftPlans)

@@ -1,44 +1,51 @@
 <template>
-  <div>
+  <div data-wv-mobile-menu>
     <div class="mb-4">
       <h2 class="text-2xl font-bold text-gray-900 dark:text-gray-100">Jira</h2>
       <p class="text-sm text-gray-500 dark:text-gray-400 mt-0.5">
-        Product bug occurrences observed by workflow validation and their linked Jira issues.
+        Jira issues opened or encountered during workflow validation.
       </p>
     </div>
 
-    <JiraFilterBar @change="reload" @ready="reload" />
+    <JiraFilterBar :key="filterRevision" v-model:ready="filtersReady" v-model:filters="filters" @change="reload" />
+    <OpenPriorityBugsPanel v-if="filtersReady" :summary="openPriority" :loading="priorityLoading" @refresh="loadPriority(true)" />
 
-    <div v-if="unreachable" class="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-xl p-10 text-center">
+    <div v-if="filtersReady && unreachable" class="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-xl p-10 text-center">
       <ServerCrashIcon :size="28" class="mx-auto mb-3 text-amber-500" />
       <h3 class="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-2">OpenSearch is unreachable</h3>
       <p class="text-sm text-gray-600 dark:text-gray-400 max-w-md mx-auto">{{ unreachable }}</p>
     </div>
 
-    <template v-else>
+    <template v-else-if="filtersReady">
       <!-- KPIs -->
       <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
-        <MetricCard :value="kpis.total" label="Product Bug Occurrences" tone="amber" />
-        <MetricCard :value="kpis.opened" label="New Jira Issues" tone="red" />
-        <MetricCard :value="kpis.distinctJira" label="Distinct Jira Issues" tone="teal" />
-        <MetricCard :value="existingCount" label="Existing Bug Occurrences" tone="neutral" />
+        <MetricCard :value="loading ? '—' : kpis.total" label="Issue Occurrences" tone="amber" />
+        <MetricCard :value="loading ? '—' : kpis.opened" label="New Jira Issues" tone="red" />
+        <MetricCard :value="loading ? '—' : kpis.distinctJira" label="Distinct Jira Issues" tone="teal" />
+        <MetricCard :value="loading ? '—' : existingCount" label="Existing Issue Occurrences" tone="neutral" />
       </div>
 
       <!-- Activity feed -->
       <div class="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-100 dark:border-gray-700/60 overflow-hidden">
-        <div class="px-6 py-4 border-b border-gray-100 dark:border-gray-700/60 flex items-center justify-between">
-          <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">Product Bug Occurrences</h3>
-          <span class="text-xs text-gray-500 dark:text-gray-400">{{ total }} records</span>
+        <div class="px-6 py-4 border-b border-gray-100 dark:border-gray-700/60 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ distinct ? 'Jira Issues' : 'Jira Issue Occurrences' }}</h3>
+            <span v-if="!loading" class="text-xs text-gray-500 dark:text-gray-400">{{ total }} {{ distinct ? 'issues' : 'occurrences' }}</span>
+          </div>
+          <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300 cursor-pointer">
+            <input v-model="distinct" type="checkbox" class="accent-blue-600" @change="reload">
+            Show distinct issues only
+          </label>
         </div>
-        <div v-if="loading" class="px-6 py-10 text-center text-gray-400 dark:text-gray-500">Loading product bugs…</div>
+        <div v-if="loading" class="px-6 py-10 text-center text-gray-400 dark:text-gray-500">Loading Jira issues…</div>
         <div v-else-if="bugs.length" class="divide-y divide-gray-50 dark:divide-gray-700/40">
           <BugRow v-for="b in bugs" :key="b.id" :bug="b" @open-test="openTest" />
         </div>
-        <p v-else class="px-6 py-10 text-center text-sm text-gray-400 dark:text-gray-500">No product bugs match the current filters</p>
+        <p v-else class="px-6 py-10 text-center text-sm text-gray-400 dark:text-gray-500">No Jira issues match the current filters</p>
 
         <div class="flex items-center justify-between px-6 py-3 border-t border-gray-100 dark:border-gray-700/60 text-sm">
           <span class="text-gray-500 dark:text-gray-400">
-            Showing {{ bugs.length }} of {{ total }}
+            <template v-if="!loading">Showing {{ bugs.length }} of {{ total }}</template>
           </span>
           <div class="flex items-center gap-2">
             <button class="px-3 py-1 rounded-lg border border-gray-200 dark:border-gray-600 text-gray-600 dark:text-gray-300 disabled:opacity-40 hover:bg-gray-50 dark:hover:bg-gray-700"
@@ -53,64 +60,132 @@
 </template>
 
 <script setup>
-import { computed, inject, reactive, ref } from 'vue'
+import { computed, inject, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ServerCrash as ServerCrashIcon } from 'lucide-vue-next'
 import JiraFilterBar from '../components/JiraFilterBar.vue'
 import MetricCard from '../components/MetricCard.vue'
 import BugRow from '../components/BugRow.vue'
-import { filterQueryValues, filters, hydrateFilters, syncQueryParams, useWorkflowValidation } from '../composables/useWorkflowValidation'
+import OpenPriorityBugsPanel from '../components/OpenPriorityBugsPanel.vue'
+import '../styles/mobile-menu.css'
+import { syncQueryParams, useWorkflowValidation } from '../composables/useWorkflowValidation'
 
-const { getBugs } = useWorkflowValidation()
+const { getBugs, getOpenPriorityBugs } = useWorkflowValidation()
 const nav = inject('moduleNav')
-const FILTER_KEYS = ['jiraScope', 'version', 'testSuite', 'invocationId', 'workflow', 'q', 'datePreset', 'dateFrom', 'dateTo']
 const initialParams = nav?.params?.value || {}
-hydrateFilters(initialParams, FILTER_KEYS)
-if (!initialParams.jiraScope) {
-  filters.jiraScope = initialParams.testSuite ? 'suite' : initialParams.version ? 'release' : initialParams.dateFrom || initialParams.dateTo ? 'date' : 'suite'
+function filtersFromParams(params) {
+  const hasDates = Boolean(params.dateFrom || params.dateTo)
+  return {
+    jiraScope: params.jiraScope || (params.testSuite ? 'suite' : params.version ? 'release' : hasDates ? 'date' : 'all'),
+    jiraSuiteMode: params.jiraSuiteMode || (hasDates && !params.invocationId ? 'date' : 'run'),
+    version: params.version || '',
+    testSuite: params.testSuite || '',
+    invocationId: params.invocationId || '',
+    workflow: params.workflow || '',
+    q: params.q || '',
+    datePreset: params.datePreset || '90',
+    dateFrom: params.dateFrom || '',
+    dateTo: params.dateTo || ''
+  }
 }
+const filters = ref(filtersFromParams(initialParams))
+const filterRevision = ref(0)
+let writingParams = false
 
 const bugs = ref([])
+const distinct = ref(initialParams.distinct !== 'false')
 const total = ref(0)
 const size = ref(50)
 const cursor = ref('')
 const nextCursor = ref(null)
 const cursorHistory = ref([])
+const filtersReady = ref(false)
 const loading = ref(false)
 const unreachable = ref('')
 const kpis = reactive({ total: 0, opened: 0, distinctJira: 0 })
 const byAction = ref([])
+const openPriority = ref(null)
+const priorityLoading = ref(true)
+let priorityRequest
+let issueRequest
 
 const existingCount = computed(() => byAction.value
   .filter((item) => ['EXISTING', 'MATCH'].includes(item.action))
   .reduce((total, item) => total + item.count, 0))
 
+function issueScope({ version, testSuite, invocationId, workflow, q, dateFrom, dateTo }) {
+  return { version, testSuite, invocationId, workflow, q, dateFrom, dateTo }
+}
+
 async function load() {
-  filters.category = 'PRODUCT_BUG'
-  filters.action = ''
-  filters.verdict = ''
+  if (!filtersReady.value) return
+  issueRequest?.abort()
+  const request = new AbortController()
+  issueRequest = request
+  const applied = { ...filters.value }
+  const useDistinct = distinct.value
   loading.value = true
   unreachable.value = ''
   try {
-    const data = await getBugs(cursor.value, size.value)
+    const data = await getBugs({
+      ...issueScope(applied), cursor: cursor.value, size: size.value, distinct: useDistinct
+    }, { signal: request.signal })
+    if (request.signal.aborted) return
     bugs.value = data.bugs
     total.value = data.total
     nextCursor.value = data.nextCursor
     Object.assign(kpis, data.kpis)
     byAction.value = data.byAction
-    syncQueryParams(nav, filterQueryValues(FILTER_KEYS))
+    writingParams = true
+    try { syncQueryParams(nav, { ...applied, distinct: useDistinct ? '' : 'false' }) }
+    finally { writingParams = false }
   } catch (err) {
+    if (request.signal.aborted) return
     if (err.status === 503 || err.data?.code === 'OS_UNREACHABLE') {
       unreachable.value = err.data?.error || err.message
     } else {
-      unreachable.value = err.message || 'Failed to load product bugs'
+      unreachable.value = err.message || 'Failed to load Jira issues'
     }
   } finally {
-    loading.value = false
+    if (!request.signal.aborted) loading.value = false
   }
 }
 
-function reload() { cursor.value = ''; cursorHistory.value = []; load() }
+async function loadPriority(refresh = false) {
+  if (!filtersReady.value) return
+  priorityRequest?.abort()
+  const request = new AbortController()
+  priorityRequest = request
+  priorityLoading.value = true
+  openPriority.value = null
+  try {
+    const data = await getOpenPriorityBugs({
+      ...issueScope(filters.value), ...(refresh ? { refresh: true } : {})
+    }, { signal: request.signal })
+    if (!request.signal.aborted) openPriority.value = data
+  } catch {
+    // The panel reports an unavailable count while the activity feed stays visible.
+  } finally {
+    if (!request.signal.aborted) priorityLoading.value = false
+  }
+}
+
+function reload() { cursor.value = ''; cursorHistory.value = []; load(); loadPriority() }
 function openTest(executionId) { nav.navigateTo('run-detail', { runKey: executionId }) }
 function next() { cursorHistory.value.push(cursor.value); cursor.value = nextCursor.value; load() }
 function previous() { cursor.value = cursorHistory.value.pop() || ''; load() }
+function abortRequests() {
+  priorityRequest?.abort()
+  issueRequest?.abort()
+}
+watch(filtersReady, ready => {
+  if (!ready) abortRequests()
+}, { flush: 'sync' })
+watch(() => nav?.params?.value, params => {
+  if (writingParams) return
+  filtersReady.value = false
+  filters.value = filtersFromParams(params || {})
+  distinct.value = params?.distinct !== 'false'
+  filterRevision.value += 1
+}, { flush: 'sync' })
+onBeforeUnmount(abortRequests)
 </script>

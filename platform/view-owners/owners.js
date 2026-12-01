@@ -46,6 +46,8 @@ export const viewOwners = {
   'product-builds/artifact-detail':                'Pavol Pitonak',
   'product-builds/base-images':                    'Pavol Pitonak',
   'product-builds/builder-images':                 'Pavol Pitonak',
+  'product-builds/channel-detail':                 'Einat Pacifici',
+  'product-builds/channels':                       'Einat Pacifici',
   'product-builds/drop-detail':                    'Pavol Pitonak',
   'product-builds/overview':                       'Giulia Naponiello',
   'product-builds/package-analysis':               'Einat Pacifici',
@@ -72,8 +74,10 @@ export const viewOwners = {
   'system-health/disconnected-repo-detail':        'Ajay Jaganathan',
   'system-health/e2e-run-detail':                  'Ajay Jaganathan',
   'system-health/odh-e2e-health':                  'Ajay Jaganathan',
+  'system-health/promotion-gates':                 'Giulia Naponiello',
   'system-health/quality-analysis':                'Dana Gutride',
   'system-health/test-execution':                  'Arthy Loganathan',
+  'system-health/test-execution-detail':           'Arthy Loganathan',
 
   // team-tracker
   'team-tracker/home':                             'Dipanshu Gupta',
@@ -81,7 +85,6 @@ export const viewOwners = {
   'team-tracker/manage':                           'Alex Corvin',
   'team-tracker/manager-dashboard':                'Alex Corvin',
   'team-tracker/org-dashboard':                    'Alex Corvin',
-  'team-tracker/org-explorer':                     'Dipanshu Gupta',
   'team-tracker/people':                           'Dipanshu Gupta',
   'team-tracker/person-detail':                    'Dipanshu Gupta',
   'team-tracker/reports':                          'Alex Corvin',
@@ -100,6 +103,7 @@ export const viewOwners = {
   'workflow-validation/activity':                  'Adam Drew',
   'workflow-validation/compare':                   'Adam Drew',
   'workflow-validation/overview':                  'Adam Drew',
+  'workflow-validation/recent-runs':               'ggedalia',
   'workflow-validation/run-detail':                'Adam Drew',
   'workflow-validation/runs':                      'Adam Drew',
   'workflow-validation/workflow-history':          'Adam Drew',
@@ -109,18 +113,21 @@ export const viewOwners = {
   // These override the view-level owner when a specific tab is active.
 
   // releases > deliver
+  'releases/deliver/conforma-insights':            'Deepak Chourasia',
   'releases/deliver/program-level-release':        'Alex Corvin',
+  'releases/deliver/release-blockers':             'srija-ganguly',
+  'releases/deliver/risk-dashboard':               'Saiesh Prabhu',
 
   // releases > execute
-  'releases/execute/board':                        'Saiesh Prabhu',
-  'releases/execute/signals':                      'Alex Corvin',
-  'releases/execute/table':                        'Alex Corvin',
+  'releases/execute/feature-execution':            'Saiesh Prabhu',
+  'releases/execute/tech-debt-prioritization':     'Saiesh Prabhu',
 
   // releases > plan
+  'releases/plan/ai-planner':                      'yuvalluria',
   'releases/plan/bu-feedback':                     'Saiesh Prabhu',
   'releases/plan/feature-readiness':               'Erle Marion',
-  'releases/plan/outcomes':                        'Erle Marion',
-  'releases/plan/pm-hub':                          'yuvalluria',
+  'releases/plan/jira-plan':                       'Arjay Hinek',
+  'releases/plan/pm-hub':                          'Saiesh Prabhu',
 
   // releases > registry
   'releases/registry/hygiene':                     'Alex Corvin',
@@ -130,6 +137,7 @@ export const viewOwners = {
 
   // team-tracker > manage
   'team-tracker/manage/data-quality':              'Alex Corvin',
+  'team-tracker/manage/exceptions':                'Alex Corvin',
   'team-tracker/manage/field-options':             'Alex Corvin',
   'team-tracker/manage/fields':                    'Alex Corvin',
   'team-tracker/manage/teams':                     'Alex Corvin',
@@ -139,8 +147,10 @@ export const viewOwners = {
 
   // releases > reports
   'releases/reports/ai-adoption':                  'Saiesh Prabhu',
+  'releases/reports/container-health-index':       'Sanket Jagtap',
   'releases/reports/cve-action-report':            'Doug Hellmann',
   'releases/reports/cve-sustaining':               'Saiesh Prabhu',
+  'releases/reports/cve-upstream-components':      'Doug Hellmann',
   'releases/reports/pre-release-cve':              'Moulali Shikalwadi',
   'releases/reports/release-readiness':            'Arthy Loganathan',
   'releases/reports/rhoai-component-architectures': 'Waldemar Znoinski',

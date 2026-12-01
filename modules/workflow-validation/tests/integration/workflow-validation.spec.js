@@ -1,0 +1,2014 @@
+const { test, expect } = require('@playwright/test')
+const summaryRows = require('../../__tests__/fixtures/version-summary-runs.json')
+const suiteRunRows = require('../../__tests__/fixtures/recent-run-suite-runs.json').rows
+
+/** Build a complete paged response for browser fixtures. */
+function recentPage(rows, values = {}) {
+  return { rows, total: rows.length, start: rows.length ? 1 : 0, end: rows.length,
+    nextCursor: null, previousCursor: null,
+    options: { versions: [...new Set(rows.map(row => row.rhoaiVersion).filter(Boolean))], suites: [...new Set(rows.map(row => row.suite))] }, ...values }
+}
+
+/** Serve deterministic multi-page fixture data for filtering and sorting journeys. */
+async function mockRecentPages(page, { refreshRunPrefix = '' } = {}) {
+  const all = Array.from({ length: 47 }, (_, index) => ({ suite: index % 2 ? 'release-gate' : 'ad-hoc',
+    invocationId: `run-${String(index).padStart(2, '0')}`, rhoaiVersion: index === 0 ? '3.0' : index === 4 ? '3.6' : ['3.6.0', '3.6.0-ea.2', '3.6.0-ea.1', '3.5.2'][index % 4],
+    timestamp: new Date(Date.UTC(2026, 0, index + 1)).toISOString() }))
+  await page.route('**/api/modules/workflow-validation/test-suites?**', route => {
+    const query = new URL(route.request().url()).searchParams
+    const versions = query.getAll('versions').length ? query.getAll('versions') : query.get('version') ? [query.get('version')] : []
+    const suites = query.getAll('suites')
+    const canonical = version => version === '3.6' ? '3.6.0' : version
+    let matching = all.filter(row => (!versions.length || versions.map(canonical).includes(canonical(row.rhoaiVersion)))
+      && (!suites.length || suites.includes(row.suite))
+      && (!query.get('runQuery') || row.invocationId.includes(query.get('runQuery')))
+      && (!query.get('dateFrom') || row.timestamp.slice(0, 10) >= query.get('dateFrom'))
+      && (!query.get('dateTo') || row.timestamp.slice(0, 10) <= query.get('dateTo')))
+    const rank = { '3.6.0': 5, '3.6': 5, '3.6.0-ea.2': 4, '3.6.0-ea.1': 3, '3.5.2': 2, '3.0': 1 }
+    const compare = (a, b) => query.get('sortField') === 'version' ? rank[a.rhoaiVersion] - rank[b.rhoaiVersion] : query.get('sortField') === 'suite' ? a.suite.localeCompare(b.suite) : Date.parse(a.timestamp) - Date.parse(b.timestamp)
+    matching = matching.sort((a, b) => compare(a, b) * (query.get('sortDir') === 'asc' ? 1 : -1) || a.invocationId.localeCompare(b.invocationId))
+    const offset = Number(query.get('cursor') || 0)
+    const rows = matching.slice(offset, offset + 20).map(row => query.get('refresh') === 'true'
+      ? { ...row, invocationId: refreshRunPrefix + row.invocationId } : row)
+    return route.fulfill({ json: recentPage(rows, { total: matching.length, start: rows.length ? offset + 1 : 0,
+      end: offset + rows.length, nextCursor: offset + 20 < matching.length ? String(offset + 20) : null,
+      previousCursor: offset > 0 ? String(Math.max(0, offset - 20)) : null,
+      options: { versions: ['3.6.0-ea.1', '3.0', '3.6', '3.6.0', '3.5.2', '3.6.0-ea.2'], suites: ['release-gate', 'ad-hoc'] } }) })
+  })
+}
+
+/** Serve the real paged metadata contract with synthetic rows and no database writes. */
+async function mockRecentData(page, rows) {
+  const tools = require('../../server/recent-runs')(await import('../../lib/versions.js'))
+  await page.route('**/api/modules/workflow-validation/test-suites?**', async route => {
+    const params = new URL(route.request().url()).searchParams
+    const query = Object.fromEntries(params)
+    if (params.has('versions')) query.versions = params.getAll('versions')
+    if (params.has('suites')) query.suites = params.getAll('suites')
+    try { await route.fulfill({ json: tools.pageRecentRuns(rows, tools.parseRecentRuns(query), 'https://redhat.atlassian.net') }) }
+    catch (error) { await route.fulfill({ status: error.code === 'STALE_CURSOR' ? 409 : 400,
+      json: { error: error.message, code: error.code } }) }
+  })
+  return tools
+}
+
+/** Select version checkboxes through the same popup used in the deployed page. */
+async function selectRecentVersions(page, values) {
+  const trigger = page.getByRole('button', { name: 'RHOAI versions', exact: true })
+  if (await trigger.getAttribute('aria-expanded') !== 'true') await trigger.click()
+  await page.getByRole('checkbox', { name: 'All versions', exact: true }).check()
+  for (const version of values) await page.getByRole('checkbox', { name: version, exact: true }).check()
+  await page.keyboard.press('Escape')
+}
+
+async function selectRecentSuites(page, names) {
+  const trigger = page.getByRole('button', { name: 'Test suites', exact: true })
+  if (await trigger.getAttribute('aria-expanded') !== 'true') await trigger.click()
+  await page.getByRole('checkbox', { name: 'All suites', exact: true }).check()
+  for (const name of names) await page.getByRole('checkbox', { name, exact: true }).check()
+  await page.keyboard.press('Escape')
+}
+
+async function mockTrendSuites(page) {
+  const rows = [
+    { suite: 'ad-hoc', invocationId: 'ad-hoc-latest', timestamp: '2026-10-02T10:00:00Z', tests: 2, passed: 2, failed: 0, errors: 0, passRate: 1, rhoaiVersion: '3.6', productBugs: [] },
+    { suite: 'release-gate', invocationId: 'release-gate-older', timestamp: '2026-10-01T10:00:00Z', tests: 3, passed: 2, failed: 1, errors: 0, passRate: 2 / 3, rhoaiVersion: '3.6', productBugs: [] },
+  ]
+  await page.route('**/api/modules/workflow-validation/filters', (route) => route.fulfill({
+    json: {
+      versions: [{ value: '3.6', count: 5 }],
+      providers: [], models: [], workflows: [],
+      testSuites: [{ value: 'ad-hoc', count: 2 }, { value: 'release-gate', count: 3 }],
+    },
+  }))
+  await page.route('**/api/modules/workflow-validation/test-suites?**', (route) => {
+    const suite = new URL(route.request().url()).searchParams.get('suite')
+    const selected = suite ? rows.filter((row) => row.suite === suite) : rows
+    return route.fulfill({ json: new URL(route.request().url()).searchParams.has('pageSize') ? recentPage(selected) : { rows: selected } })
+  })
+}
+
+test.describe('Workflow Validation module @workflow-validation', () => {
+  test('shows missing results beside recorded workflow outcomes and separate task totals', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1440, height: 960 })
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await mockRecentData(page, [{ ...summaryRows[0], suite: 'release_gate', invocationId: 'example-release-gate',
+      rhoaiVersion: '3.7.0-ea.1', tasks: 116, passed: 105, failed: 8, skipped: 3, workflows: 22,
+      workflowOutcomes: { passed: 18, failed: 2, skipped: 0, errors: 2, unknown: 0 },
+      suiteRun: true, workflowsExpected: 30, workflowsRan: 22,
+      workflowsMissing: Array.from({ length: 8 }, (_, index) => ({ workflowId: `missing-${index}` })) }])
+    await page.goto('/#/workflow-validation/recent-runs?recentVersion=3.7.0-ea.1')
+    const summary = page.getByRole('region', { name: 'Version summary' })
+    await expect(summary.getByRole('heading', { level: 4 })).toHaveText(['Workflow outcomes', 'Task outcomes', 'Suite coverage'])
+    await expect(summary.getByRole('img', { name: /22 recorded workflow executions.*Passed 18, Failed 2/ })).toBeVisible()
+    const skippedWorkflows = summary.locator('dl[aria-label="Recorded workflow outcomes"]').getByText('Skipped', { exact: true })
+    await expect(skippedWorkflows.locator('..').locator('dd > span').first()).toHaveText('0')
+    await expect(summary.getByRole('img', { name: '105 passed, 8 failed, 3 skipped tasks' })).toBeVisible()
+    await expect(summary.getByTestId('summary-workflow-missing').locator('dd')).toHaveText('8')
+    await expect(page.getByTestId('run-workflows-missing')).toHaveText('8 without a result')
+    const workflowCell = page.getByRole('row', { name: 'Open run example-release-gate' }).getByRole('cell').nth(5)
+    await expect(workflowCell.locator('span').first()).toHaveText('22 / 30')
+    await expect(summary.getByText('82% passed')).toBeVisible()
+    await expect(summary.getByText('91% passed')).toBeVisible()
+    const screenshot = testInfo.outputPath('workflow-outcomes.png')
+    await page.screenshot({ path: screenshot, animations: 'disabled' })
+    await testInfo.attach('workflow-outcomes', { path: screenshot, contentType: 'image/png' })
+  })
+
+  test('keeps verified bug matches when a later Jira batch fails', async ({ page }) => {
+    const { createBugTickets } = require('../../server/bug-tickets')
+    const keys = Array.from({ length: 101 }, (_, index) => `RHOAIENG-${1000 + index}`)
+    const runs = ['batch-verified', 'batch-mixed', 'batch-unresolved'].map(invocationId => ({ ...summaryRows[0], invocationId }))
+    let requests = 0
+    const enrich = createBugTickets({ getJiraClient: () => ({ JIRA_HOST: 'https://redhat.atlassian.net',
+      jiraRequest: async (_path, { body }) => {
+        if (++requests === 2) throw new Error('Later Jira batch failed')
+        return { issues: body.jql.match(/RHOAIENG-\d+/g).map(key => ({ key, fields: { labels: [] } })), isLast: true }
+      }
+    }) })
+    const findings = [
+      { run_id: runs[0].invocationId, bug_key: keys[0] },
+      ...keys.map(bug_key => ({ run_id: runs[1].invocationId, bug_key })),
+      { run_id: runs[2].invocationId, bug_key: keys.at(-1) }
+    ].map(doc => ({ workflow: 'workflow-a', ...doc }))
+    const rows = await enrich(runs, { includeKeys: true, search: async index => ({ hits: { hits:
+      (index === 'workflow-executions' ? runs.map(run => ({ telemetry_suite: run.suite, invocation_id: run.invocationId, workflow: 'workflow-a' }))
+        : findings).map(_source => ({ _source }))
+    } }) })
+    expect(requests).toBe(2)
+    await mockRecentData(page, rows)
+    await page.goto('/#/workflow-validation/recent-runs?recentVersion=3.7.0-ea.1')
+    await expect(page.getByRole('table').locator('tbody tr')).toHaveCount(3)
+    await page.getByRole('button', { name: 'Contains bugs only', exact: true }).click()
+    await expect(page.getByRole('table').locator('tbody tr')).toHaveCount(2)
+    await expect(page.getByRole('row', { name: 'Open run batch-verified', exact: true }).getByRole('cell').nth(10)).toHaveText('1')
+    await expect(page.getByRole('row', { name: 'Open run batch-mixed', exact: true }).getByRole('cell').nth(10)).toHaveText('—')
+    await expect(page.getByRole('row', { name: 'Open run batch-unresolved', exact: true })).toHaveCount(0)
+    await expect(page.getByText('Some bug counts are unavailable. This filter shows only verified matches.', { exact: true })).toBeVisible()
+    await expect(page.getByTestId('summary-suiteRuns').locator('dd').first()).toHaveText('2')
+    await expect(page.getByTestId('summary-bugs').locator('dd').first()).toHaveText('100')
+    await expect(page.getByTestId('summary-bugs').locator('dd')).toHaveCount(1)
+  })
+
+  test('keeps a verified bug match when another Jira key is unresolved', async ({ page }) => {
+    await mockRecentData(page, [{ ...summaryRows[0], bugs: null, hasBugs: true, _bugKeys: null, bugTickets: { status: 'unavailable' } }])
+    await page.goto('/#/workflow-validation/recent-runs?recentVersion=3.7.0-ea.1')
+    await page.getByRole('button', { name: 'Contains bugs only', exact: true }).click()
+    await expect(page.getByRole('table').locator('tbody tr')).toHaveCount(1)
+    await expect(page.getByRole('table').locator('tbody tr').getByRole('cell').nth(10)).toHaveText('—')
+    await expect(page.getByText('Some bug counts are unavailable. This filter shows only verified matches.', { exact: true })).toBeVisible()
+    await expect(page.getByTestId('summary-bugs').locator('dd').first()).toHaveText('—')
+  })
+
+  test('shows API version totals across pages and filters suites with verified bugs', async ({ page }) => {
+    const rows = Array.from({ length: 21 }, (_, index) => ({
+      suite: 'release_gate', invocationId: `api-summary-${index}`, rhoaiVersion: '3.6.0',
+      timestamp: new Date(Date.UTC(2026, 10, 19, 12, 0, -index)).toISOString(),
+      workflows: 1, tasks: 4, passed: 2, failed: 1, skipped: 1,
+      bugs: index < 20 ? 1 : 0, _bugKeys: index < 20 ? ['RHOAIENG-1'] : [],
+      suiteRun: true, workflowsExpected: 2, workflowsRan: 1, workflowsMissing: [{ workflowId: 'missing-a' }]
+    }))
+    await mockRecentData(page, [...rows, { ...rows[0], invocationId: 'other-version', rhoaiVersion: '3.7.0-ea.1',
+      workflows: 2, tasks: 2, passed: 2, failed: 0, skipped: 0, bugs: 0, _bugKeys: [] }])
+    await page.goto('/#/workflow-validation/recent-runs?recentVersion=3.6.0')
+    const panel = page.getByRole('region', { name: 'Version summary', exact: true })
+    await expect(panel.getByTestId('summary-suiteRuns').locator('dd').first()).toHaveText('21')
+    await expect(panel.getByTestId('summary-tasks').locator('dd').first()).toHaveText('84')
+    await expect(panel.getByTestId('summary-bugs').locator('dd').first()).toHaveText('1')
+    await expect(panel.getByTestId('summary-workflow-missing').locator('dd')).toHaveText('21')
+    const scroll = page.getByRole('region', { name: 'Recent runs table', exact: true })
+    const heading = page.getByRole('columnheader', { name: 'Test suite', exact: true })
+    await expect.poll(() => scroll.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true)
+    await scroll.scrollIntoViewIfNeeded()
+    const headerTop = (await heading.boundingBox()).y
+    await scroll.evaluate(element => { element.scrollTop = 500 })
+    await expect.poll(() => scroll.evaluate(element => element.scrollTop)).toBeGreaterThan(0)
+    expect(Math.abs((await heading.boundingBox()).y - headerTop)).toBeLessThanOrEqual(1)
+    const focusRow = page.getByRole('row', { name: 'Open run api-summary-5', exact: true })
+    await focusRow.evaluate(element => {
+      const container = element.closest('[aria-label="Recent runs table"]')
+      container.scrollTop += element.getBoundingClientRect().top - container.getBoundingClientRect().top
+      element.focus({ preventScroll: true })
+    })
+    await expect(focusRow).toBeFocused()
+    const headerBox = await heading.boundingBox()
+    expect((await focusRow.boundingBox()).y).toBeGreaterThanOrEqual(headerBox.y + headerBox.height - 1)
+    await page.getByRole('button', { name: 'Next page', exact: true }).click()
+    await expect(page.getByText('Showing 21–21 of 21 runs', { exact: true })).toBeVisible()
+    await expect(panel.getByTestId('summary-tasks').locator('dd').first()).toHaveText('84')
+    await expect(panel.getByTestId('summary-workflow-missing').locator('dd')).toHaveText('21')
+    await page.getByRole('button', { name: 'Contains bugs only', exact: true }).click()
+    await expect(panel.getByTestId('summary-workflow-missing').locator('dd')).toHaveText('20')
+    await expect(page.getByText('Showing 1–20 of 20 runs', { exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Next page', exact: true })).toBeDisabled()
+    await expect(panel.getByTestId('summary-suiteRuns').locator('dd').first()).toHaveText('20')
+    await selectRecentVersions(page, ['3.7.0-ea.1'])
+    await expect(panel.getByTestId('summary-suiteRuns').locator('dd').first()).toHaveText('0')
+    await expect(panel.getByTestId('summary-bugs').locator('dd').first()).toHaveText('0')
+    await expect(page.getByText('No runs match these filters.', { exact: true })).toBeVisible()
+  })
+
+  test('defaults to two suites, remembers custom selections and links the filtered Jira keys', async ({ page, context }) => {
+    await context.route('https://redhat.atlassian.net/**', route => route.fulfill({ contentType: 'text/html', body: '<p>Mock Jira search</p>' }))
+    await mockRecentData(page, summaryRows)
+    await page.goto('/#/workflow-validation/recent-runs')
+    const trigger = page.getByRole('button', { name: 'Test suites', exact: true })
+    await expect(trigger).toContainText('Aramco, Release Gate')
+    await expect(page.getByRole('table').locator('tbody tr')).toHaveCount(6)
+    await expect(page.getByRole('table')).not.toContainText('Performer Plugin')
+    await selectRecentSuites(page, ['Aramco', 'Performer Plugin'])
+    await selectRecentVersions(page, ['3.6.0', '3.7.0-ea.1'])
+    await expect(page.getByTestId('summary-skipped').locator('dd').first()).toHaveText('17')
+    await page.reload()
+    await expect(trigger).toContainText('Aramco, Performer Plugin')
+    await expect(page.getByRole('table').locator('tbody tr')).toHaveCount(5)
+    await expect(page.getByTestId('summary-skipped').locator('dd').first()).toHaveText('17')
+    const total = page.getByTestId('summary-bugs').getByRole('link')
+    await expect(total).toHaveText('4')
+    const popupPromise = page.waitForEvent('popup')
+    await total.click()
+    const popup = await popupPromise
+    await expect(popup).toHaveURL(/redhat\.atlassian\.net\/issues\/\?jql=/)
+    expect(new URL(popup.url()).searchParams.get('jql')).toBe(
+      'key IN (RHOAIENG-90010, RHOAIENG-90100, RHOAIENG-90101, RHOAIENG-90102) AND (labels IS EMPTY OR labels NOT IN ("rca-scope-internal"))')
+    await popup.close()
+    await page.getByRole('button', { name: 'Clear filters', exact: true }).click()
+    await expect(page.getByRole('table').locator('tbody tr')).toHaveCount(9)
+    await page.reload()
+    await expect(trigger).toContainText('All suites')
+    await expect(page.getByRole('table').locator('tbody tr')).toHaveCount(9)
+  })
+
+  test('keeps focus on a run link when refresh moves its row', async ({ page }) => {
+    const rows = [0, 1, 2].map(index => ({ ...summaryRows[0], invocationId: `focus-run-${index}`,
+      timestamp: new Date(Date.UTC(2026, 10, 5 - index)).toISOString() }))
+    await mockRecentData(page, rows)
+    await page.goto('/#/workflow-validation/recent-runs')
+    const table = page.getByRole('table')
+    const link = table.getByRole('row', { name: 'Open run focus-run-0', exact: true }).getByRole('link')
+    const refresh = page.getByRole('main').getByRole('button', { name: 'Refresh', exact: true })
+    await expect(table.locator('tbody tr').first()).toHaveAttribute('aria-label', 'Open run focus-run-0')
+    await link.focus()
+    rows[0].timestamp = '2026-11-01T00:00:00Z'
+    // Start refresh without moving focus to the button.
+    await refresh.evaluate(button => button.click())
+    await expect(table.locator('tbody tr').last()).toHaveAttribute('aria-label', 'Open run focus-run-0')
+    await expect(link).toBeFocused()
+  })
+
+  test('removes applied filter chips by keyboard and updates the task breakdown and rows', async ({ page }) => {
+    await mockRecentData(page, summaryRows)
+    await page.goto('/#/workflow-validation/recent-runs')
+    const chips = page.getByRole('list', { name: 'Applied filters' })
+    const table = page.getByRole('table')
+    const count = key => page.getByTestId(`summary-${key}`).locator('dd').first()
+    const aramco = chips.getByRole('button', { name: 'Remove suite Aramco', exact: true })
+    const gate = chips.getByRole('button', { name: 'Remove suite Release Gate', exact: true })
+    await expect(table.locator('tbody tr')).toHaveCount(6)
+    await aramco.press('Enter')
+    await expect(aramco).toHaveCount(0)
+    await expect(gate).toBeFocused()
+    await expect(table.locator('tbody tr')).toHaveCount(3)
+    await expect(table).not.toContainText('Aramco')
+
+    await selectRecentVersions(page, ['3.7.0-ea.1', '3.6.0'])
+    await chips.getByRole('button', { name: 'Remove version 3.7.0-ea.1', exact: true }).press('Space')
+    const ga = chips.getByRole('button', { name: 'Remove version 3.6.0', exact: true })
+    await expect(ga).toBeFocused()
+    await expect(table.locator('tbody tr')).toHaveCount(1)
+    await expect(count('tasks')).toHaveText('48')
+    const outcomes = await Promise.all(['passed', 'failed', 'skipped'].map(async key => Number(await count(key).innerText())))
+    expect(outcomes.reduce((sum, value) => sum + value, 0)).toBe(48)
+    const taskTotal = await count('tasks').boundingBox()
+    const passedTasks = await count('passed').boundingBox()
+    expect(taskTotal.y < passedTasks.y || (taskTotal.y === passedTasks.y && taskTotal.x < passedTasks.x)).toBe(true)
+    await expect(page.getByTestId('summary-bugs').getByRole('link')).toHaveText('1')
+    await page.reload()
+    await expect(chips.getByRole('button')).toHaveCount(2)
+    await expect(ga).toBeVisible()
+    await expect(gate).toBeVisible()
+    await gate.press('Enter')
+    await expect(ga).toBeFocused()
+    await ga.press('Enter')
+    await expect(chips).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Clear filters', exact: true })).toBeFocused()
+    await expect(table.locator('tbody tr')).toHaveCount(9)
+  })
+
+  test('keeps the outcome counts readable on a narrow screen', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 812 })
+    await mockRecentData(page, summaryRows)
+    await page.goto('/#/workflow-validation/recent-runs')
+    const counts = page.getByLabel('Task outcomes', { exact: true }).locator('dd')
+    await expect(counts).toHaveText(['281', '258', '9', '14'])
+    await expect(page.getByRole('button', { name: 'Menu', exact: true })).toBeVisible()
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
+    expect(await counts.evaluateAll(elements => elements.map(element => {
+      const range = document.createRange()
+      range.selectNodeContents(element)
+      return range.getClientRects().length
+    }))).toEqual([1, 1, 1, 1])
+  })
+
+  test('shows FBC states in the build cell and supports keyboard inspection and copy', async ({ page, context }) => {
+    const digest = 'sha256:' + 'a'.repeat(64)
+    const reference = 'quay.io/rhoai/rhoai-fbc-fragment:rhoai-3.7-ea.1@' + digest
+    const row = { ...summaryRows[0], suite: 'release_gate' }
+    await mockRecentData(page, [
+      { ...row, invocationId: 'fbc-observed', fbcFragment: { status: 'observed', reference, digest } },
+      { ...row, invocationId: 'fbc-unavailable', fbcFragment: { status: 'unavailable', reason: 'catalog_source_not_found' } },
+      { ...row, invocationId: 'fbc-legacy', fbcFragment: null },
+    ])
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    await page.goto('/#/workflow-validation/recent-runs')
+    const table = page.getByRole('table', { name: 'Recent Workflow Validation runs. Select a run to open its details.' })
+    const open = table.getByRole('button', { name: 'View FBC', exact: true })
+    await expect(table.getByText('FBC not recorded', { exact: true })).toBeVisible()
+    await open.press('Enter')
+    const dialog = page.getByRole('dialog', { name: 'FBC fragment' })
+    await expect(dialog).toBeVisible()
+    await expect(dialog.getByText('Observed catalog', { exact: true })).toBeVisible()
+    await expect(dialog.getByText(reference, { exact: true })).toBeVisible()
+    await dialog.getByRole('button', { name: 'Copy reference' }).click()
+    await expect(dialog.getByRole('status')).toHaveText('Copied')
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(reference)
+    await dialog.press('Escape')
+    await expect(open).toBeFocused()
+    await expect(page).toHaveURL(/recent-runs/)
+    await table.getByRole('button', { name: 'FBC unavailable', exact: true }).click()
+    await expect(dialog.getByText('Catalog source not found.', { exact: true })).toBeVisible()
+    await expect(dialog.getByRole('button', { name: 'Copy reference' })).toHaveCount(0)
+  })
+
+  test('appends API counts to the original Recent Runs table', async ({ page }) => {
+    const runRequests = []
+    page.on('request', request => {
+      if (request.url().includes('/api/modules/workflow-validation/test-suites')) runRequests.push(request.url())
+    })
+    await mockRecentData(page, summaryRows)
+    await page.goto('/#/workflow-validation/recent-runs?recentVersion=3.6.0')
+    const panel = page.getByRole('region', { name: 'Version summary', exact: true })
+    const suites = page.getByRole('table', { name: 'Recent Workflow Validation runs. Select a run to open its details.', exact: true })
+    await expect(suites.getByRole('columnheader')).toHaveText([
+      /Test suite/, /Version/, /RHOAI build \(UTC\)/, /Executed at \(UTC\)/, 'Issues found',
+      'Workflows', 'Tasks', 'Passed', 'Failed', 'Skipped', 'Bugs'
+    ])
+    await expect(page.getByRole('form', { name: 'Run filters', exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'RHOAI versions', exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Test suites', exact: true })).toBeVisible()
+    await expect(page.getByRole('combobox', { name: 'Summary RHOAI version', exact: true })).toHaveCount(0)
+    const filters = page.getByRole('form', { name: 'Run filters', exact: true })
+    expect((await filters.boundingBox()).y).toBeLessThan((await panel.boundingBox()).y)
+    await expect(page.getByRole('searchbox', { name: 'Run ID', exact: true })).toBeVisible()
+    await expect(page.getByRole('combobox', { name: 'Date Range', exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Next page', exact: true })).toBeDisabled()
+    await expect(page.getByRole('button', { name: 'Previous page', exact: true })).toBeDisabled()
+    for (const [key, value] of Object.entries({ suiteRuns: 4, workflows: 32, tasks: 137, passed: 117, failed: 8, skipped: 12, bugs: 4 })) {
+      await expect(panel.getByTestId(`summary-${key}`).locator('dd').first()).toHaveText(String(value))
+    }
+    const coverage = panel.getByRole('region', { name: 'Suite coverage', exact: true })
+    await expect(coverage.getByTestId('summary-workflow-missing').locator('dd').first()).toHaveText('—')
+    await expect(coverage.getByText('Suite plans could not be verified.', { exact: true })).toBeVisible()
+    await expect(suites.locator('tbody tr')).toHaveCount(4)
+    await expect(suites.getByRole('row', { name: /sample-aramco-001/ })).toContainText('29')
+    const originalCells = suites.getByRole('row', { name: 'Open run sample-aramco-001', exact: true }).getByRole('cell')
+    await expect(originalCells.nth(1)).toHaveText('3.6.0')
+    await expect(originalCells.nth(2).locator('time')).toHaveAttribute('datetime', '2026-11-10T10:47:11.000Z')
+    await expect(originalCells.nth(3).locator('time')).toHaveAttribute('datetime', '2026-11-18T12:00:00.000Z')
+    await expect(originalCells.nth(4).getByRole('link')).toHaveAttribute('target', '_blank')
+    await selectRecentVersions(page, ['3.7.0-ea.1'])
+    await expect(panel.getByTestId('summary-workflows').locator('dd').first()).toHaveText('38')
+    await expect(panel.getByTestId('summary-tasks').locator('dd').first()).toHaveText('192')
+    await expect(panel.getByTestId('summary-bugs').locator('dd').first()).toHaveText('3')
+    await expect(suites.locator('tbody tr')).toHaveCount(3)
+    await expect(suites.getByText('sample-aramco-001', { exact: true })).toHaveCount(0)
+    expect(runRequests.length).toBeGreaterThan(0)
+    expect(runRequests.every(url => new URL(url).searchParams.get('includeSummary') === 'true')).toBe(true)
+  })
+
+  test('fits all run columns with balanced widths on desktop screens', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 1000 })
+    await mockRecentData(page, summaryRows)
+    await page.goto('/#/workflow-validation/recent-runs?recentVersion=3.6.0')
+    const table = page.getByRole('table')
+    await expect(table.getByRole('columnheader')).toHaveCount(11)
+    for (const width of [1440, 1728, 1920]) {
+      await page.setViewportSize({ width, height: 1000 })
+      await expect.poll(() => table.evaluate(element => element.parentElement.scrollWidth <= element.parentElement.clientWidth + 1)).toBe(true)
+      const widths = await table.evaluate(element => ({
+        table: element.getBoundingClientRect().width,
+        columns: Array.from(element.querySelectorAll('thead th'), cell => cell.getBoundingClientRect().width)
+      }))
+      expect(widths.columns[0] / widths.table).toBeGreaterThan(0.17)
+      expect(widths.columns[0] / widths.table).toBeLessThan(0.25)
+      expect(Math.abs(widths.columns[2] - widths.columns[3])).toBeLessThanOrEqual(1)
+    }
+    await expect(table.getByRole('row', { name: 'Open run sample-aramco-001', exact: true }).getByRole('cell')).toHaveCount(11)
+  })
+
+  test('shows expected versus ran for suite runs, keeps ad hoc runs, and lists the missing workflows', async ({ page }) => {
+    await mockRecentData(page, suiteRunRows)
+    const [suiteRun] = suiteRunRows
+    await page.route(`**/api/modules/workflow-validation/test-suites/${suiteRun.suite}/${suiteRun.invocationId}`, route => route.fulfill({ json: {
+      suite: suiteRun.suite, invocationId: suiteRun.invocationId, timestamp: suiteRun.timestamp, rhoaiVersion: suiteRun.rhoaiVersion,
+      suiteRun: true, suiteName: suiteRun.suiteName, workflowsExpected: suiteRun.workflowsExpected, workflowsRan: suiteRun.workflowsRan,
+      workflowsMissing: suiteRun.workflowsMissing, summary: { tests: 3, passed: 2, failed: 1, errors: 0, passRate: 2 / 3 }, productBugs: [], tests: [] } }))
+    await page.goto('/#/workflow-validation/recent-runs')
+    const table = page.getByRole('table', { name: 'Recent Workflow Validation runs. Select a run to open its details.', exact: true })
+    await expect(table.locator('tbody tr')).toHaveCount(3)
+    const announced = table.getByRole('row', { name: 'Open run synthetic-suite-run', exact: true })
+    await expect(announced.getByTestId('run-kind')).toHaveText('Suite run')
+    await expect(announced.getByRole('cell').nth(5).locator('span').first()).toHaveText('2 / 3')
+    await expect(announced.getByTestId('run-workflows-missing')).toHaveText('1 without a result')
+    await expect(announced.getByRole('cell').nth(5)).toHaveAttribute('title', 'No result recorded for Fraud Detection Workflow Validation Spec')
+    const withoutIds = table.getByRole('row', { name: 'Open run synthetic-suite-run-without-ids', exact: true })
+    await expect(withoutIds.getByRole('cell').nth(5).locator('span').first()).toHaveText('— / 3')
+    await expect(withoutIds.getByTestId('run-workflows-missing')).toHaveText('Coverage unavailable')
+    await expect(page.getByTestId('summary-workflow-missing').locator('dd')).toHaveText([
+      '1 confirmed', 'Suite coverage is unavailable for 1 run.'
+    ])
+    // An ad hoc run stays in the list with all its counts.
+    const adHoc = table.getByRole('row', { name: 'Open run synthetic-ad-hoc-run', exact: true })
+    await expect(adHoc.getByTestId('run-kind')).toHaveText('Ad hoc')
+    await expect(adHoc.getByRole('cell').nth(5)).toHaveText('1')
+    await expect(adHoc.getByRole('cell').nth(6)).toHaveText('4')
+
+    const toggle = page.getByRole('button', { name: 'Suite runs only', exact: true })
+    await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    await expect(table.locator('tbody tr')).toHaveCount(2)
+    await expect(table.getByTestId('run-kind')).toHaveText(['Suite run', 'Suite run'])
+    await expect(page).toHaveURL(/recentSuiteRunsOnly=true/)
+    await page.getByRole('button', { name: 'Remove suite runs only filter', exact: true }).click()
+    await expect(table.locator('tbody tr')).toHaveCount(3)
+
+    await announced.getByRole('cell').first().click()
+    await expect(page).toHaveURL(/workflow-validation\/overview.*invocationId=synthetic-suite-run/)
+    const coverage = page.getByRole('region', { name: 'Suite coverage', exact: true })
+    await expect(coverage).toContainText('2 of 3 planned workflows recorded')
+    const missing = coverage.getByRole('list', { name: 'Workflows with no result recorded', exact: true }).getByRole('listitem')
+    await expect(missing).toHaveCount(1)
+    await expect(missing.getByText('Fraud Detection Workflow Validation Spec', { exact: true })).toBeVisible()
+    await expect(missing.getByText('documentation-fraud-detection', { exact: true })).toBeVisible()
+  })
+
+  test('summarizes runs matching the bug and version filters', async ({ page }) => {
+    await mockRecentData(page, summaryRows)
+    await page.goto('/#/workflow-validation/recent-runs?recentVersion=3.6.0&recentSuite=')
+    await expect(page.getByTestId('summary-suiteRuns').locator('dd').first()).toHaveText('4')
+    const toggle = page.getByRole('button', { name: 'Contains bugs only', exact: true })
+    await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.getByRole('table').locator('tbody tr')).toHaveCount(2)
+    await expect(page.getByText('Showing 1–2 of 2 runs', { exact: true })).toBeVisible()
+    await expect(page.getByTestId('summary-suiteRuns').locator('dd').first()).toHaveText('2')
+    await selectRecentVersions(page, ['3.5.2'])
+    await expect(page.getByText('No runs match these filters.', { exact: true })).toBeVisible()
+    await expect(page.getByTestId('summary-tasks').locator('dd').first()).toHaveText('0')
+    await expect(page.getByTestId('summary-failed').locator('dd').first()).toHaveText('0')
+    await expect(page.getByTestId('summary-bugs').locator('dd').first()).toHaveText('0')
+    await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    await expect(page.getByRole('table').locator('tbody tr')).toHaveCount(2)
+  })
+
+  test('retains suite search, run search, sorting, date filters, and multiple versions with API data', async ({ page }) => {
+    await mockRecentData(page, summaryRows)
+    await page.goto('/#/workflow-validation/recent-runs?recentVersion=3.6.0&recentSuite=')
+    const table = page.getByRole('table')
+    await page.getByRole('button', { name: 'Sort test suite', exact: true }).click()
+    await expect(table.locator('tbody tr').nth(1)).toHaveAttribute('aria-label', 'Open run sample-aramco-002')
+    await selectRecentSuites(page, ['Aramco'])
+    await expect(table.locator('tbody tr')).toHaveCount(2)
+    await page.getByRole('searchbox', { name: 'Run ID', exact: true }).fill('sample-aramco-002')
+    await expect(table.locator('tbody tr')).toHaveCount(1)
+    await expect(table.locator('tbody tr')).toHaveAttribute('aria-label', 'Open run sample-aramco-002')
+    await expect(page.getByTestId('summary-suiteRuns').locator('dd').first()).toHaveText('1')
+    await page.getByRole('button', { name: 'Clear filters', exact: true }).click()
+    await expect(table.locator('tbody tr')).toHaveCount(9)
+    await expect(page.getByRole('button', { name: 'RHOAI versions', exact: true })).toContainText('All versions')
+    await expect(page.getByTestId('summary-bugs').locator('dd').first()).toHaveText('7')
+    await selectRecentVersions(page, ['3.6.0', '3.7.0-ea.1'])
+    await expect(table.locator('tbody tr')).toHaveCount(7)
+    await expect(page.getByRole('button', { name: 'RHOAI versions', exact: true })).toContainText('3.7.0-ea.1, 3.6.0')
+    await expect(page.getByTestId('summary-suiteRuns').locator('dd').first()).toHaveText('7')
+    await expect(page.getByTestId('summary-bugs').locator('dd').first()).toHaveText('7')
+    await page.getByRole('combobox', { name: 'Date Range', exact: true }).selectOption('custom')
+    await page.getByLabel('Start Date (UTC)', { exact: true }).fill('2026-11-19')
+    await page.getByLabel('End Date (UTC)', { exact: true }).fill('2026-11-19')
+    await expect(table.locator('tbody tr')).toHaveCount(3)
+    await expect(page.getByTestId('summary-suiteRuns').locator('dd').first()).toHaveText('3')
+  })
+
+  test('keeps Jira links separate from original row navigation with API data', async ({ page, context }) => {
+    await context.route('https://redhat.atlassian.net/**', route => route.fulfill({ contentType: 'text/html', body: '<p>Mock Jira search</p>' }))
+    await mockRecentData(page, summaryRows)
+    await page.goto('/#/workflow-validation/recent-runs?recentVersion=3.6.0')
+    const row = page.getByRole('row', { name: 'Open run sample-aramco-001', exact: true })
+    const popupPromise = page.waitForEvent('popup')
+    await row.getByRole('link').click()
+    const popup = await popupPromise
+    await expect(popup).toHaveURL(/redhat\.atlassian\.net\/issues/)
+    await expect(page).toHaveURL(/workflow-validation\/recent-runs/)
+    await popup.close()
+    await row.focus()
+    await page.keyboard.press('Enter')
+    await expect(page).toHaveURL(/workflow-validation\/overview.*invocationId=sample-aramco-001/)
+  })
+
+  test('restarts version pagination when late image metadata moves an unseen run', async ({ page }) => {
+    const late = { suite: 'release_gate', invocationId: 'late-image-version', rhoaiVersion: '3.6.0',
+      timestamp: '2026-11-01T00:00:00Z' }
+    await mockRecentData(page, [...Array.from({ length: 20 }, (_, index) => ({
+      suite: 'release_gate', invocationId: `existing-version-${index}`, rhoaiVersion: '3.5.0',
+      timestamp: '2026-11-18T12:00:00Z'
+    })), late])
+    await page.goto('/#/workflow-validation/recent-runs?recentSortField=version&recentSort=asc&recentDatePreset=all')
+    await expect(page.getByRole('row', { name: 'Open run existing-version-0', exact: true })).toBeVisible()
+    late.rhoaiVersion = '3.4.0'
+    await page.getByRole('button', { name: 'Next page', exact: true }).click()
+    await expect(page.getByRole('alert')).toContainText('Run versions changed')
+    await page.getByRole('button', { name: 'Return to first page', exact: true }).click()
+    await expect(page.getByRole('row', { name: 'Open run late-image-version', exact: true }).getByRole('cell').nth(1)).toHaveText('3.4.0')
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    await expect(page).toHaveURL(/recentSortField=version/)
+    await expect(page).toHaveURL(/recentSort=asc/)
+    await expect(page).not.toHaveURL(/recentCursor=[^&]+/)
+  })
+
+  test('shows image-derived versions on recent runs and execution versions on older pages', async ({ page }) => {
+    const recentRows = Array.from({ length: 20 }, (_, index) => ({
+      suite: 'release_gate', invocationId: `image-version-run-${index}`, rhoaiVersion: '3.7.0-ea.1',
+      timestamp: new Date(Date.UTC(2026, 10, 18, 12, 0, -index)).toISOString(),
+      buildDate: '2026-11-14T02:24:01.000Z', buildDateStatus: 'verified'
+    }))
+    await mockRecentData(page, [...recentRows, {
+      suite: 'release_gate', invocationId: 'legacy-execution-version', rhoaiVersion: '3.4',
+      timestamp: '2026-11-01T00:00:00Z', buildDate: null, buildDateStatus: null
+    }])
+    await page.goto('/#/workflow-validation/recent-runs?recentDatePreset=all')
+    const recent = page.getByRole('row', { name: 'Open run image-version-run-0', exact: true })
+    await expect(recent.getByRole('cell').nth(1)).toHaveText('3.7.0-ea.1')
+    await expect(recent.getByRole('cell').nth(2).locator('time')).toHaveText('14 Nov 2026, 02:24:01')
+    await expect(page.getByRole('row', { name: 'Open run legacy-execution-version', exact: true })).toHaveCount(0)
+    await page.getByRole('button', { name: 'Next page', exact: true }).click()
+    const legacy = page.getByRole('row', { name: 'Open run legacy-execution-version', exact: true })
+    await expect(legacy.getByRole('cell').nth(1)).toHaveText('3.4')
+    await expect(legacy.getByRole('cell').nth(2).getByText('unavailable', { exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Recent Runs', exact: true })).toBeVisible()
+  })
+
+  test('opens a run-scoped Jira search separately and shows verified empty and unavailable states', async ({ page, context }) => {
+    const jql = 'key IN (RHOAIENG-1, RHOAIENG-2) AND (labels IS EMPTY OR labels NOT IN ("rca-scope-internal"))'
+    const jiraUrl = 'https://redhat.atlassian.net/issues/?jql=' + encodeURIComponent(jql)
+    await context.route('https://redhat.atlassian.net/**', route => route.fulfill({ contentType: 'text/html', body: '<p>Jira search fixture</p>' }))
+    await page.route('**/api/modules/workflow-validation/test-suites?**', route => route.fulfill({ json: recentPage([
+      { suite: 'release_gate', invocationId: 'with-tickets', rhoaiVersion: '3.6', timestamp: '2026-11-01T00:00:00Z', bugTickets: { status: 'ready', url: jiraUrl } },
+      { suite: 'release_gate', invocationId: 'only-internal', rhoaiVersion: '3.6', timestamp: '2026-11-01T00:00:00Z', bugTickets: { status: 'empty' } },
+      { suite: 'release_gate', invocationId: 'unknown-labels', rhoaiVersion: '3.6', timestamp: '2026-11-01T00:00:00Z', bugTickets: { status: 'unavailable' } },
+    ]) }))
+    await page.goto('/#/workflow-validation/recent-runs')
+    const link = page.getByRole('link', { name: 'Open Jira issues for run with-tickets (opens in a new tab)', exact: true })
+    await expect(link).toBeVisible()
+    await expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+    const row = page.getByRole('row', { name: 'Open run only-internal', exact: true })
+    await expect(row).toContainText('No issues recorded')
+    await expect(row.getByRole('link')).toHaveCount(0)
+    await expect(page.getByRole('row', { name: 'Open run unknown-labels', exact: true })).toContainText('Issues unavailable')
+    const popupPromise = page.waitForEvent('popup')
+    await link.click()
+    const popup = await popupPromise
+    await expect(popup).toHaveURL(jiraUrl)
+    await expect(page).toHaveURL(/workflow-validation\/recent-runs/)
+    await popup.close()
+    const keyboardPopup = page.waitForEvent('popup')
+    await link.focus()
+    await page.keyboard.press('Enter')
+    const keyboardPage = await keyboardPopup
+    await expect(keyboardPage).toHaveURL(jiraUrl)
+    await expect(page).toHaveURL(/workflow-validation\/recent-runs/)
+    await keyboardPage.close()
+    await page.getByRole('row', { name: 'Open run with-tickets', exact: true }).getByRole('cell').first().click()
+    await expect(page).toHaveURL(/workflow-validation\/overview.*invocationId=with-tickets/)
+  })
+
+  test.beforeEach(async ({ page }) => {
+    await page.route('**/api/modules/workflow-validation/**', async (route) => {
+      const path = new URL(route.request().url()).pathname
+      let body = {}
+      if (path.endsWith('/config')) body = {
+        url: 'https://search.example', httpProxy: '', httpsProxy: '',
+        overrides: {}, sources: { url: 'environment', httpProxy: 'none', httpsProxy: 'none' }
+      }
+      if (path.endsWith('/filters')) body = {
+        versions: [{ value: '3.6', count: 3 }, { value: '3.5', count: 2 }],
+        providers: [], models: [],
+        workflows: [{ value: 'live-workflow', label: 'Live workflow', count: 3 }, { value: 'other-workflow', label: 'Other workflow', count: 2 }],
+        testSuites: [{ value: 'productization', count: 3 }]
+      }
+      if (path.endsWith('/test-suites')) {
+        body = { rows: [{ suite: 'productization', invocationId: 'invocation-1', timestamp: '2026-09-15T10:00:00Z', tests: 3, passed: 2, failed: 1, errors: 0, passRate: 2 / 3, rhoaiVersion: '3.6', rhodsOperatorDigest: 'abcdef0123456789', productBugs: [] }] }
+      }
+      if (path.endsWith('/test-suites/productization/invocation-1')) {
+        body = { suite: 'productization', invocationId: 'invocation-1', timestamp: '2026-09-15T10:00:00Z', rhoaiVersion: '3.6', rhodsOperatorDigest: 'abcdef0123456789', clusterName: 'test-cluster', summary: { tests: 1, passed: 1, failed: 0, errors: 0, passRate: 1 }, productBugs: [], tests: [{ execution_id: 'opaque-id', workflow: 'live-workflow', workflow_label: 'Live workflow', verdict: 'PASS', timestamp: '2026-09-15T10:00:00Z', tasks_passed: 1, tasks_total: 1, productBugs: [] }] }
+      }
+      if (path.endsWith('/overview')) {
+        body = {
+          runs: { total: 1, passRate: 1, passed: 1, failed: 0, errors: 0, tasksTotal: 1, tasksPassed: 1, tasksFailed: 0, aiCost: 1, infraCost: 2, avgDuration: 3, turns: 4, workflows: 1, versions: 1 },
+          bugs: { total: 0, opened: 0, distinctJira: 0 }
+        }
+      }
+      if (path.endsWith('/charts')) body = {
+        overTime: [], byVersion: [], byWorkflow: [], byProvider: [], bugsByCategory: [],
+        bugsByAction: [], bugsByComponent: [], newProductBugs: [{
+          id: 'ux-finding-1', root_cause_id: 'invocation-1/jira-RHOAIENG-99762',
+          run_id: 'invocation-1', workflow: 'ux-workflow', category: 'UX_DEFECT',
+          action: 'FILED', opened: true, bug_key: 'RHOAIENG-99762',
+          jira_url: 'https://redhat.atlassian.net/browse/RHOAIENG-99762',
+          error_summary: 'API key form hides subscription model scope'
+        }], knownProductBugs: [],
+        tests: [
+          { execution_id: 'opaque-id', invocation_id: 'invocation-1', workflow: 'live-workflow', workflow_label: 'Live workflow', verdict: 'PASS', tasks_passed: 1, tasks_total: 1, productBugs: [] },
+          { execution_id: 'ux-id', invocation_id: 'invocation-1', workflow: 'ux-workflow', workflow_label: 'UX workflow', verdict: 'FAIL', tasks_passed: 0, tasks_failed: 1, tasks_total: 1, productBugs: [{
+            id: 'ux-finding-1', run_id: 'invocation-1', workflow: 'ux-workflow', category: 'UX_DEFECT',
+            action: 'FILED', opened: true, bug_key: 'RHOAIENG-99762',
+            jira_url: 'https://redhat.atlassian.net/browse/RHOAIENG-99762'
+          }] }
+        ]
+      }
+      if (path.endsWith('/runs')) {
+        body = { total: 1, size: 8, nextCursor: null, runs: [{ execution_id: 'opaque-id', workflow: 'live-workflow', workflow_label: 'Live workflow', verdict: 'PASS', tasks_passed: 1, tasks_total: 1, cost_usd: 1, productBugs: [] }] }
+      }
+      if (path.endsWith('/bugs')) {
+        body = { total: 0, size: 50, nextCursor: null, kpis: { total: 0, opened: 0, distinctJira: 0 }, byCategory: [], byAction: [], bugs: [] }
+      }
+      if (path.endsWith('/workflows')) {
+        body = { tags: [], workflows: [{ workflow: 'live-workflow', workflowLabel: 'Live workflow', tags: [], runs: 1, passRate: 1, aiCost: 1, avgDuration: 3, productBugs: [], latestVerdict: 'PASS' }] }
+      }
+      if (path.includes('/compare-runs')) {
+        body = { runs: [{ invocationId: 'invocation-1', version: '3.6', latestTimestamp: '2026-09-15T10:00:00Z', tests: 1, executions: 1 }, { invocationId: 'invocation-0', version: '3.5', latestTimestamp: '2026-09-01T10:00:00Z', tests: 1, executions: 1 }] }
+      }
+      if (path.includes('/run-compare')) {
+        body = { baseline: { invocationId: 'invocation-0', version: '3.5', tests: 1 }, target: { invocationId: 'invocation-1', version: '3.6', tests: 1 }, rows: [], tally: {} }
+      }
+      if (path.endsWith('/runs/opaque-id')) {
+        body = {
+          run: { execution_id: 'opaque-id', workflow: 'live-workflow', workflow_label: 'Live workflow', verdict: 'PASS', tasks_failed: 1, summary_text: '**Rendered summary**\n\n- List item' },
+          tasks: [{ task_execution_id: 'task-1', task: 'AI judged task', status: 'FAIL', passed: false }],
+          bugs: [{
+            id: 'finding-1', category: 'SPEC_DEFECT', action: 'NONE',
+            error_summary: 'Harness cleanup failed', severity: 'minor', reproducibility: 'always',
+            reasoning: 'The failure occurred during automated cleanup.', workaround: 'Retry cleanup manually.',
+            suggested_remediation: 'Refresh the resource before updating it.'
+          }, {
+            id: 'finding-2', category: 'AUTOMATION_BUG', action: 'NONE',
+            error_summary: 'Hidden automation finding'
+          }, {
+            id: 'finding-3', category: 'MISSING_PRECONDITION', action: 'NONE',
+            error_summary: 'Hidden precondition finding'
+          }]
+        }
+      }
+      if (path.endsWith('/runs/ux-id')) {
+        body = {
+          run: { execution_id: 'ux-id', invocation_id: 'invocation-1', workflow: 'ux-workflow', workflow_label: 'UX workflow', verdict: 'FAIL', tasks_failed: 1 },
+          tasks: [{ task_execution_id: 'ux-id/000', execution_id: 'ux-id', task: 'Validate API key form', status: 'FAIL', passed: false }],
+          bugs: [{
+            id: 'ux-finding-1', root_cause_id: 'invocation-1/jira-RHOAIENG-99762',
+            run_id: 'invocation-1', workflow: 'ux-workflow', category: 'UX_DEFECT',
+            action: 'FILED', opened: true, bug_key: 'RHOAIENG-99762',
+            jira_url: 'https://redhat.atlassian.net/browse/RHOAIENG-99762',
+            error_summary: 'API key form hides subscription model scope'
+          }]
+        }
+      }
+      if (path.endsWith('/workflow-history')) {
+        body = { workflow: 'live-workflow', workflowLabel: 'Live workflow', summary: { runs: 1, passed: 1, failed: 0, passRate: 1, latestVerdict: 'PASS' }, runs: [{ id: 'different-opensearch-id', execution_id: 'opaque-id', run_id: 'run-1', workflow: 'live-workflow', workflow_label: 'Live workflow', rhoai_version: '3.6', verdict: 'PASS', timestamp: '2026-09-15T10:00:00Z', tasks_passed: 1, tasks_total: 1 }], bugs: [] }
+      }
+      if (path.endsWith('/test-suites') && new URL(route.request().url()).searchParams.has('pageSize')) body = recentPage(body.rows)
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
+    })
+  })
+
+  test('shows pagination on the initial list and reaches all 47 runs', async ({ page }) => {
+    await mockRecentPages(page)
+    await page.goto('/#/workflow-validation/recent-runs?recentSuite=')
+    const pages = page.getByRole('navigation', { name: 'Recent run pages' })
+    await expect(pages).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Apply filters' })).toHaveCount(0)
+    await expect(pages).toContainText('Showing 1–20 of 47 runs')
+    await expect(page.getByRole('table').locator('tbody tr')).toHaveCount(20)
+    await expect(pages.getByRole('button', { name: 'Previous page' })).toBeDisabled()
+    await expect(page.getByRole('table').locator('tbody tr').first()).toContainText('run-46')
+    await pages.getByRole('button', { name: 'Next page' }).click()
+    await expect(pages).toContainText('Showing 21–40 of 47 runs')
+    await pages.getByRole('button', { name: 'Next page' }).click()
+    await expect(pages).toContainText('Showing 41–47 of 47 runs')
+    await expect(page.getByRole('table').locator('tbody tr')).toHaveCount(7)
+    await expect(pages.getByRole('button', { name: 'Next page' })).toBeDisabled()
+    await pages.getByRole('button', { name: 'Previous page' }).click()
+    await expect(pages).toContainText('Showing 21–40 of 47 runs')
+    await page.getByRole('button', { name: 'Sort execution time', exact: true }).click()
+    await expect(pages).toContainText('Showing 1–20 of 47 runs')
+    await expect(page.getByRole('table').locator('tbody tr').first()).toContainText('run-00')
+  })
+
+  test('filters outside the initial 20, restores selections on reload, and clears back to page one', async ({ page }) => {
+    await mockRecentPages(page)
+    await page.goto('/#/workflow-validation/recent-runs?recentSuite=')
+    await expect(page.getByRole('table').locator('tbody tr')).toHaveCount(20)
+    await selectRecentVersions(page, ['3.0'])
+    await expect(page.getByRole('table').locator('tbody tr')).toHaveCount(1)
+    await expect(page.getByRole('table')).toContainText('run-00')
+    await expect.poll(() => new URL(page.url().split('#')[1], 'http://localhost').searchParams.get('recentVersions')).toBe(JSON.stringify(['3.0']))
+    await page.reload()
+    await expect(page.getByRole('button', { name: 'RHOAI versions', exact: true })).toContainText('3.0')
+    await expect(page.getByRole('table')).toContainText('run-00')
+    await page.getByRole('button', { name: 'Clear filters' }).click()
+    await expect(page.getByRole('navigation', { name: 'Recent run pages' })).toContainText('Showing 1–20 of 47 runs')
+    await expect(page.getByRole('table').locator('tbody tr')).toHaveCount(20)
+  })
+
+  test('automatically searches Run ID and recorded dates without an apply button', async ({ page }) => {
+    await mockRecentPages(page)
+    await page.goto('/#/workflow-validation/recent-runs?recentSuite=')
+    const pages = page.getByRole('navigation', { name: 'Recent run pages' })
+    await expect(pages).toContainText('Showing 1–20 of 47 runs')
+    await pages.getByRole('button', { name: 'Next page' }).click()
+    await expect(pages).toContainText('Showing 21–40')
+    await page.getByRole('searchbox', { name: 'Run ID' }).fill('run-00')
+    await expect(pages).toContainText('Showing 1–1 of 1 runs')
+    await expect(page.getByRole('table')).toContainText('run-00')
+    await page.getByRole('button', { name: 'Clear filters' }).click()
+    await expect(pages).toContainText('Showing 1–20 of 47 runs')
+    await page.getByRole('combobox', { name: 'Date Range', exact: true }).selectOption('custom')
+    await page.getByLabel('Start Date (UTC)', { exact: true }).fill('2026-01-02')
+    await page.getByLabel('End Date (UTC)', { exact: true }).fill('2026-01-03')
+    await expect(pages).toContainText('Showing 1–2 of 2 runs')
+    await expect(page.getByRole('table')).toContainText('run-01')
+    await expect(page.getByRole('table')).toContainText('run-02')
+  })
+
+  test('orders GA and EA versions, selects several versions, and keeps the selection on reload', async ({ page }) => {
+    await mockRecentPages(page)
+    const requests = []
+    page.on('request', request => { const url = new URL(request.url()); if (url.pathname.endsWith('/test-suites') && url.searchParams.has('pageSize')) requests.push(url) })
+    await page.goto('/#/workflow-validation/recent-runs?recentSuite=')
+    const trigger = page.getByRole('button', { name: 'RHOAI versions', exact: true })
+    await trigger.click()
+    await expect(page.getByRole('group', { name: 'RHOAI versions' }).locator('label')).toHaveText(['All versions', '3.6.0', '3.6.0-ea.2', '3.6.0-ea.1', '3.5.2', '3.0'])
+    await page.keyboard.press('Escape')
+    await expect(trigger).toBeFocused()
+    await selectRecentVersions(page, ['3.5.2', '3.6.0'])
+    const pages = page.getByRole('navigation', { name: 'Recent run pages' })
+    await expect(pages).toContainText('Showing 1–20 of 22 runs')
+    expect(requests.at(-1).searchParams.getAll('versions')).toEqual(['3.6.0', '3.5.2'])
+    await pages.getByRole('button', { name: 'Next page' }).click()
+    await expect(pages).toContainText('Showing 21–22 of 22 runs')
+    await page.reload()
+    await expect(pages).toContainText('Showing 21–22 of 22 runs')
+    await expect(trigger).toContainText('3.6.0, 3.5.2')
+    await expect(page.getByRole('table')).not.toContainText('3.6.0-ea.')
+  })
+
+  test('groups 3.6 and 3.6.0 under one choice and restores a legacy 3.6 filter', async ({ page }) => {
+    await mockRecentPages(page)
+    await page.goto('/#/workflow-validation/recent-runs?recentVersion=3.6&recentSuite=')
+    const trigger = page.getByRole('button', { name: 'RHOAI versions', exact: true })
+    await expect(page.getByRole('navigation', { name: 'Recent run pages' })).toContainText('Showing 1–11 of 11 runs')
+    await expect(trigger).toContainText('3.6.0')
+    const table = page.getByRole('table')
+    await expect(table).toContainText('run-04')
+    await expect(table).toContainText('run-08')
+    await expect(table.locator('tbody tr td:nth-child(2)')).toHaveText(Array(11).fill('3.6.0'))
+    await trigger.click()
+    await expect(page.getByRole('checkbox', { name: '3.6.0', exact: true })).toHaveCount(1)
+    await expect(page.getByRole('checkbox', { name: '3.6', exact: true })).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await page.reload()
+    await expect(page.getByRole('navigation', { name: 'Recent run pages' })).toContainText('Showing 1–11 of 11 runs')
+  })
+
+  test('sorts each data column in both directions and resets pagination', async ({ page }) => {
+    await mockRecentPages(page)
+    await page.goto('/#/workflow-validation/recent-runs?recentSuite=')
+    const pages = page.getByRole('navigation', { name: 'Recent run pages' })
+    await expect(pages).toContainText('Showing 1–20')
+    await pages.getByRole('button', { name: 'Next page' }).click()
+    await expect(pages).toContainText('Showing 21–40')
+    const table = page.getByRole('table')
+    await table.getByRole('button', { name: 'Sort test suite', exact: true }).click()
+    await expect(pages).toContainText('Showing 1–20')
+    await expect(table.locator('tbody tr').first()).toContainText('Ad Hoc')
+    await expect(table.getByRole('columnheader', { name: 'Test suite' })).toHaveAttribute('aria-sort', 'ascending')
+    await table.getByRole('columnheader', { name: 'Test suite', exact: true }).click()
+    await expect(table.locator('tbody tr').first()).toContainText('Release Gate')
+    const suiteSort = table.getByRole('button', { name: 'Sort test suite', exact: true })
+    await suiteSort.press('Enter')
+    await expect(table.getByRole('columnheader', { name: 'Test suite', exact: true })).toHaveAttribute('aria-sort', 'ascending')
+    await suiteSort.click()
+    await expect(table.getByRole('columnheader', { name: 'Test suite', exact: true })).toHaveAttribute('aria-sort', 'descending')
+    await table.getByRole('button', { name: 'Sort version', exact: true }).click()
+    await expect(table.locator('tbody tr td:nth-child(2)').first()).toHaveText('3.6.0')
+    await table.getByRole('button', { name: 'Sort version', exact: true }).click()
+    await expect(table.locator('tbody tr td:nth-child(2)').first()).toHaveText('3.0')
+    await table.getByRole('button', { name: 'Sort execution time', exact: true }).click()
+    await expect(table.locator('tbody tr').first()).toContainText('run-46')
+    await table.getByRole('button', { name: 'Sort execution time', exact: true }).click()
+    await expect(table.locator('tbody tr').first()).toContainText('run-00')
+    await expect(page.getByRole('combobox', { name: 'Sort runs' })).toHaveCount(0)
+    await expect(table.locator('thead button')).toHaveCount(4)
+    await expect(table.locator('thead select')).toHaveCount(0)
+    await expect(page.getByText('All versions · All suites · All run IDs · All time', { exact: false })).toHaveCount(0)
+    await page.reload()
+    await expect(table.getByRole('columnheader', { name: 'Executed at (UTC)', exact: true })).toHaveAttribute('aria-sort', 'ascending')
+    await expect(table.getByRole('button', { name: 'Sort execution time', exact: true })).toContainText('↑')
+    await expect(table.locator('tbody tr').first()).toContainText('run-00')
+    for (const [label, direction] of [['Test suite', 'ascending'], ['Version', 'descending'], ['Executed at (UTC)', 'descending']]) {
+      await table.getByRole('columnheader', { name: label, exact: true }).click()
+      await expect(table.getByRole('columnheader', { name: label, exact: true })).toHaveAttribute('aria-sort', direction)
+    }
+  })
+
+  test('applies suite and date-range choices automatically and shows Custom dates only when selected', async ({ page }) => {
+    await mockRecentPages(page)
+    const requests = []
+    page.on('request', request => { const url = new URL(request.url()); if (url.pathname.endsWith('/test-suites') && url.searchParams.has('pageSize')) requests.push(url) })
+    await page.goto('/#/workflow-validation/recent-runs?recentSuite=')
+    const pages = page.getByRole('navigation', { name: 'Recent run pages' })
+    await expect(pages).toContainText('of 47 runs')
+    await expect(page.getByLabel('Start Date (UTC)', { exact: true })).toHaveCount(0)
+    await selectRecentSuites(page, ['Release Gate'])
+    await expect(pages).toContainText('of 23 runs')
+    expect(requests.at(-1).searchParams.getAll('suites')).toEqual(['release-gate'])
+    await page.getByRole('combobox', { name: 'Date Range', exact: true }).selectOption('7')
+    await expect(pages).toContainText('of 0 runs')
+    const query = requests.at(-1).searchParams
+    expect(Date.parse(query.get('dateTo')) - Date.parse(query.get('dateFrom'))).toBe(6 * 86400000)
+    await page.getByRole('combobox', { name: 'Date Range', exact: true }).selectOption('custom')
+    await expect(page.getByLabel('Start Date (UTC)', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'Clear filters' }).click()
+    await expect(pages).toContainText('of 47 runs')
+    await expect(page.getByRole('combobox', { name: 'Date Range', exact: true })).toHaveValue('all')
+    await expect(page.getByLabel('Start Date (UTC)', { exact: true })).toHaveCount(0)
+  })
+
+  test('keeps the visible sort when headings are clicked during an invalid date range', async ({ page }) => {
+    await mockRecentPages(page)
+    const requests = []
+    page.on('request', request => { const url = new URL(request.url()); if (url.pathname.endsWith('/test-suites') && url.searchParams.has('pageSize')) requests.push(url) })
+    await page.goto('/#/workflow-validation/recent-runs?recentSuite=')
+    const heading = page.getByRole('columnheader', { name: 'Executed at (UTC)', exact: true })
+    await expect(heading).toHaveAttribute('aria-sort', 'descending')
+    await page.getByRole('combobox', { name: 'Date Range', exact: true }).selectOption('custom')
+    await page.getByLabel('Start Date (UTC)', { exact: true }).fill('2026-01-03')
+    await expect(page.getByRole('main').getByRole('button', { name: 'Refresh', exact: true })).toBeEnabled()
+    await page.getByLabel('End Date (UTC)', { exact: true }).fill('2026-01-01')
+    await expect(page.getByRole('alert')).toContainText('Start Date must be on or before End Date')
+    const count = requests.length
+    for (const label of ['Sort test suite', 'Sort version', 'Sort execution time']) await page.getByRole('button', { name: label, exact: true }).click()
+    expect(requests).toHaveLength(count)
+    await expect(heading).toHaveAttribute('aria-sort', 'descending')
+    await page.getByLabel('End Date (UTC)', { exact: true }).fill('2026-01-05')
+    await expect(page.getByRole('navigation', { name: 'Recent run pages' })).toContainText('Showing 1–3 of 3 runs')
+    expect(requests.at(-1).searchParams.get('sortField')).toBe('timestamp')
+    expect(requests.at(-1).searchParams.get('sortDir')).toBe('desc')
+    await expect(page.getByRole('table').locator('tbody tr').first()).toContainText('run-04')
+  })
+
+  for (const v of [1, 2]) test(`refreshes and reloads a legacy v${v} version bookmark without losing its page`, async ({ page }) => {
+    const { createHash } = require('node:crypto')
+    const rows = Array.from({ length: 47 }, (_, index) => ({ suite: 'suite', invocationId: `legacy-${index}`,
+      rhoaiVersion: '3.6', timestamp: new Date(Date.UTC(2026, 0, index + 1)).toISOString() }))
+    await mockRecentData(page, rows)
+    const hash = value => createHash('sha256').update(value).digest('hex'), identity = value => v === 1 ? value : hash(value)
+    const scope = hash(JSON.stringify([{ version: '3.6', suite: '', runQuery: '', dateFrom: '', dateTo: '' }, 'desc', 20]))
+    const origin = rows[27]
+    const cursor = Buffer.from(JSON.stringify({ v, scope, direction: 'after',
+      anchor: [Date.parse(origin.timestamp), identity(origin.suite), identity(origin.invocationId)] })).toString('base64url')
+    await page.goto('/#/workflow-validation/recent-runs?' + new URLSearchParams({ recentVersion: '3.6', recentCursor: cursor }))
+    const pages = page.getByRole('navigation', { name: 'Recent run pages' })
+    const refresh = page.getByRole('main').getByRole('button', { name: 'Refresh', exact: true })
+    await expect(pages).toContainText('Showing 21–40 of 47 runs')
+    await expect(page.getByRole('button', { name: 'RHOAI versions', exact: true })).toContainText('3.6.0')
+    await refresh.click()
+    await expect(refresh).toBeEnabled()
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    await expect(pages).toContainText('Showing 21–40 of 47 runs')
+    await page.reload()
+    await expect(pages).toContainText('Showing 21–40 of 47 runs')
+    await refresh.click()
+    await expect(refresh).toBeEnabled()
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    await pages.getByRole('button', { name: 'Next page' }).click()
+    await expect(pages).toContainText('Showing 41–47 of 47 runs')
+    await refresh.click()
+    await expect(refresh).toBeEnabled()
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    await pages.getByRole('button', { name: 'Previous page' }).click()
+    await expect(pages).toContainText('Showing 21–40 of 47 runs')
+  })
+
+  test('keeps unparseable versions after valid releases in either direction', async ({ page }) => {
+    const rows = ['3.6.0', 'broken', null, '3.5.0'].map((rhoaiVersion, index) =>
+      ({ suite: 'suite', invocationId: `id-${index}`, rhoaiVersion, timestamp: '2026-01-01T00:00:00Z' }))
+    await mockRecentData(page, rows)
+    await page.goto('/#/workflow-validation/recent-runs?recentSuite=')
+    const versions = page.getByRole('table').locator('tbody tr td:nth-child(2)')
+    await page.getByRole('button', { name: 'Sort version', exact: true }).click()
+    await expect(versions).toHaveText(['3.6.0', '3.5.0', 'broken', 'Version unavailable'])
+    await page.getByRole('button', { name: 'Sort version', exact: true }).click()
+    await expect(versions).toHaveText(['3.5.0', '3.6.0', 'broken', 'Version unavailable'])
+  })
+
+  test('prevents a 51st version selection and permits replacing a selected version', async ({ page }) => {
+    const rows = Array.from({ length: 51 }, (_, index) => ({ suite: 'suite', invocationId: `id-${index}`,
+      rhoaiVersion: `3.6.${index}`, timestamp: '2026-01-01T00:00:00Z' }))
+    await mockRecentData(page, rows)
+    await page.goto('/#/workflow-validation/recent-runs?' + new URLSearchParams({ recentSuite: '', recentVersions: JSON.stringify(rows.slice(0, 50).map(row => row.rhoaiVersion)) }))
+    await expect(page.getByRole('navigation', { name: 'Recent run pages' })).toContainText('of 50 runs')
+    await page.getByRole('button', { name: 'RHOAI versions', exact: true }).click()
+    const remaining = page.getByRole('checkbox', { name: '3.6.50', exact: true })
+    await expect(remaining).toBeDisabled()
+    await page.getByRole('checkbox', { name: '3.6.49', exact: true }).uncheck()
+    await expect(remaining).toBeEnabled()
+    await remaining.check()
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('navigation', { name: 'Recent run pages' })).toContainText('of 50 runs')
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    await page.reload()
+    await expect(page.getByRole('navigation', { name: 'Recent run pages' })).toContainText('of 50 runs')
+    await page.getByRole('button', { name: 'RHOAI versions', exact: true }).click()
+    await expect(remaining).toBeChecked()
+    await expect(page.getByRole('checkbox', { name: '3.6.49', exact: true })).toBeDisabled()
+  })
+
+  test('opens a run through keyboard Enter with the exact-run scope', async ({ page }) => {
+    await page.goto('/#/workflow-validation/recent-runs')
+    const row = page.getByRole('row', { name: 'Open run invocation-1', exact: true })
+    await expect(row).toHaveAttribute('tabindex', '0')
+    await row.press('Enter')
+    await expect(page.getByRole('heading', { name: 'Test Results', exact: true })).toBeVisible()
+    const query = new URL(page.url().split('#')[1], 'http://localhost').searchParams
+    expect(query.get('exactRun')).toBe('1')
+    expect(query.get('version')).toBe('')
+    expect(query.get('testSuite')).toBe('productization')
+    expect(query.get('invocationId')).toBe('invocation-1')
+  })
+
+  test('opens a recent run through the existing dashboard and its individual test', async ({ page }) => {
+    const requests = []
+    page.on('request', request => {
+      if (request.url().includes('/api/modules/workflow-validation/')) requests.push(new URL(request.url()))
+    })
+    await page.goto('/#/workflow-validation/recent-runs?version=old&testSuite=old&invocationId=old')
+    await expect(page.getByRole('heading', { name: 'Recent Runs', exact: true })).toBeVisible()
+    await expect(page.getByRole('columnheader')).toHaveCount(11)
+    await expect(page.getByRole('columnheader', { name: 'RHOAI build (UTC)', exact: true })).toBeVisible()
+    await expect(page.getByRole('table').locator('tbody tr')).toHaveCount(1)
+    await expect(page.getByText('Design preview', { exact: false })).toHaveCount(0)
+    const recentRequest = requests.find(url => url.pathname.endsWith('/test-suites'))
+    expect(Object.fromEntries(recentRequest.searchParams)).toMatchObject({ pageSize: '20', includeBugs: 'false', includeBugTickets: 'true', includeSummary: 'true', sortField: 'timestamp', sortDir: 'desc' })
+    expect(recentRequest.searchParams.getAll('suites')).toEqual(['aramco', 'release_gate'])
+
+    await expect(page.getByRole('link', { name: /View run/ })).toHaveCount(0)
+    await page.getByRole('row', { name: 'Open run invocation-1' }).click()
+    await expect(page).toHaveURL(/overview\?exactRun=1/)
+    await expect(page.getByRole('heading', { name: 'Test Results', exact: true })).toBeVisible()
+    await expect(page.locator('aside nav').getByRole('button', { name: 'Dashboard', exact: true })).toHaveAttribute('aria-current', 'page')
+    await expect(page.locator('aside nav').getByRole('button', { name: 'Recent Runs', exact: true })).toHaveCount(0)
+    for (const url of requests.filter(url => /\/(overview|charts)$/.test(url.pathname))) {
+      expect(url.searchParams.get('testSuite')).toBe('productization')
+      expect(url.searchParams.get('invocationId')).toBe('invocation-1')
+      expect(url.searchParams.has('version')).toBe(false)
+      expect(url.searchParams.has('dateFrom')).toBe(false)
+    }
+    await page.getByRole('row').filter({ hasText: 'Live workflow' }).click()
+    await expect(page).toHaveURL(/runKey=opaque-id/)
+    await expect(page.getByRole('heading', { name: 'Live workflow' })).toBeVisible()
+    await expect(page.locator('aside nav').getByRole('button', { name: 'Dashboard', exact: true })).toHaveAttribute('aria-current', 'page')
+    await page.locator('aside nav').getByRole('button', { name: 'Dashboard', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'Recent Runs', exact: true })).toBeVisible()
+  })
+
+  test('shows tests from every version in the selected suite and invocation', async ({ page }) => {
+    await page.route('**/api/modules/workflow-validation/charts?**', route => {
+      const version = new URL(route.request().url()).searchParams.get('version')
+      const tests = [
+        { execution_id: 'v35', workflow_label: 'Version 3.5 test', rhoai_version: '3.5', verdict: 'PASS', productBugs: [] },
+        { execution_id: 'v36', workflow_label: 'Version 3.6 test', rhoai_version: '3.6', verdict: 'FAIL', productBugs: [] }
+      ].filter(row => !version || row.rhoai_version === version)
+      return route.fulfill({ json: { tests, newProductBugs: [], knownProductBugs: [] } })
+    })
+    await page.goto('/#/workflow-validation/recent-runs')
+    await page.getByRole('row', { name: 'Open run invocation-1' }).click()
+    await expect(page.getByRole('heading', { name: 'Test Results', exact: true })).toBeVisible()
+    await expect(page.getByRole('table').locator('tbody tr')).toHaveCount(2)
+    await expect(page.getByRole('table')).toContainText('Version 3.5 test')
+    await expect(page.getByRole('table')).toContainText('Version 3.6 test')
+  })
+
+  test('reports the recorded outcomes and missing workflow results for an exact run', async ({ page }, testInfo) => {
+    const suite = 'release_gate'
+    const invocationId = 'synthetic-release-gate-2026-11-30'
+    const tests = Array.from({ length: 22 }, (_, index) => ({
+      id: `result-${index + 1}`,
+      workflow_label: `Workflow ${index + 1}`,
+      verdict: index < 18 ? 'PASS' : index < 20 ? 'FAIL' : 'ERROR',
+      timestamp: new Date(Date.UTC(2026, 10, 30, 10, index)).toISOString(),
+      rhoai_version: '3.7.0-ea.1',
+      productBugs: []
+    }))
+    const metadataHeading = 'PRD-required metadata (consumed by director/Playwright)'
+    const workflowsMissing = [
+      { workflowId: 'demos-workbench-git-model', title: 'Workbench with Git Clone and Deployed Model Inference' },
+      { workflowId: 'documentation-hospital-helpdesk', title: 'Hospital Helpdesk GenAI' },
+      ...[
+        'user-journeys-cross-component-platform-infrastructure-observability',
+        'user-journeys-kserve-model-deployment-inference',
+        'user-journeys-llm-fine-tuning-evaluation',
+        'user-journeys-llm-serving-agentic-ai',
+        'user-journeys-model-registration-vllm-serving',
+        'user-journeys-workbench-deployment-advanced-customization'
+      ].map(workflowId => ({ workflowId, title: metadataHeading }))
+    ]
+    await page.route(`**/api/modules/workflow-validation/test-suites/${suite}/${invocationId}`, route => route.fulfill({
+      json: { suite, invocationId, rhoaiVersion: '3.7.0-ea.1', rhodsOperatorDigest: 'abcdef0123456789',
+        suiteRun: true, suiteName: 'release-gate',
+        workflowsExpected: 30, workflowsRan: 22, workflowsMissing }
+    }))
+    await page.route('**/api/modules/workflow-validation/charts?**', route => route.fulfill({
+      json: { tests, newProductBugs: [], knownProductBugs: [] }
+    }))
+    await page.setViewportSize({ width: 1440, height: 1080 })
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await page.goto(`/#/workflow-validation/overview?exactRun=1&testSuite=${suite}&invocationId=${invocationId}`)
+
+    const outcomePanel = page.getByRole('region', { name: 'Recorded workflows', exact: true })
+    const chart = outcomePanel.getByRole('img', { name: '22 recorded results. Passed 18, Failed 4. Recorded pass rate 82%.', exact: true })
+    await expect(chart).toBeVisible()
+    await expect(chart).toHaveText('82% passed')
+    await expect(outcomePanel.getByText('18 of 22 recorded results', { exact: true })).toBeVisible()
+    for (const [label, count] of [['Passed', '18'], ['Failed', '4']]) {
+      const row = outcomePanel.getByText(label, { exact: true }).locator('..')
+      await expect(row.getByText(count, { exact: true })).toBeVisible()
+    }
+    await expect(outcomePanel.getByText('Skipped', { exact: true })).toHaveCount(0)
+    await expect(page.getByText('No result recorded', { exact: true })).toHaveCount(0)
+    const coverage = page.getByRole('region', { name: 'Suite coverage', exact: true })
+    await expect(coverage.getByText('22 of 30 planned workflows recorded', { exact: true })).toBeVisible()
+    await expect(coverage.getByText('No recorded results', { exact: true }).locator('..').locator('dd')).toHaveText('8')
+    const missingList = page.getByRole('list', { name: 'Workflows with no result recorded' })
+    await expect(missingList.getByRole('listitem')).toHaveCount(8)
+    await expect(page.getByText(metadataHeading, { exact: true })).toHaveCount(0)
+    await expect(missingList.getByText(workflowsMissing[2].workflowId, { exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'New Jira Issues Opened' })).toHaveCount(0)
+    await expect(page.getByRole('heading', { name: 'Existing Jira Issues Encountered' })).toHaveCount(0)
+    const details = page.getByRole('region', { name: 'Run details', exact: true })
+    await expect(details.getByText('3.7.0-ea.1', { exact: true })).toBeVisible()
+    await expect(details.getByText('abcdef01', { exact: true })).toHaveAttribute('title', 'abcdef0123456789')
+    await expect(details.getByText('Issues Opened', { exact: true }).locator('..')).toHaveText('Issues Opened0')
+    await expect(details.getByText('Existing Issues Encountered', { exact: true }).locator('..')).toHaveText('Existing Issues Encountered0')
+    const results = page.getByRole('table').locator('tbody')
+    await expect(results.getByRole('row')).toHaveCount(22)
+    await expect(results.getByRole('cell', { name: 'FAIL', exact: true })).toHaveCount(2)
+    await expect(results.getByRole('cell', { name: 'ERROR', exact: true })).toHaveCount(2)
+    await expect(results.getByRole('cell', { name: 'SKIP', exact: true })).toHaveCount(0)
+    const screenshot = testInfo.outputPath('recorded-verdicts.png')
+    await page.screenshot({ path: screenshot, animations: 'disabled' })
+    await testInfo.attach('recorded-verdicts', { path: screenshot, contentType: 'image/png' })
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.emulateMedia({ colorScheme: 'light' })
+    await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click()
+    await expect(chart).toBeVisible()
+    await expect.poll(() => outcomePanel.evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1
+      && panel.getBoundingClientRect().right <= window.innerWidth)).toBe(true)
+    await expect.poll(() => missingList.evaluate(list =>
+      [list, ...list.querySelectorAll('li')].every(item => item.scrollWidth <= item.clientWidth + 1)
+    )).toBe(true)
+    await expect(missingList.getByText(workflowsMissing[7].workflowId, { exact: true })).toBeVisible()
+    await page.screenshot({ path: testInfo.outputPath('recorded-verdicts-mobile.png'), animations: 'disabled' })
+  })
+
+  test('shows an existing Jira panel and keeps planned coverage separate from the execution count', async ({ page }, testInfo) => {
+    const suite = 'release_gate'
+    const invocationId = 'sample-release-gate-with-issue'
+    const workflowsMissing = [
+      'cross-component-observability', 'model-deployment-inference', 'llm-fine-tuning',
+      'agentic-serving', 'model-registration', 'advanced-workbench-customization'
+    ].map(name => ({ workflowId: `user-journeys-${name}` }))
+    const finding = {
+      id: 'existing-issue-1', bug_key: 'EXAMPLE-101', jira_url: 'https://jira.example/browse/EXAMPLE-101',
+      category: 'DOCUMENTATION_DEFECT', action: 'EXISTING', opened: false, workflow: 'fraud_detection',
+      error_summary: 'Model training notebook fails to install a pinned dependency',
+      rhoai_version: '3.7.0-ea.1', status: 'New', confidence: 'HIGH', severity: 'moderate'
+    }
+    const tests = Array.from({ length: 25 }, (_, index) => {
+      const workflow = index < 2 ? 'fraud_detection' : `sample-workflow-${index}`
+      return {
+        id: `record-${index + 1}`, workflow,
+        workflow_label: index < 2 ? 'Fraud Detection' : `Sample workflow ${index}`,
+        verdict: index === 0 || index > 21 ? 'FAIL' : 'PASS',
+        timestamp: new Date(Date.UTC(2026, 10, 29, 15, 0, 25 - index)).toISOString(),
+        rhoai_version: '3.7.0-ea.1',
+        productBugs: index === 0 ? [finding] : []
+      }
+    })
+    await page.route(`**/api/modules/workflow-validation/test-suites/${suite}/${invocationId}`, route => route.fulfill({
+      json: { suite, invocationId, rhoaiVersion: '3.7.0-ea.1', rhodsOperatorDigest: 'c0f77fb501234567',
+        suiteRun: true, suiteName: 'release-gate', workflowsExpected: 30, workflowsRan: 24, workflowsMissing }
+    }))
+    await page.route('**/api/modules/workflow-validation/charts?**', route => route.fulfill({
+      json: { tests, newProductBugs: [], knownProductBugs: [finding] }
+    }))
+    await page.route('**/api/modules/workflow-validation/runs/record-25', route => route.fulfill({
+      json: { run: { ...tests[24], execution_id: 'record-25' }, tasks: [], bugs: [] }
+    }))
+    await page.setViewportSize({ width: 1440, height: 1200 })
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await page.goto(`/#/workflow-validation/overview?exactRun=1&testSuite=${suite}&invocationId=${invocationId}`)
+
+    const outcomes = page.getByRole('region', { name: 'Recorded workflows', exact: true })
+    const coverage = page.getByRole('region', { name: 'Suite coverage', exact: true })
+    await expect(coverage.getByText('24 of 30 planned workflows recorded', { exact: true })).toBeVisible()
+    await expect(outcomes.getByText('25 executions recorded', { exact: true })).toBeVisible()
+    await expect(outcomes.getByText('21 of 25 recorded results', { exact: true })).toBeVisible()
+    const withoutResult = coverage.getByText('No recorded results', { exact: true }).locator('..')
+    await expect(withoutResult.getByText('6', { exact: true })).toBeVisible()
+    await expect(outcomes.getByRole('img')).toHaveText('84% passed')
+    await expect(page.getByRole('list', { name: 'Workflows with no result recorded' }).getByRole('listitem')).toHaveCount(6)
+    await expect(page.getByRole('heading', { name: 'New Jira Issues Opened' })).toHaveCount(0)
+    const existing = page.getByRole('heading', { name: 'Existing Jira Issues Encountered' }).locator('../..')
+    await expect(existing.getByRole('link', { name: 'EXAMPLE-101', exact: true })).toBeVisible()
+    await expect.poll(() => existing.evaluate(panel => panel.offsetWidth === panel.parentElement.clientWidth)).toBe(true)
+    await page.screenshot({ path: testInfo.outputPath('run-overview-with-jira.png'), animations: 'disabled' })
+
+    const failed = page.getByRole('row').filter({ hasText: 'Sample workflow 24' })
+    await expect(failed.getByRole('cell', { name: 'FAIL', exact: true })).toBeVisible()
+    await failed.getByRole('button', { name: 'Sample workflow 24', exact: true }).press('Enter')
+    await expect(page).toHaveURL(/run-detail\?runKey=record-25/)
+    const detail = page.getByRole('heading', { name: 'Sample workflow 24', exact: true })
+    await expect(detail.locator('..').getByText('FAIL', { exact: true })).toBeVisible()
+  })
+
+  test('opens a suite with zero execution records and retains the Recent Runs search', async ({ page }) => {
+    const suite = 'release_gate', invocationId = 'suite-zero-records'
+    const run = { suite, invocationId, suiteRun: true, hasExecutions: false, timestamp: null, rhoaiVersion: null,
+      announcedAt: '2026-11-26T12:00:00Z', workflowsExpected: 2, workflowsRan: 0,
+      workflowsMissing: ['workflow-a', 'workflow-b'].map(workflowId => ({ workflowId })),
+      workflows: 0, tasks: 0, passed: 0, failed: 0, skipped: 0,
+      workflowOutcomes: { passed: 0, failed: 0, skipped: 0, errors: 0, unknown: 0 },
+      bugs: 0, _bugKeys: [], bugTickets: { status: 'empty' } }
+    await mockRecentData(page, [run])
+    await page.route(`**/api/modules/workflow-validation/test-suites/${suite}/${invocationId}`, route => route.fulfill({ json: { ...run, tests: [] } }))
+    await page.route('**/api/modules/workflow-validation/charts?**', route => route.fulfill({ json: { tests: [] } }))
+    await page.goto(`/#/workflow-validation/recent-runs?recentRun=${invocationId}`)
+    const coverage = page.getByRole('region', { name: 'Suite coverage', exact: true })
+    await expect(coverage).toContainText('0 / 2')
+    await expect(coverage.getByTestId('summary-workflow-missing').locator('dd')).toHaveText('2')
+    const row = page.getByRole('row', { name: `Open run ${invocationId}`, exact: true })
+    await expect(row).toContainText('No execution recorded')
+    await row.press('Enter')
+    await expect(coverage).toContainText('0 of 2 planned workflows recorded')
+    await expect(page.getByText('No results were recorded for this run.', { exact: true })).toBeVisible()
+    await expect(page.getByRole('list', { name: 'Workflows with no result recorded' }).getByRole('listitem')).toHaveCount(2)
+    await page.getByRole('link', { name: 'Recent Runs', exact: true }).click()
+    await expect(page.getByRole('searchbox', { name: 'Run ID', exact: true })).toHaveValue(invocationId)
+    await expect(row).toBeVisible()
+  })
+
+  test('Refresh bypasses the metadata cache and retains the current page', async ({ page }) => {
+    await mockRecentPages(page, { refreshRunPrefix: 'refreshed-' })
+    await page.goto('/#/workflow-validation/recent-runs?recentSuite=')
+    const pages = page.getByRole('navigation', { name: 'Recent run pages' })
+    await expect(pages).toContainText('Showing 1–20 of 47 runs')
+    await pages.getByRole('button', { name: 'Next page' }).click()
+    await expect(pages).toContainText('Showing 21–40')
+    const refreshed = page.waitForRequest(request => request.url().includes('/test-suites?') && new URL(request.url()).searchParams.get('refresh') === 'true')
+    await page.getByRole('main').getByRole('button', { name: 'Refresh', exact: true }).click()
+    expect(new URL((await refreshed).url()).searchParams.has('cursor')).toBe(true)
+    await expect(page.getByRole('main').getByRole('button', { name: 'Refresh', exact: true })).toBeEnabled()
+    await expect(pages).toContainText('Showing 21–40')
+    await expect(page.getByRole('table')).toContainText('refreshed-run-26')
+  })
+
+  test('shows unavailable build values for an older backend response', async ({ page }) => {
+    await page.route('**/api/modules/workflow-validation/test-suites?**', route => route.fulfill({
+      json: { buildMetadataEnabled: true, ...recentPage([
+        { suite: 'release-gate', invocationId: 'original-run', rhoaiVersion: '3.6', buildTimestamp: '2026-10-19T10:30:00.000Z', operatorImage: { release: '123', buildDate: '2026-07-03T09:28:12Z' } },
+        { suite: 'ad-hoc', invocationId: 'another-run' }
+      ]) }
+    }))
+    await page.goto('/#/workflow-validation/recent-runs')
+    await expect(page.getByRole('table').locator('tbody tr')).toHaveCount(2)
+    await expect(page.getByRole('columnheader')).toHaveCount(11)
+    await expect(page.getByRole('columnheader', { name: 'RHOAI build (UTC)', exact: true })).toBeVisible()
+    const buildCell = page.getByRole('row', { name: 'Open run original-run' }).getByRole('cell').nth(2)
+    await expect(buildCell.getByText('unavailable', { exact: true })).toBeVisible()
+    await expect(buildCell.getByText('FBC not recorded', { exact: true })).toBeVisible()
+    await expect(page.locator('table time')).toHaveCount(0)
+    await expect(page.getByRole('table')).not.toContainText('10:30')
+    await expect(page.getByRole('row', { name: 'Open run original-run' })).toHaveAttribute('tabindex', '0')
+  })
+
+  test('renders UTC builds and sorts every page with unavailable builds last', async ({ page }) => {
+    const rows = Array.from({ length: 47 }, (_, index) => ({ suite: 'release_gate', invocationId: `build-${index}`,
+      rhoaiVersion: '3.6.0', timestamp: new Date(Date.UTC(2026, 10, index + 1)).toISOString(),
+      buildDate: index % 7 ? new Date(Date.UTC(2026, 10, 1 + index % 3, index % 24)).toISOString() : null,
+      buildDateStatus: index % 7 ? 'verified' : 'unavailable' }))
+    rows[46].buildDate = '2026-11-03T00:00:00+02:00'
+    const tools = await mockRecentData(page, rows)
+    await page.goto('/#/workflow-validation/recent-runs')
+    const table = page.getByRole('table'), pages = page.getByRole('navigation', { name: 'Recent run pages' })
+    await expect(table.getByRole('columnheader')).toHaveText(['Test suite↕', 'Version↕', 'RHOAI build (UTC)↕', 'Executed at (UTC)↓', 'Issues found', 'Workflows', 'Tasks', 'Passed', 'Failed', 'Skipped', 'Bugs'])
+    const cell = table.locator('tbody tr').first().locator('td').nth(2)
+    await expect(cell.locator('time')).toHaveText('2 Nov 2026, 22:00:00')
+    await expect(cell.locator('br')).toHaveCount(0)
+    await expect(cell).not.toContainText('UTC')
+    for (const sortDir of ['desc', 'asc']) {
+      await table.getByRole('button', { name: 'Sort RHOAI build time', exact: true }).click()
+      await expect(table.getByRole('columnheader', { name: 'RHOAI build (UTC)', exact: true }))
+        .toHaveAttribute('aria-sort', sortDir === 'desc' ? 'descending' : 'ascending')
+      const visited = []
+      do {
+        await expect(pages).toContainText(`Showing ${visited.length + 1}–`)
+        visited.push(...await table.locator('tbody tr').evaluateAll(elements => elements.map(row => row.getAttribute('aria-label').replace('Open run ', ''))))
+        if (await pages.getByRole('button', { name: 'Next page' }).isDisabled()) break
+        await pages.getByRole('button', { name: 'Next page' }).click()
+      } while (visited.length < rows.length)
+      const expected = tools.pageRecentRuns(rows, tools.parseRecentRuns({ pageSize: '200', sortField: 'buildDate', sortDir }))
+      expect(visited).toEqual(expected.rows.map(row => row.invocationId))
+      const lastBuildCell = table.locator('tbody tr').last().getByRole('cell').nth(2)
+      await expect(lastBuildCell.getByText('unavailable', { exact: true })).toBeVisible()
+      await page.reload()
+      await expect(pages).toContainText('Showing 41–47 of 47 runs')
+    }
+  })
+
+  test('shows a verified build for an exact invocation ID containing punctuation', async ({ page }) => {
+    const invocationId = 'release_gate/2026-11-05:run-1'
+    await mockRecentData(page, [{ suite: 'release_gate', invocationId, rhoaiVersion: '3.6.0',
+      timestamp: '2026-11-06T10:00:00Z', buildDate: '2026-11-05T05:14:40Z', buildDateStatus: 'verified' }])
+    await page.goto('/#/workflow-validation/recent-runs')
+    const row = page.getByRole('row', { name: `Open run ${invocationId}` })
+    await expect(row.getByRole('cell').nth(2).locator('time')).toHaveText('5 Nov 2026, 05:14:40')
+    await row.click()
+    await expect.poll(() => new URL(page.url().split('#')[1], 'http://localhost').searchParams.get('invocationId')).toBe(invocationId)
+  })
+
+  test('keeps Recent Runs usable on phones and opens navigation over the page', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 375, height: 900 })
+    await mockRecentData(page, [summaryRows[0]])
+    await page.goto('/#/workflow-validation/recent-runs')
+    const row = page.getByRole('row', { name: 'Open run sample-release-gate-003' })
+    await expect(row).toBeVisible()
+    const menu = page.getByRole('button', { name: 'Menu', exact: true })
+    const sidebar = page.locator('aside')
+    await expect(sidebar).toBeHidden()
+    await menu.click()
+    await expect(sidebar.getByRole('button', { name: 'Jira', exact: true })).toBeVisible()
+    await page.mouse.click(355, 120)
+    await expect(sidebar).toBeHidden()
+    await page.screenshot({ path: testInfo.outputPath('recent-runs-mobile.png'), animations: 'disabled', fullPage: true })
+
+    const table = page.getByRole('region', { name: 'Recent runs table' })
+    for (const width of [375, 320]) {
+      await page.setViewportSize({ width, height: 900 })
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+      await expect.poll(() => table.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true)
+      await row.focus()
+      await expect(row).toBeFocused()
+    }
+
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await expect(sidebar).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Collapse sidebar', exact: true })).toBeVisible()
+    await expect(menu).toBeHidden()
+  })
+
+  test('preserves ordinary test filters after visiting an exact run', async ({ page }) => {
+    let ordinaryScope
+    let testsScope
+    let returningToTests = false
+    page.on('request', request => {
+      const url = new URL(request.url())
+      if (url.pathname.endsWith('/runs')) {
+        if (returningToTests) testsScope = url.searchParams
+        else ordinaryScope = url.searchParams
+      }
+    })
+    await page.goto('/#/workflow-validation/runs?version=3.6&datePreset=custom&dateFrom=2026-09-01&dateTo=2026-09-30')
+    await expect(page.getByRole('heading', { name: 'Test Results', exact: true })).toBeVisible()
+    await expect.poll(() => Boolean(ordinaryScope)).toBe(true)
+    await page.evaluate(() => { window.location.hash = '/workflow-validation/recent-runs' })
+    await page.getByRole('row', { name: 'Open run invocation-1', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'Test Results', exact: true })).toBeVisible()
+    returningToTests = true
+    await page.evaluate(() => { window.location.hash = '/workflow-validation/runs' })
+    await expect.poll(() => Boolean(testsScope)).toBe(true)
+    for (const key of ['version', 'testSuite', 'invocationId', 'dateFrom', 'dateTo']) {
+      expect(testsScope.get(key)).toBe(ordinaryScope.get(key))
+    }
+  })
+
+  test('reports a missing selected run without opening the latest run', async ({ page }) => {
+    await page.route('**/api/modules/workflow-validation/test-suites/productization/removed-run', route => route.fulfill({
+      status: 404, json: { error: 'Test run not found' }
+    }))
+    await page.goto('/#/workflow-validation/overview?exactRun=1&version=&testSuite=productization&invocationId=removed-run')
+    await expect(page.getByRole('alert')).toContainText('This run is no longer available')
+    await expect(page.getByRole('heading', { name: 'Test Results', exact: true })).toHaveCount(0)
+    await page.getByRole('link', { name: 'Recent Runs', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'Recent Runs', exact: true })).toBeVisible()
+  })
+
+  test('retries a landing-page error and shows an empty state after success', async ({ page }) => {
+    let failed = true
+    await page.route('**/api/modules/workflow-validation/test-suites?**', route => route.fulfill({
+      status: failed ? 503 : 200,
+      json: failed ? { error: 'Recent runs unavailable' } : recentPage([])
+    }))
+    await page.goto('/#/workflow-validation/recent-runs')
+    await expect(page.getByRole('alert')).toContainText('Recent runs unavailable')
+    await expect(page.getByText('No runs are available.')).toHaveCount(0)
+    failed = false
+    await page.getByRole('button', { name: 'Retry' }).click()
+    await expect(page.getByText('No runs match these filters.')).toBeVisible()
+    await expect(page.getByRole('alert')).toHaveCount(0)
+  })
+
+  test('defaults Trends to Release Gate despite a newer Ad Hoc run and allows changing suites', async ({ page }) => {
+    await mockTrendSuites(page)
+    await page.goto('/#/workflow-validation/workflows?datePreset=all')
+
+    const suiteSelect = page.getByRole('combobox', { name: 'Test Suite' })
+    await expect(suiteSelect).toHaveValue('release-gate')
+    await expect(page).toHaveURL(/testRun=release-gate/)
+    await expect(page.getByRole('heading', { name: 'Run History' })).toBeVisible()
+    await expect(page.getByRole('table').locator('tbody tr')).toHaveCount(1)
+
+    await suiteSelect.selectOption('ad-hoc')
+    await expect(suiteSelect).toHaveValue('ad-hoc')
+    await expect(page).toHaveURL(/testRun=ad-hoc/)
+    await expect(page.getByRole('table').locator('tbody tr')).toHaveCount(1)
+  })
+
+  for (const parameter of ['testRun', 'suite']) {
+    test(`preserves an explicit Trends suite in the ${parameter} URL parameter`, async ({ page }) => {
+      await mockTrendSuites(page)
+      await page.goto(`/#/workflow-validation/workflows?datePreset=all&${parameter}=ad-hoc`)
+
+      await expect(page.getByRole('combobox', { name: 'Test Suite' })).toHaveValue('ad-hoc')
+      await expect(page).toHaveURL(/testRun=ad-hoc/)
+      await expect(page.getByRole('heading', { name: 'Run History' })).toBeVisible()
+      await expect(page.getByRole('table').locator('tbody tr')).toHaveCount(1)
+    })
+  }
+
+  test('loads the real backend router in the production image', async ({ request }) => {
+    const response = await request.get('/api/modules/workflow-validation/status')
+
+    // OpenSearch is intentionally not configured in the integration image, so
+    // the module may report that its dependency is unavailable. A 404 means
+    // the module loader failed before it could mount the router.
+    expect([200, 502, 503]).toContain(response.status())
+  })
+
+  test('loads live-schema execution data through the Org Pulse backend', async ({ page }) => {
+    const requests = []
+    page.on('request', (request) => {
+      if (request.url().includes('/api/modules/workflow-validation/')) requests.push(request.url())
+    })
+
+    await page.goto('/#/workflow-validation/overview')
+    await expect(page.getByRole('main').getByRole('heading', { name: 'Workflow Validation' })).toBeVisible()
+    await expect(page.getByText('Live workflow')).toBeVisible()
+    const newIssues = page.getByRole('heading', { name: 'New Jira Issues Opened' })
+    await expect(newIssues).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Existing Jira Issues Encountered' })).toHaveCount(0)
+    await expect.poll(() => newIssues.locator('../..').evaluate(panel => panel.offsetWidth === panel.parentElement.clientWidth)).toBe(true)
+    await expect(page.getByRole('heading', { name: 'Test Results', exact: true })).toBeVisible()
+    const resultsTable = page.getByRole('table')
+    await expect(resultsTable.getByRole('columnheader', { name: /Task results/i })).toHaveCount(0)
+    await expect(resultsTable.getByRole('columnheader', { name: 'Jira issue', exact: true })).toBeVisible()
+    await expect(resultsTable.getByRole('columnheader')).toHaveCount(5)
+    await expect(resultsTable.locator('tbody tr').first().getByRole('cell')).toHaveCount(5)
+    expect(requests.some((url) => url.includes('/overview'))).toBe(true)
+    expect(requests.every((url) => !url.includes('opensearch-workflow-validation'))).toBe(true)
+  })
+
+  test('links an invocation-scoped UX defect from the dashboard to its test execution', async ({ page }) => {
+    const requests = []
+    page.on('request', (request) => {
+      if (request.url().includes('/api/modules/workflow-validation/')) requests.push(request.url())
+    })
+
+    await page.goto('/#/workflow-validation/overview?version=3.6&testSuite=productization&invocationId=invocation-1')
+
+    await expect(page.getByText('New UX defect opened.', { exact: false })).toBeVisible()
+    await expect(page.getByRole('link', { name: 'RHOAIENG-99762' }).first()).toHaveAttribute(
+      'href', 'https://redhat.atlassian.net/browse/RHOAIENG-99762'
+    )
+    await expect(page.getByText('UX workflow', { exact: true })).toBeVisible()
+    await page.getByText('UX workflow', { exact: true }).click()
+
+    await expect(page).toHaveURL(/run-detail\?runKey=ux-id/)
+    await expect(page.getByRole('heading', { name: 'UX workflow' })).toBeVisible()
+    await expect(page.getByText('API key form hides subscription model scope')).toBeVisible()
+    expect(requests.some((url) => url.includes('/charts?') && url.includes('invocationId=invocation-1'))).toBe(true)
+    expect(requests.some((url) => url.endsWith('/runs/ux-id'))).toBe(true)
+  })
+
+  test('does not expose Workflow Validation connection settings to non-admins', async ({ page }) => {
+    await page.goto('/#/settings?tab=workflow-validation')
+    await expect(page.getByRole('heading', { name: 'Workflow Validation connection' })).toHaveCount(0)
+    await expect(page.getByLabel('OpenSearch URL')).toHaveCount(0)
+  })
+
+  test('shows compact no-bug indicators with accessible explanations and preserves Jira links', async ({ page }) => {
+    const bugs = [
+      ['PRODUCT_BUG', 'FILED'], ['PRODUCT_BUG', 'EXISTING'],
+      ['UX_DEFECT', 'FILED'], ['UX_DEFECT', 'EXISTING'],
+    ].map(([category, action], index) => ({
+      id: `bug-${index}`, category, action,
+      bug_key: `RHOAIENG-${123 + index}`,
+      jira_url: `https://redhat.atlassian.net/browse/RHOAIENG-${123 + index}`,
+    }))
+    await page.route('**/api/modules/workflow-validation/charts?**', (route) => route.fulfill({
+      json: {
+        overTime: [], byVersion: [], byWorkflow: [], bugsByCategory: [], bugsByAction: [],
+        newProductBugs: [], knownProductBugs: [],
+        tests: [
+          { id: 'pass', workflow_label: 'Passing test without a bug', verdict: 'PASS', productBugs: [] },
+          { id: 'environment', workflow_label: 'Environmental failure', verdict: 'ERROR', productBugs: [] },
+          { id: 'new-bug', workflow_label: 'Test with a new bug', verdict: 'FAIL', productBugs: [bugs[0]] },
+          { id: 'known-bug', workflow_label: 'Test with a known bug', verdict: 'FAIL', productBugs: [bugs[1]] },
+          { id: 'new-ux', workflow_label: 'Test with a new UX defect', verdict: 'FAIL', productBugs: [bugs[2]] },
+          { id: 'known-ux', workflow_label: 'Test with a known UX defect', verdict: 'FAIL', productBugs: [bugs[3]] },
+        ],
+      },
+    }))
+    await page.goto('/#/workflow-validation/overview')
+
+    const passed = page.getByRole('row').filter({ hasText: 'Passing test without a bug' })
+    const environment = page.getByRole('row').filter({ hasText: 'Environmental failure' })
+    const passedIndicator = passed.getByRole('img', { name: 'No Jira-linked issue recorded.' })
+    const environmentIndicator = environment.getByRole('img', { name: 'No Jira-linked issue recorded.' })
+    await expect(passedIndicator).toHaveText('—')
+    await expect(passedIndicator).toHaveAttribute('title', 'No Jira-linked issue recorded.')
+    await expect(environmentIndicator).toHaveText('—')
+    await expect(environmentIndicator).toHaveAccessibleDescription('The test failed or was terminated without a Jira-linked issue recorded.')
+    await passedIndicator.focus()
+    await page.keyboard.press('Tab')
+    await expect(page.getByRole('button', { name: 'Environmental failure', exact: true })).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(environmentIndicator).toBeFocused()
+    await expect(page.getByRole('main')).not.toContainText('No product or UX issues observed in the filtered executions.')
+    await expect(page.getByRole('main')).not.toContainText('Environmental failure detected. No product or UX issue detected.')
+    await expect(page.getByText('New UX defect opened.', { exact: false })).toBeVisible()
+    await expect(page.getByText('Pre-existing UX defect detected.', { exact: false })).toBeVisible()
+
+    for (const bug of bugs) {
+      await expect(page.getByRole('link', { name: bug.bug_key, exact: true })).toHaveAttribute('href', bug.jira_url)
+    }
+  })
+
+  test('toggles hidden costs with iddqd across views', async ({ page }) => {
+    await page.goto('/#/workflow-validation/overview')
+    await expect(page.getByRole('main').getByRole('heading', { name: 'Workflow Validation' })).toBeVisible()
+    await expect(page.getByText('AI Cost', { exact: true })).toHaveCount(0)
+    await expect(page.getByText('Infra Cost', { exact: true })).toHaveCount(0)
+
+    await page.keyboard.type('iddqd')
+    await expect(page.getByText('AI Cost', { exact: true }).first()).toBeVisible()
+    await expect(page.getByText('Infra Cost', { exact: true })).toBeVisible()
+
+    await page.goto('/#/workflow-validation/runs')
+    await expect(page.getByRole('columnheader', { name: 'AI Cost' })).toBeVisible()
+    await expect(page.getByText('$1.00')).toBeVisible()
+
+    await page.keyboard.type('iddqd')
+    await expect(page.getByRole('columnheader', { name: 'AI Cost' })).toHaveCount(0)
+    await expect(page.getByText('$1.00')).toHaveCount(0)
+  })
+
+  test('scopes the dashboard to one selected test run', async ({ page }) => {
+    const dashboardRequests = []
+    page.on('request', (request) => {
+      if (/\/(overview|charts)\?/.test(request.url())) dashboardRequests.push(request.url())
+    })
+
+    await page.goto('/#/workflow-validation/overview')
+    await page.getByRole('combobox', { name: 'Test Suite' }).selectOption('productization')
+
+    await expect(page.getByRole('combobox', { name: 'Test Run' })).toHaveValue('invocation-1')
+    await expect(page.getByRole('combobox', { name: 'Date range' })).toHaveCount(0)
+    await expect.poll(() => dashboardRequests.some((url) =>
+      url.includes('testSuite=productization') &&
+      url.includes('invocationId=invocation-1') &&
+      !url.includes('dateFrom=') &&
+      !url.includes('dateTo=')
+    )).toBe(true)
+  })
+
+  test('restores filter state from shareable URLs on every filtered top-level view', async ({ page }) => {
+    const requests = []
+    page.on('request', (request) => {
+      if (request.url().includes('/api/modules/workflow-validation/')) requests.push(request.url())
+    })
+
+    await page.goto('/#/workflow-validation/runs?version=3.6&verdict=FAIL&workflow=live-workflow&q=live&testSuite=&invocationId=&dateFrom=2026-09-01&dateTo=2026-09-15')
+    await expect(page.getByRole('combobox', { name: 'Verdict' })).toHaveValue('FAIL')
+    await expect(page.getByLabel('Search test names…')).toHaveValue('live')
+    await expect.poll(() => requests.some((url) =>
+      url.includes('/runs?') && url.includes('version=3.6') && url.includes('workflow=live-workflow') && url.includes('dateFrom=2026-09-01')
+    )).toBe(true)
+
+    await page.goto('/#/workflow-validation/compare?testRun=productization&baselineInvocation=invocation-0&targetInvocation=invocation-1&test=')
+    await expect(page.getByLabel('Test Suite', { exact: true })).toHaveValue('productization')
+    await expect(page.getByLabel('Baseline Test Run')).toHaveValue('invocation-0')
+    await expect(page.getByLabel('Target Test Run')).toHaveValue('invocation-1')
+
+    await page.goto('/#/workflow-validation/activity?version=3.6&testSuite=productization&invocationId=invocation-1&workflow=live-workflow&q=timeout&dateFrom=&dateTo=')
+    await expect(page.getByRole('combobox', { name: 'Test Suite', exact: true })).toHaveValue('productization')
+    await expect(page.getByRole('combobox', { name: 'Test Run' })).toHaveValue('invocation-1')
+    await expect(page.getByRole('combobox', { name: 'Test', exact: true })).toHaveValue('live-workflow')
+    await expect(page.getByRole('option', { name: 'Other workflow' })).toHaveCount(0)
+    await expect(page.getByLabel('Search Jira keys, tests, components, or issue details…')).toHaveValue('timeout')
+
+    await page.goto('/#/workflow-validation/workflows?testRun=productization&version=3.6&datePreset=all&dateFrom=&dateTo=')
+    await expect(page.getByRole('combobox', { name: 'Test Suite' })).toHaveValue('productization')
+    await expect(page.getByRole('combobox', { name: 'RHOAI version' })).toHaveValue('3.6')
+    await expect(page.getByRole('combobox', { name: 'Date range' })).toHaveValue('all')
+  })
+
+  test('defaults Jira to All Issues and applies the optional version to both panels', async ({ page }) => {
+    const requests = { issues: [], priority: [] }
+    page.on('request', request => {
+      const { pathname, searchParams } = new URL(request.url())
+      if (pathname.endsWith('/workflow-validation/bugs')) requests.issues.push(searchParams)
+      if (pathname.endsWith('/workflow-validation/bugs/open-priority')) requests.priority.push(searchParams)
+    })
+    const scopeKeys = ['testSuite', 'invocationId', 'workflow', 'q', 'dateFrom', 'dateTo']
+    const expectScope = version => expect.poll(() => Object.values(requests).every(queries => {
+      const query = queries.at(-1)
+      return query && query.get('version') === version && scopeKeys.every(key => !query.has(key))
+    })).toBe(true)
+    const view = page.getByRole('combobox', { name: 'View By', exact: true })
+    const version = page.getByRole('combobox', { name: 'RHOAI Version', exact: true })
+
+    await page.goto('/#/workflow-validation/activity')
+    await expect(view).toHaveValue('all')
+    await expect(version).toBeEnabled()
+    await expect(version).toHaveValue('')
+    await expect(version.getByRole('option', { name: 'All versions', exact: true })).toHaveCount(1)
+    await expectScope(null)
+
+    await version.selectOption('3.5')
+    await expectScope('3.5')
+    await expect(page).toHaveURL(/jiraScope=all.*version=3\.5/)
+    requests.issues.length = 0
+    requests.priority.length = 0
+    await page.reload()
+    await expect(view).toHaveValue('all')
+    await expect(version).toHaveValue('3.5')
+    await expectScope('3.5')
+
+    await version.selectOption('')
+    await expectScope(null)
+    await expect(view).toHaveValue('all')
+  })
+
+  test('updates both Jira panels when a link changes the version on the same page', async ({ page }) => {
+    await page.route('**/api/modules/workflow-validation/filters', route => route.fulfill({ json: {
+      versions: ['3.7.0-ea.1', '3.6.0'].map(value => ({ value })), workflows: [], testSuites: []
+    } }))
+    await page.route('**/api/modules/workflow-validation/bugs?**', route => {
+      const selected = new URL(route.request().url()).searchParams.get('version')
+      const key = selected === '3.7.0-ea.1' ? 'TEST-37' : 'TEST-36'
+      return route.fulfill({ json: { total: 1, nextCursor: null, kpis: { total: 1, opened: 0, distinctJira: 1 }, byAction: [],
+        bugs: [{ id: key, bug_key: key, jira_url: `https://jira.example/browse/${key}`, category: 'PRODUCT_BUG',
+          rhoai_version: '3.7', execution_rhoai_version: selected }] } })
+    })
+    await page.goto('/#/workflow-validation/activity?jiraScope=all&version=3.7.0-ea.1')
+    const first = page.getByRole('link', { name: 'TEST-37', exact: true })
+    await expect(first).toBeVisible()
+    await expect(first.locator('../..').getByText('Version 3.7.0-ea.1', { exact: true })).toBeVisible()
+    const priority = page.waitForRequest(request => request.url().includes('/bugs/open-priority?')
+      && new URL(request.url()).searchParams.get('version') === '3.6.0')
+    await page.goto('/#/workflow-validation/activity?jiraScope=all&version=3.6.0&distinct=false')
+    await priority
+    await expect(page.getByRole('combobox', { name: 'RHOAI Version' })).toHaveValue('3.6.0')
+    await expect(page.getByRole('checkbox', { name: 'Show distinct issues only' })).not.toBeChecked()
+    await expect(page.getByRole('link', { name: 'TEST-36', exact: true })).toBeVisible()
+    await expect(first).toHaveCount(0)
+  })
+
+  test('keeps Jira scoped to the selected version after a delayed overview suite response', async ({ page }) => {
+    let releaseOverview
+    const pendingOverview = new Promise(resolve => { releaseOverview = resolve })
+    const overviewLookup = value => {
+      const url = new URL(value)
+      return url.pathname.endsWith('/workflow-validation/test-suites') && url.searchParams.has('version') && !url.searchParams.has('suite')
+    }
+    await page.route('**/api/modules/workflow-validation/test-suites?**', async route => {
+      if (!overviewLookup(route.request().url())) return route.fallback()
+      await pendingOverview
+      return route.fulfill({ json: { rows: [{
+        suite: 'overview-suite', invocationId: 'overview-run', timestamp: '2026-11-28T10:00:00Z'
+      }] } })
+    })
+
+    try {
+      const started = page.waitForRequest(request => overviewLookup(request.url()))
+      await page.goto('/#/workflow-validation/overview')
+      await started
+      await page.locator('aside nav').getByRole('button', { name: 'Jira', exact: true }).click()
+      await expect(page.getByRole('heading', { name: 'Jira Issues', exact: true })).toBeVisible()
+      const version = page.getByRole('combobox', { name: 'RHOAI Version', exact: true })
+      await expect(version).toHaveValue('')
+
+      const completed = page.waitForResponse(response => overviewLookup(response.url()))
+      releaseOverview()
+      await (await completed).finished()
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+
+      const versionRequest = endpoint => page.waitForRequest(request => {
+        const url = new URL(request.url())
+        return url.pathname.endsWith('/workflow-validation/' + endpoint) && url.searchParams.get('version') === '3.5'
+      })
+      const requests = [versionRequest('bugs'), versionRequest('bugs/open-priority')]
+      await version.selectOption('3.5')
+      for (const request of await Promise.all(requests)) {
+        const scope = new URL(request.url()).searchParams
+        expect(scope.has('testSuite')).toBe(false)
+        expect(scope.has('invocationId')).toBe(false)
+      }
+    } finally {
+      releaseOverview()
+    }
+  })
+
+  test('switches Jira between suite, release, date, and all-issue scopes', async ({ page }) => {
+    const bugRequests = []
+    const workflowRequests = []
+    page.on('request', (request) => {
+      if (request.url().includes('/api/modules/workflow-validation/bugs')) bugRequests.push(request.url())
+      if (request.url().includes('/api/modules/workflow-validation/workflows')) workflowRequests.push(request.url())
+    })
+
+    await page.goto('/#/workflow-validation/activity?jiraScope=suite')
+    await expect(page.getByLabel('View By')).toHaveValue('suite')
+    await expect(page.getByRole('option', { name: 'All Issues' })).toHaveCount(1)
+    await expect(page.getByLabel('Test Suite')).toBeVisible()
+    await expect(page.getByLabel('Show Issues From')).toHaveValue('run')
+    await expect(page.getByLabel('Test Run')).toBeVisible()
+
+    await page.getByLabel('Show Issues From').selectOption('date')
+    await expect(page.getByLabel('Test Run')).toHaveCount(0)
+    await expect(page.getByLabel('Date Range')).toHaveValue('90')
+    await expect(page.getByLabel('Start Date')).toBeVisible()
+    await expect(page.getByLabel('End Date')).toBeVisible()
+    await expect.poll(() => {
+      const latest = bugRequests.at(-1)
+      if (!latest) return false
+      const url = new URL(latest)
+      return url.searchParams.get('testSuite') === 'productization' &&
+        !url.searchParams.has('invocationId') &&
+        Boolean(url.searchParams.get('dateFrom')) &&
+        Boolean(url.searchParams.get('dateTo'))
+    }).toBe(true)
+    await expect.poll(() => {
+      const latest = workflowRequests.at(-1)
+      if (!latest) return false
+      const url = new URL(latest)
+      return url.searchParams.get('testSuite') === 'productization' &&
+        Boolean(url.searchParams.get('dateFrom')) &&
+        Boolean(url.searchParams.get('dateTo'))
+    }).toBe(true)
+
+    await page.getByLabel('View By').selectOption('release')
+    await expect(page.getByLabel('RHOAI Version')).toHaveValue('3.6')
+    await expect.poll(() => bugRequests.at(-1)).toContain('version=3.6')
+
+    await page.getByLabel('View By').selectOption('date')
+    await expect(page.getByLabel('Date Range')).toHaveValue('90')
+    await expect(page.getByLabel('Start Date')).toBeVisible()
+    await expect.poll(() => bugRequests.at(-1)).toContain('dateFrom=')
+
+    await page.getByLabel('View By').selectOption('all')
+    await expect(page.getByLabel('Test Suite')).toHaveCount(0)
+    await expect.poll(() => {
+      const latest = bugRequests.at(-1)
+      if (!latest) return false
+      const url = new URL(latest)
+      return ['version', 'testSuite', 'invocationId', 'dateFrom', 'dateTo', 'category'].every((key) => !url.searchParams.has(key))
+    }).toBe(true)
+  })
+
+  test('updates open priority bugs with the release and recovers independently of the activity list', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1440, height: 960 })
+    await page.emulateMedia({ colorScheme: 'dark' })
+    const issue = { key: 'EXAMPLE-101', priority: 'Blocker', workflows: ['Deploy a model'], assignee: 'Release QA',
+      createdAt: '2026-11-23T10:00:00Z', url: 'https://jira.example.test/browse/EXAMPLE-101' }
+    let state = 'ready'
+    await page.route('**/api/modules/workflow-validation/bugs?**', route => {
+      const scoped = new URL(route.request().url()).searchParams.get('version') === '3.6'
+      const total = scoped ? 1 : 0
+      return route.fulfill({ json: { total, size: 50, nextCursor: null, kpis: { total, opened: total, distinctJira: total },
+        byAction: [], byCategory: [], bugs: scoped ? [{ id: 'example-101', bug_key: issue.key, jira_url: issue.url,
+          workflow: 'Deploy a model', category: 'PRODUCT_BUG', action: 'FILED', opened: true,
+          error_summary: 'The model deployment did not complete.' }] : [] } })
+    })
+    await page.route('**/api/modules/workflow-validation/bugs/open-priority?**', route => {
+      const params = new URL(route.request().url()).searchParams
+      if (state === 'failed') return route.fulfill({ status: 502, json: { error: 'OpenSearch unavailable' } })
+      const scoped = params.get('version') === '3.6'
+      const issues = scoped ? [issue] : []
+      return route.fulfill({ json: { total: issues.length, blocker: issues.length, critical: 0,
+        incomplete: state === 'partial', issues } })
+    })
+    await page.goto('/#/workflow-validation/activity?jiraScope=release&version=3.6')
+    const panel = page.getByRole('region', { name: 'Open Blocker and Critical bugs' })
+    await expect(panel.getByText('1 Blocker · 0 Critical')).toBeVisible()
+    await expect(panel.getByRole('link', { name: /EXAMPLE-101/ })).toHaveCount(1)
+    await expect(panel.getByText('Deploy a model')).toBeVisible()
+    await expect(page.getByText('The model deployment did not complete.')).toBeVisible()
+    const screenshot = testInfo.outputPath('jira-open-priority.png')
+    await page.screenshot({ path: screenshot, animations: 'disabled' })
+    await testInfo.attach('jira-open-priority', { path: screenshot, contentType: 'image/png' })
+
+    await page.getByLabel('RHOAI Version').selectOption('3.5')
+    await expect(panel.getByText('No open Blocker or Critical bugs match these filters.')).toBeVisible()
+    await expect(panel.getByRole('link', { name: /EXAMPLE-101/ })).toHaveCount(0)
+
+    state = 'partial'
+    await page.getByLabel('RHOAI Version').selectOption('3.6')
+    await expect(panel.getByText('1 verified')).toBeVisible()
+    state = 'failed'
+    await panel.getByRole('button', { name: /Refresh high-priority Jira bugs/ }).click()
+    await expect(panel.getByText('Count unavailable. Use Refresh to retry.')).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Jira Issues', exact: true })).toBeVisible()
+  })
+
+  test('keeps Jira run and issue filters on the latest suite when an older lookup finishes last', async ({ page }) => {
+    const filters = { versions: [], workflows: [], testSuites: [
+      { value: 'smoke', count: 2 }, { value: 'release_gate', count: 1 }
+    ] }
+    const timestamp = '2026-11-20T10:00:00Z'
+    const requestPath = '/api/modules/workflow-validation/'
+    let releaseOldLookup
+    const oldLookup = new Promise(resolve => { releaseOldLookup = resolve })
+    const unexpectedDetails = []
+
+    await page.route('**/api/modules/workflow-validation/filters', route => route.fulfill({ json: filters }))
+    await page.route('**/api/modules/workflow-validation/test-suites?**', async route => {
+      const { searchParams } = new URL(route.request().url())
+      const suite = searchParams.get('suite')
+      if (suite === 'smoke') await oldLookup
+      const invocationId = suite === 'smoke' ? 'smoke-1' : 'release-1'
+      await route.fulfill({ json: { rows: [{ suite, invocationId, timestamp }] } })
+    })
+    await page.route('**/api/modules/workflow-validation/test-suites/**', route => {
+      if (!route.request().url().endsWith('/release_gate/release-1')) {
+        unexpectedDetails.push(route.request().url())
+        return route.fulfill({ status: 404, json: { error: 'Test run not found' } })
+      }
+      return route.fulfill({ json: { tests: [{ workflow: 'release-workflow', workflow_label: 'Release workflow' }] } })
+    })
+
+    const pending = page.waitForRequest(request => request.url().includes(requestPath + 'test-suites?suite=smoke'))
+    await page.goto('/#/workflow-validation/activity?jiraScope=suite')
+    await pending
+    await expect(page.getByRole('status')).toContainText('Loading Jira filters')
+    const suite = page.getByRole('combobox', { name: 'Test Suite', exact: true })
+    const run = page.getByRole('combobox', { name: 'Test Run', exact: true })
+    await suite.selectOption('release_gate')
+    await expect(run).toHaveValue('release-1')
+    await expect(page).toHaveURL(/testSuite=release_gate&invocationId=release-1/)
+    const released = page.waitForResponse(response => response.url().includes(requestPath + 'test-suites?suite=smoke'))
+    releaseOldLookup()
+    await (await released).finished()
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+
+    await expect(suite).toHaveValue('release_gate')
+    await expect(run).toHaveValue('release-1')
+    await expect(run.locator('option')).toHaveCount(1)
+    await expect(page.getByRole('option', { name: 'Release workflow' })).toHaveCount(1)
+    await expect(page.getByRole('heading', { name: 'Jira Issues', exact: true })).toBeVisible()
+    expect(unexpectedDetails).toEqual([])
+  })
+
+  test('keeps Jira controls disabled until startup options load and retries a failed lookup', async ({ page }) => {
+    let lookupCount = 0
+    let releaseFirstLookup
+    const firstLookup = new Promise(resolve => { releaseFirstLookup = resolve })
+    const issueQueries = []
+    const priorityQueries = []
+    page.on('request', request => {
+      const url = new URL(request.url())
+      if (url.pathname.endsWith('/workflow-validation/bugs')) issueQueries.push(url.searchParams)
+      if (url.pathname.endsWith('/workflow-validation/bugs/open-priority')) priorityQueries.push(url.searchParams)
+    })
+    await page.route('**/api/modules/workflow-validation/filters', async route => {
+      lookupCount += 1
+      if (lookupCount > 1) return route.fallback()
+      await firstLookup
+      return route.fulfill({ status: 503, json: { error: 'Filters temporarily unavailable' } })
+    })
+
+    const fields = page.getByRole('group', { name: 'Jira filters', exact: true })
+    const mode = fields.getByRole('combobox', { name: 'Show Issues From', exact: true })
+    const viewBy = fields.getByRole('combobox', { name: 'View By', exact: true })
+    try {
+      await page.goto('/#/workflow-validation/activity?jiraScope=suite')
+      await expect.poll(() => lookupCount).toBe(1)
+      await expect(mode).toBeDisabled()
+      await expect(viewBy).toBeDisabled()
+    } finally {
+      releaseFirstLookup()
+    }
+
+    await expect(page.getByRole('alert')).toContainText('Could not load Jira filters.')
+    await expect(mode).toBeDisabled()
+    await expect(page.getByRole('heading', { name: 'Jira Issues', exact: true })).toHaveCount(0)
+    expect(issueQueries).toHaveLength(0)
+    expect(priorityQueries).toHaveLength(0)
+    await expect(page.getByRole('region', { name: 'Open Blocker and Critical bugs' })).toHaveCount(0)
+
+    await page.getByRole('button', { name: 'Retry', exact: true }).click()
+    await expect(mode).toBeEnabled()
+    await expect(viewBy).toBeEnabled()
+    await expect(page).toHaveURL(/testSuite=productization&invocationId=invocation-1/)
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    expect(lookupCount).toBe(2)
+    expect(issueQueries.map(query => [query.get('testSuite'), query.get('invocationId')]))
+      .toEqual([['productization', 'invocation-1']])
+    await expect.poll(() => priorityQueries.map(query => [query.get('testSuite'), query.get('invocationId')]))
+      .toEqual([['productization', 'invocation-1']])
+  })
+
+  test('retries a failed Jira run lookup without showing a stale issue feed', async ({ page }) => {
+    let fail = true
+    await page.route('**/api/modules/workflow-validation/test-suites/productization/invocation-1', route => {
+      if (!fail) return route.fallback()
+      return route.fulfill({ status: 404, json: { error: 'Test run not found' } })
+    })
+    await page.goto('/#/workflow-validation/activity?jiraScope=suite')
+    await expect(page.getByRole('alert')).toContainText('Could not load Jira filters.')
+    await expect(page.getByRole('heading', { name: 'Jira Issues', exact: true })).toHaveCount(0)
+    fail = false
+    await page.getByRole('button', { name: 'Retry', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'Jira Issues', exact: true })).toBeVisible()
+    await expect(page.getByRole('combobox', { name: 'Test Run', exact: true })).toHaveValue('invocation-1')
+  })
+
+  test('keeps Jira filters inside narrow screens with long workflow labels', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 375, height: 900 })
+    await page.route('**/api/modules/workflow-validation/filters', route => route.fulfill({
+      json: {
+        versions: [{ value: '3.6', count: 1 }], testSuites: [],
+        workflows: [{
+          value: 'model-serving-access-control',
+          label: 'Validate endpoint access, service account permissions, network policy, and authentication for a deployed model'
+        }]
+      }
+    }))
+    await page.goto('/#/workflow-validation/activity')
+    await expect(page.getByLabel('RHOAI Version', { exact: true })).toHaveValue('')
+    const testFilter = page.getByRole('combobox', { name: 'Test', exact: true })
+    await expect(testFilter).toBeEnabled()
+    await testFilter.selectOption('model-serving-access-control')
+    await expect(page).toHaveURL(/workflow=model-serving-access-control/)
+    await expect(page.getByRole('heading', { name: 'Jira Issues', exact: true })).toBeVisible()
+    for (const width of [375, 320]) {
+      await page.setViewportSize({ width, height: 900 })
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+      expect((await testFilter.boundingBox()).x + (await testFilter.boundingBox()).width).toBeLessThanOrEqual(width)
+    }
+    await page.setViewportSize({ width: 375, height: 900 })
+    await page.screenshot({ path: testInfo.outputPath('jira-mobile.png'), animations: 'disabled', fullPage: true })
+  })
+
+  test('shows Jira-linked RFEs and future issue categories', async ({ page }) => {
+    await page.route('**/api/modules/workflow-validation/bugs?**', (route) => route.fulfill({ json: {
+      total: 2, size: 50, nextCursor: null,
+      kpis: { total: 2, opened: 1, distinctJira: 2 },
+      byCategory: [{ category: 'FEATURE_REQUEST', count: 1 }, { category: 'FUTURE_CATEGORY', count: 1 }],
+      byAction: [{ action: 'FILED', count: 1 }, { action: 'EXISTING', count: 1 }],
+      bugs: [
+        { id: 'rfe', category: 'FEATURE_REQUEST', action: 'FILED', opened: true, bug_key: 'RHAIRFE-123', error_summary: 'Requested workflow enhancement' },
+        { id: 'future', category: 'FUTURE_CATEGORY', action: 'EXISTING', opened: false, bug_key: 'RHOAIENG-234', error_summary: 'Future issue category' }
+      ]
+    } }))
+    await page.goto('/#/workflow-validation/activity')
+
+    await expect(page.getByText('RHAIRFE-123')).toBeVisible()
+    await expect(page.getByText('RHOAIENG-234')).toBeVisible()
+    await expect(page.getByText('Category: FEATURE REQUEST')).toBeVisible()
+    await expect(page.getByText('Category: FUTURE CATEGORY')).toBeVisible()
+    await expect(page.getByText('New Jira issue opened')).toBeVisible()
+    await expect(page.getByText('Existing Jira issue encountered')).toBeVisible()
+  })
+
+  test('shows distinct Jira issues by default and switches to all occurrences', async ({ page }) => {
+    const requests = []
+    await page.route('**/api/modules/workflow-validation/bugs?**', (route) => {
+      const distinct = new URL(route.request().url()).searchParams.get('distinct') === 'true'
+      requests.push(distinct)
+      const issue = (id, key) => ({ id, bug_key: key, category: 'PRODUCT_BUG',
+        action: 'EXISTING', error_summary: `Occurrence ${id}` })
+      return route.fulfill({ json: {
+        total: distinct ? 2 : 3, size: 50, nextCursor: null,
+        kpis: { total: 3, opened: 0, distinctJira: 2 }, byCategory: [], byAction: [],
+        bugs: distinct
+          ? [{ ...issue('latest', 'RHOAIENG-1'), occurrenceCount: 2 }, issue('other', 'RHOAIENG-2')]
+          : [issue('latest', 'RHOAIENG-1'), issue('older', 'RHOAIENG-1'), issue('other', 'RHOAIENG-2')]
+      } })
+    })
+    await page.goto('/#/workflow-validation/activity')
+    const toggle = page.getByRole('checkbox', { name: 'Show distinct issues only' })
+    await expect(toggle).toBeChecked()
+    await expect(page.getByRole('heading', { name: 'Jira Issues', exact: true })).toBeVisible()
+    await expect(page.getByText('2 occurrences')).toBeVisible()
+    await expect(page.getByText('Occurrence older')).toHaveCount(0)
+    expect(requests.at(-1)).toBe(true)
+
+    await toggle.uncheck()
+    await expect(page).toHaveURL(/distinct=false/)
+    await expect(page.getByRole('heading', { name: 'Jira Issue Occurrences' })).toBeVisible()
+    await expect(page.getByText('Occurrence older')).toBeVisible()
+    expect(requests.at(-1)).toBe(false)
+
+    await page.reload()
+    await expect(toggle).not.toBeChecked()
+    await expect(page.getByText('Occurrence older')).toBeVisible()
+  })
+
+  test('is visible in navigation and all primary views render', async ({ page }) => {
+    await page.goto('/')
+    const moduleButton = page.locator('aside nav button').filter({ hasText: 'Workflow Validation' }).first()
+    await expect(moduleButton).toBeVisible()
+    await moduleButton.click()
+    await expect(page.locator('aside nav').getByRole('button', { name: 'Dashboard', exact: true })).toHaveCount(1)
+    await expect(page.locator('aside nav').getByRole('button', { name: 'Recent Runs', exact: true })).toHaveCount(0)
+    await page.locator('aside nav').getByRole('button', { name: 'Dashboard', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'Recent Runs', exact: true })).toBeVisible()
+    await page.goto('/#/workflow-validation')
+    await expect(page.getByRole('heading', { name: 'Recent Runs', exact: true })).toBeVisible()
+    await expect(page.locator('aside nav').getByText('Test Runs', { exact: true })).toHaveCount(0)
+    await expect(page.locator('aside nav').getByText('Test Results', { exact: true })).toHaveCount(0)
+
+    for (const [view, heading] of [
+      ['recent-runs', 'Recent Runs'],
+      ['overview', 'Workflow Validation'],
+      ['workflows', 'Trends'],
+      ['compare', 'Compare Test Runs'],
+      ['activity', 'Jira']
+    ]) {
+      await page.goto(`/#/workflow-validation/${view}`)
+      await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible()
+    }
+
+    await page.goto('/#/workflow-validation/workflows')
+    await expect(page.getByRole('heading', { name: 'Pass Rate and Test Volume' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Jira Issue Occurrences Over Time' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Jira Issue Frequency by RHOAI Version' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Run History' })).toBeVisible()
+    await expect(page.getByRole('columnheader', { name: 'Issues opened' })).toBeVisible()
+    await expect(page.getByRole('columnheader', { name: 'Existing issues' })).toBeVisible()
+
+    await page.goto('/#/workflow-validation/runs')
+    await expect(page.getByRole('option', { name: 'Error', exact: true })).toHaveCount(1)
+    await expect(page.getByRole('option', { name: 'Failed or error' })).toHaveCount(1)
+    await expect(page.getByRole('button', { name: 'When ↓' })).toBeVisible()
+    await page.getByRole('button', { name: 'Test', exact: true }).click()
+    await expect(page.getByRole('button', { name: 'Test ↓' })).toBeVisible()
+
+  })
+
+  test('renders execution and workflow hidden routes from canonical identities', async ({ page }) => {
+    await page.goto('/#/workflow-validation/run-detail?runKey=opaque-id')
+    await expect(page.getByRole('heading', { name: 'Live workflow' })).toBeVisible()
+    await expect(page.getByRole('main').getByRole('button', { name: 'Test Results' })).toHaveCount(0)
+    await expect(page.getByRole('alert')).toContainText('This test is marked passed but with a failed task.')
+    await expect(page.getByRole('button', { name: 'View test trend' })).toBeVisible()
+    await expect(page.getByRole('strong')).toHaveText('Rendered summary')
+    await expect(page.getByRole('listitem')).toHaveText('List item')
+    await page.getByText('Finding details').click()
+    await expect(page.getByText('The failure occurred during automated cleanup.')).toBeVisible()
+    await expect(page.getByText('Retry cleanup manually.')).toBeVisible()
+    await expect(page.getByText('Hidden automation finding')).toHaveCount(0)
+    await expect(page.getByText('Hidden precondition finding')).toHaveCount(0)
+
+    await page.goto('/#/workflow-validation/workflow-history?workflow=live-workflow')
+    await expect(page.getByRole('heading', { name: 'Live workflow' })).toBeVisible()
+    await expect(page.getByRole('main').getByRole('button', { name: 'Test Trends' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Execution History' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Compare this test across runs' })).toBeVisible()
+    await page.getByRole('row', { name: /PASS.*3\.6/ }).click()
+    await expect(page).toHaveURL(/runKey=opaque-id/)
+    await expect(page.getByRole('heading', { name: 'Live workflow' })).toBeVisible()
+
+  })
+})

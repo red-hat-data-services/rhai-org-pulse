@@ -7,17 +7,20 @@ const jsonBody = express.json({ limit: '2mb' })
 const VALID_RESULTS = new Set(['SUCCESS', 'UNSTABLE', 'FAILURE', 'ABORTED'])
 const VALID_CAUSES = new Set(['timer', 'upstream', 'user', 'rebuild', 'pull_request', 'scm', 'unknown'])
 const VALID_STREAMS = new Set(['odh-nightly', 'rhoai-nightly', 'release'])
+const TEST_CASE_FILE_PATH_MAX_LENGTH = 512
+const TEST_CASE_AREA_MAX_LENGTH = 80
+const TEST_CASE_TAGS_MAX_ITEMS = 20
+const TEST_CASE_TAG_MAX_LENGTH = 80
+const FAILED_CASES_MAX_ITEMS = 50
+const PASSED_CASES_MAX_ITEMS = 500
+
 const ODH_NIGHTLY_GROUP = 'stream:odh-nightly'
 const UNVERSIONED_GROUP = 'unversioned'
-const FAILED_CASE_FILE_PATH_MAX_LENGTH = 512
-const FAILED_CASE_AREA_MAX_LENGTH = 80
-const FAILED_CASE_TAGS_MAX_ITEMS = 20
-const FAILED_CASE_TAG_MAX_LENGTH = 80
-const AGENT_ANALYSIS_SUMMARY_MAX_LENGTH = 128 * 1024
 const TEAM_OWNERSHIP_URL = 'https://raw.githubusercontent.com/opendatahub-io/odh-dashboard/main/packages/cypress/cypress/tests/e2e/team-ownership.json'
 const TEAM_OWNERSHIP_CACHE_TTL_MS = 5 * 60 * 1000
 
 let teamOwnershipCache = null
+
 
 function isIsoDate(value) {
   return typeof value === 'string' && Number.isFinite(Date.parse(value))
@@ -36,8 +39,24 @@ function releaseVersion(release) {
   const colon = withoutDigest.lastIndexOf(':')
   if (colon < 0) return null
   const tag = withoutDigest.slice(colon + 1)
-  const match = tag.match(/(?:^|-)rhoai-(\d+\.\d+(?:[-.]?[A-Za-z0-9]+)*)$/i)
-  return match ? match[1].replace(/\.(?=ea\.|rc\.)/gi, '-') : null
+  const marker = tag.toLowerCase().lastIndexOf('rhoai-')
+  if (marker < 0 || (marker > 0 && tag[marker - 1] !== '-')) return null
+  const version = tag.slice(marker + 'rhoai-'.length)
+  const numericPrefix = /^\d+\.\d+/.exec(version)
+  if (!numericPrefix) return null
+  let afterSeparator = false
+  for (const char of version.slice(numericPrefix[0].length)) {
+    if (char === '-' || char === '.') {
+      if (afterSeparator) return null
+      afterSeparator = true
+    } else if (/^[A-Za-z0-9]$/.test(char)) {
+      afterSeparator = false
+    } else {
+      return null
+    }
+  }
+  if (afterSeparator) return null
+  return version.replace(/\.(?=ea\.|rc\.)/gi, '-')
 }
 
 function reportGroup(run) {
@@ -56,33 +75,26 @@ function validatePayload(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return { errors: ['body must be an object'] }
   if (body.schemaVersion !== 1) errors.push('schemaVersion must be 1')
   if (!VALID_STREAMS.has(body.reporting?.stream)) errors.push('reporting.stream must be odh-nightly, rhoai-nightly, or release')
-  if (!body.jenkins || typeof body.jenkins.instance !== 'string' || typeof body.jenkins.job !== 'string') errors.push('jenkins.instance and jenkins.job are required')
+  if (!body.jenkins || typeof body.jenkins.instance !== 'string' || !body.jenkins.instance.trim() || typeof body.jenkins.job !== 'string' || !body.jenkins.job.trim()) errors.push('jenkins.instance and jenkins.job are required')
   if (!Number.isInteger(body.jenkins?.buildNumber) || body.jenkins.buildNumber < 1) errors.push('jenkins.buildNumber must be a positive integer')
   if (typeof body.jenkins?.buildUrl !== 'string' || !/^https:\/\//i.test(body.jenkins.buildUrl)) errors.push('jenkins.buildUrl must be an https URL')
   if (!body.run || !VALID_RESULTS.has(body.run.result)) errors.push('run.result must be SUCCESS, UNSTABLE, FAILURE, or ABORTED')
   if (!isIsoDate(body.run?.startedAt) || !isIsoDate(body.run?.completedAt)) errors.push('run.startedAt and run.completedAt must be ISO timestamps')
   if (!Number.isFinite(body.run?.durationMs) || body.run.durationMs < 0) errors.push('run.durationMs must be a non-negative number')
-  if (!body.release || typeof body.release !== 'object') errors.push('release is required')
-  else if (body.reporting?.stream && body.reporting.stream !== 'odh-nightly' && !releaseVersion(body.release)) errors.push('release.version or a versioned image reference is required for RHOAI runs')
+  if (!body.release || typeof body.release !== 'object' || Array.isArray(body.release)) errors.push('release is required')
+  else if (body.reporting?.stream && body.reporting.stream !== 'odh-nightly' && !/^\d+\.\d+/.test(releaseVersion(body.release) || '')) errors.push('a numeric release.version or a versioned image reference is required for RHOAI runs')
   if (body.release?.installedVersion != null && typeof body.release.installedVersion !== 'string') errors.push('release.installedVersion must be a string or null')
-  if (!body.environment || typeof body.environment !== 'object') errors.push('environment is required (values may be null)')
+  if (!body.environment || typeof body.environment !== 'object' || Array.isArray(body.environment)) errors.push('environment is required (values may be null)')
   else if (body.environment.clusterName != null && typeof body.environment.clusterName !== 'string') errors.push('environment.clusterName must be a string or null')
+  if (body.trigger != null && (typeof body.trigger !== 'object' || Array.isArray(body.trigger))) errors.push('trigger must be an object')
   if (body.trigger?.causes !== undefined && !Array.isArray(body.trigger.causes)) errors.push('trigger.causes must be an array')
   else (body.trigger?.causes || []).forEach((cause, index) => {
     if (!cause || !VALID_CAUSES.has(cause.kind)) errors.push(`trigger.causes[${index}].kind is invalid`)
   })
   if (body.stages !== undefined && !Array.isArray(body.stages)) errors.push('stages must be an array')
-  if (Array.isArray(body.tests?.failedCases)) body.tests.failedCases.forEach((test, index) => {
-    if (!test || typeof test !== 'object' || Array.isArray(test)) errors.push(`tests.failedCases[${index}] must be an object`)
-    else {
-      if (test.filePath != null && (typeof test.filePath !== 'string' || test.filePath.length > FAILED_CASE_FILE_PATH_MAX_LENGTH)) errors.push(`tests.failedCases[${index}].filePath must be a string or null (up to ${FAILED_CASE_FILE_PATH_MAX_LENGTH} characters)`)
-      if (test.area != null && (typeof test.area !== 'string' || test.area.length > FAILED_CASE_AREA_MAX_LENGTH)) errors.push(`tests.failedCases[${index}].area must be a string or null (up to ${FAILED_CASE_AREA_MAX_LENGTH} characters)`)
-      if (test.tags != null && (!Array.isArray(test.tags) || test.tags.length > FAILED_CASE_TAGS_MAX_ITEMS)) errors.push(`tests.failedCases[${index}].tags must be an array or null with at most ${FAILED_CASE_TAGS_MAX_ITEMS} items`)
-      else (test.tags || []).forEach((tag, tagIndex) => {
-        if (typeof tag !== 'string' || !tag.trim() || tag.length > FAILED_CASE_TAG_MAX_LENGTH) errors.push(`tests.failedCases[${index}].tags[${tagIndex}] must be a non-empty string of at most ${FAILED_CASE_TAG_MAX_LENGTH} characters`)
-      })
-    }
-  })
+  if (body.tests != null && (typeof body.tests !== 'object' || Array.isArray(body.tests))) errors.push('tests must be an object')
+  validateTestCaseList(body.tests, 'failedCases', errors)
+  validateTestCaseList(body.tests, 'passedCases', errors)
   if (body.tests && body.tests.counts) {
     for (const key of ['passed', 'failed', 'skipped']) {
       const value = body.tests.counts[key]
@@ -100,7 +112,7 @@ function validateAnalysisPayload(body) {
   if (!Number.isInteger(body.jenkins?.buildNumber) || body.jenkins.buildNumber < 1) errors.push('jenkins.buildNumber must be a positive integer')
   if (!body.analysis || typeof body.analysis !== 'object' || Array.isArray(body.analysis)) return { errors: [...errors, 'analysis must be an object'] }
   if (!isIsoDate(body.analysis.producedAt)) errors.push('analysis.producedAt must be an ISO timestamp')
-  if (typeof body.analysis.summary !== 'string' || !body.analysis.summary.trim() || body.analysis.summary.length > AGENT_ANALYSIS_SUMMARY_MAX_LENGTH) errors.push(`analysis.summary must be 1–${AGENT_ANALYSIS_SUMMARY_MAX_LENGTH} characters`)
+  if (typeof body.analysis.summary !== 'string' || !body.analysis.summary.trim() || body.analysis.summary.length > 4000) errors.push('analysis.summary must be 1–4000 characters')
   if (body.analysis.url != null && (typeof body.analysis.url !== 'string' || !/^https:\/\//i.test(body.analysis.url))) errors.push('analysis.url must be an https URL or null')
   if (!Array.isArray(body.analysis.findings) || body.analysis.findings.length > 100) errors.push('analysis.findings must be an array of at most 100 findings')
   else {
@@ -181,34 +193,72 @@ function normalizedRun(body) {
         failed: body.tests.counts.failed ?? null,
         skipped: body.tests.counts.skipped ?? null
       } : null,
-      failedCases: Array.isArray(body.tests.failedCases) ? body.tests.failedCases.slice(0, 50).map(test => {
-        const ownership = test.ownership && typeof test.ownership === 'object' ? test.ownership : null
-        return {
-          suite: String(test.suite || ''),
-          name: String(test.name || ''),
-          status: String(test.status || 'FAILED'),
-          filePath: typeof test.filePath === 'string' && test.filePath.trim() ? test.filePath.trim().slice(0, FAILED_CASE_FILE_PATH_MAX_LENGTH) : null,
-          area: typeof test.area === 'string' && test.area.trim() ? test.area.trim().slice(0, FAILED_CASE_AREA_MAX_LENGTH) : null,
-          tags: normalizeFailedCaseTags(test.tags),
-          component: typeof test.component === 'string' ? test.component.slice(0, 160) : null,
-          ownership: ownership ? {
-            teamId: typeof ownership.teamId === 'string' ? ownership.teamId.slice(0, 120) : null,
-            teamName: typeof ownership.teamName === 'string' ? ownership.teamName.slice(0, 160) : null,
-            source: typeof ownership.source === 'string' ? ownership.source.slice(0, 120) : null,
-            confidence: typeof ownership.confidence === 'string' ? ownership.confidence.slice(0, 40) : null
-          } : null
-        }
-      }) : [],
-      failedCasesTruncated: Array.isArray(body.tests.failedCases) && body.tests.failedCases.length > 50
-    } : { collectionState: 'unavailable', suiteCount: null, counts: null, failedCases: [] },
+      failedCases: normalizeTestCaseList(body.tests.failedCases, FAILED_CASES_MAX_ITEMS, 'FAILED'),
+      failedCasesTruncated: Array.isArray(body.tests.failedCases) && body.tests.failedCases.length > FAILED_CASES_MAX_ITEMS,
+      passedCases: normalizeTestCaseList(body.tests.passedCases, PASSED_CASES_MAX_ITEMS, 'PASSED'),
+      passedCasesTruncated: Array.isArray(body.tests.passedCases) && body.tests.passedCases.length > PASSED_CASES_MAX_ITEMS
+    } : {
+      collectionState: 'unavailable',
+      suiteCount: null,
+      counts: null,
+      failedCases: [],
+      failedCasesTruncated: false,
+      passedCases: [],
+      passedCasesTruncated: false
+    },
     agentAnalysis: null,
     receivedAt: new Date().toISOString()
   }
 }
 
-function normalizeFailedCaseTags(tags) {
+function validateTestCaseList(tests, field, errors) {
+  if (tests?.[field] !== undefined && !Array.isArray(tests[field])) errors.push(`tests.${field} must be an array`)
+  if (!Array.isArray(tests?.[field])) return
+  tests[field].forEach((test, index) => {
+    if (!test || typeof test !== 'object' || Array.isArray(test)) {
+      errors.push(`tests.${field}[${index}] must be an object`)
+      return
+    }
+    if (test.filePath != null && (typeof test.filePath !== 'string' || test.filePath.length > TEST_CASE_FILE_PATH_MAX_LENGTH)) errors.push(`tests.${field}[${index}].filePath must be a string or null (up to ${TEST_CASE_FILE_PATH_MAX_LENGTH} characters)`)
+    if (test.area != null && (typeof test.area !== 'string' || test.area.length > TEST_CASE_AREA_MAX_LENGTH)) errors.push(`tests.${field}[${index}].area must be a string or null (up to ${TEST_CASE_AREA_MAX_LENGTH} characters)`)
+    if (test.tags != null && (!Array.isArray(test.tags) || test.tags.length > TEST_CASE_TAGS_MAX_ITEMS)) errors.push(`tests.${field}[${index}].tags must be an array or null with at most ${TEST_CASE_TAGS_MAX_ITEMS} tags`)
+    else if (Array.isArray(test.tags)) test.tags.forEach((tag, tagIndex) => {
+      if (typeof tag !== 'string' || !tag.trim() || tag.length > TEST_CASE_TAG_MAX_LENGTH) errors.push(`tests.${field}[${index}].tags[${tagIndex}] must be a non-empty string of at most ${TEST_CASE_TAG_MAX_LENGTH} characters`)
+    })
+  })
+}
+
+function normalizeTestCaseList(testCases, maxItems, defaultStatus) {
+  if (!Array.isArray(testCases)) return []
+  return testCases.slice(0, maxItems).map(test => normalizeTestCase(test, defaultStatus))
+}
+
+function normalizeTestCase(test, defaultStatus) {
+  const ownership = test.ownership && typeof test.ownership === 'object' ? test.ownership : null
+  return {
+    suite: String(test.suite || ''),
+    name: String(test.name || ''),
+    status: String(test.status || defaultStatus),
+    filePath: typeof test.filePath === 'string' && test.filePath.trim()
+      ? test.filePath.trim().slice(0, TEST_CASE_FILE_PATH_MAX_LENGTH)
+      : null,
+    area: typeof test.area === 'string' && test.area.trim()
+      ? test.area.trim().slice(0, TEST_CASE_AREA_MAX_LENGTH)
+      : null,
+    tags: normalizeTestCaseTags(test.tags),
+    component: typeof test.component === 'string' ? test.component.slice(0, 160) : null,
+    ownership: ownership ? {
+      teamId: typeof ownership.teamId === 'string' ? ownership.teamId.slice(0, 120) : null,
+      teamName: typeof ownership.teamName === 'string' ? ownership.teamName.slice(0, 160) : null,
+      source: typeof ownership.source === 'string' ? ownership.source.slice(0, 120) : null,
+      confidence: typeof ownership.confidence === 'string' ? ownership.confidence.slice(0, 40) : null
+    } : null
+  }
+}
+
+function normalizeTestCaseTags(tags) {
   if (!Array.isArray(tags)) return null
-  return [...new Set(tags.map(tag => String(tag).trim()).filter(Boolean))].slice(0, FAILED_CASE_TAGS_MAX_ITEMS)
+  return [...new Set(tags.map(tag => tag.trim()).filter(Boolean))].slice(0, TEST_CASE_TAGS_MAX_ITEMS)
 }
 
 async function fetchTeamOwnership() {
@@ -415,7 +465,6 @@ function makeReport(runs, version, days) {
   }
 }
 
-/** Register the machine-ingest and read-only build health endpoints. */
 module.exports = function registerBuildHealthRoutes(router, context) {
   const { storage, requireAuth, requireScope } = context
 
@@ -523,19 +572,42 @@ module.exports = function registerBuildHealthRoutes(router, context) {
    *                   installedVersion: { type: string, nullable: true, example: '3.6.0' }
    *                   imageRef: { type: string, nullable: true }
    *                   imageDigest: { type: string, nullable: true }
+   *                   product: { type: string, nullable: true }
+   *                   channel: { type: string, nullable: true }
+   *                   deploymentType: { type: string, nullable: true }
    *               environment:
    *                 type: object
    *                 properties:
    *                   name: { type: string, nullable: true, example: GCP }
    *                   clusterName: { type: string, nullable: true }
    *                   clusterType: { type: string, nullable: true }
-   *               trigger: { type: object, description: Optional Jenkins trigger metadata }
-   *               stages: { type: array, items: { type: object } }
+   *                   platform: { type: string, nullable: true }
+   *                   architecture: { type: string, nullable: true }
+   *               trigger:
+   *                 type: object
+   *                 properties:
+   *                   causes:
+   *                     type: array
+   *                     items:
+   *                       type: object
+   *                       required: [kind]
+   *                       properties:
+   *                         kind: { type: string, enum: [timer, upstream, user, rebuild, pull_request, scm, unknown] }
+   *                         job: { type: string, nullable: true }
+   *                         buildNumber: { type: integer, nullable: true }
+   *               stages:
+   *                 type: array
+   *                 items:
+   *                   type: object
+   *                   properties:
+   *                     name: { type: string }
+   *                     status: { type: string }
+   *                     durationMs: { type: number, nullable: true }
    *               tests:
    *                 type: object
-   *                 description: Optional counts and failed cases; null counts mean unavailable
+   *                 description: Optional; null counts mean test results were unavailable.
    *                 properties:
-   *                   collectionState: { type: string }
+   *                   collectionState: { type: string, example: complete }
    *                   suiteCount: { type: integer, nullable: true }
    *                   counts:
    *                     type: object
@@ -546,43 +618,39 @@ module.exports = function registerBuildHealthRoutes(router, context) {
    *                       skipped: { type: integer, nullable: true }
    *                   failedCases:
    *                     type: array
-   *                     description: At most 50 failed cases are stored
    *                     items:
    *                       type: object
-   *                       required: [suite, name]
    *                       properties:
    *                         suite: { type: string }
    *                         name: { type: string }
    *                         status: { type: string }
-   *                         filePath: { type: string, nullable: true, maxLength: 512, description: Source test file path }
-   *                         area: { type: string, nullable: true, maxLength: 80, description: Directory- or tag-derived application area }
-   *                         tags:
-   *                           type: array
-   *                           nullable: true
-   *                           maxItems: 20
-   *                           items: { type: string, maxLength: 80 }
+   *                         filePath: { type: string, nullable: true, maxLength: 512 }
+   *                         area: { type: string, nullable: true, maxLength: 80 }
+   *                         tags: { type: array, nullable: true, maxItems: 20, items: { type: string, maxLength: 80 } }
    *                         component: { type: string, nullable: true }
-   *                         ownership:
-   *                           type: object
-   *                           nullable: true
-   *                           properties:
-   *                             teamId: { type: string, nullable: true }
-   *                             teamName: { type: string, nullable: true }
-   *                             source: { type: string, nullable: true }
-   *                             confidence: { type: string, nullable: true }
-   *                             matchedBy: { type: string, nullable: true, enum: [area, filePath, tags] }
-   *                             slackHandle: { type: string, nullable: true }
-   *                             individuals:
-   *                               type: array
-   *                               items:
-   *                                 type: object
-   *                                 properties:
-   *                                   uid: { type: string }
-   *                                   name: { type: string, nullable: true }
-   *                                   email: { type: string, nullable: true }
-   *                                   role: { type: string, enum: [manager, product-manager, engineering-lead] }
+   *                   passedCases:
+   *                     type: array
+   *                     items:
+   *                       type: object
+   *                       properties:
+   *                         suite: { type: string }
+   *                         name: { type: string }
+   *                         status: { type: string }
+   *                         filePath: { type: string, nullable: true, maxLength: 512 }
+   *                         area: { type: string, nullable: true, maxLength: 80 }
+   *                         tags: { type: array, nullable: true, maxItems: 20, items: { type: string, maxLength: 80 } }
+   *                         component: { type: string, nullable: true }
    *     responses:
-   *       200: { description: "Build record created or updated, keyed by Jenkins instance/job/build number" }
+   *       200:
+   *         description: "Build record created or updated, keyed by Jenkins instance/job/build number"
+   *         content:
+   *           application/json:
+   *             schema:
+   *               type: object
+   *               properties:
+   *                 status: { type: string, enum: [created, updated] }
+   *                 runKey: { type: string }
+   *                 version: { type: string, nullable: true }
    *       400: { description: Invalid build record }
    *       401: { description: Missing or invalid Org Pulse API token }
    *       403: { description: Token lacks releases:e2e:write scope }
@@ -591,7 +659,6 @@ module.exports = function registerBuildHealthRoutes(router, context) {
     const validation = validatePayload(req.body)
     if (validation.errors.length) return res.status(400).json({ error: 'Invalid build health payload', details: validation.errors })
     const run = normalizedRun(req.body)
-    await enrichRunOwnership(run, context)
     const status = await upsertRun(run)
     return res.json({ status, runKey: run.runKey, version: run.release.version })
   })
@@ -625,7 +692,7 @@ module.exports = function registerBuildHealthRoutes(router, context) {
    *                 required: [producedAt, summary, findings]
    *                 properties:
    *                   producedAt: { type: string, format: date-time }
- *                   summary: { type: string, minLength: 1, maxLength: 131072, description: Full TFA Markdown report or concise analysis }
+   *                   summary: { type: string, minLength: 1, maxLength: 4000 }
    *                   url: { type: string, format: uri, nullable: true }
    *                   findings:
    *                     type: array
@@ -641,7 +708,16 @@ module.exports = function registerBuildHealthRoutes(router, context) {
    *                         explanation: { type: string, nullable: true }
    *                         failedCases: { type: array, items: { type: object, required: [suite, name], properties: { suite: { type: string }, name: { type: string } } } }
    *     responses:
-   *       200: { description: Agent analysis stored; review status remains unverified }
+   *       200:
+   *         description: Agent analysis stored; review status remains unverified
+   *         content:
+   *           application/json:
+   *             schema:
+   *               type: object
+   *               properties:
+   *                 status: { type: string, enum: [updated] }
+   *                 runKey: { type: string }
+   *                 reviewStatus: { type: string, enum: [unverified] }
    *       400: { description: Invalid analysis payload }
    *       401: { description: Missing or invalid Org Pulse API token }
    *       403: { description: Token lacks releases:e2e:write scope }
@@ -718,4 +794,4 @@ module.exports = function registerBuildHealthRoutes(router, context) {
   })
 }
 
-module.exports._private = { dailyTrendFor, enrichRunOwnership, makeReport, matchTeamForTestCase, normalizedRun, rateFor, releaseVersion, reportGroup, validatePayload }
+module.exports._private = { dailyTrendFor, enrichRunOwnership, makeReport, matchTeamForTestCase, normalizedRun, rateFor, releaseVersion, reportGroup, runKeyFor, validateAnalysisPayload, validatePayload }

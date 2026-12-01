@@ -1,23 +1,48 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+vi.mock('../../../shared/server/jira', () => ({ createJiraClient: vi.fn() }))
+
 const {
   RUNS_INDEX,
   TASKS_INDEX,
   BUGS_INDEX,
+  IMAGES_INDEX,
+  SUITE_RUNS_INDEX,
   getOpenSearchConfig,
   createOpenSearchClient,
+  readAll,
   bugFilters,
   runFilters,
   taskFilters,
   timestampRange
 } = require('../../server/opensearch')
 const registerRoutes = require('../../server/index')
+const { EventEmitter } = require('node:events')
 
 function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
     headers: { 'Content-Type': 'application/json' }
   })
+}
+
+/** True for a build-metadata search by run invocation IDs. */
+function isImagesQuery(url, body) {
+  return url.endsWith(`/${IMAGES_INDEX}/_search`) && Boolean(body?.query?.terms?.['invocation_id.keyword'] || body?.query?.terms?.invocation_id)
+}
+
+/** Stub fetch for a server whose suite-run announcement index does not exist; every other request reaches the handler. */
+function stubFetchWithoutAnnouncements(handler) {
+  vi.stubGlobal('fetch', (url, options) => url.includes(`/${SUITE_RUNS_INDEX}/`)
+    ? Promise.resolve(jsonResponse({ error: { type: 'index_not_found_exception' } }, 404)) : handler(url, options))
+}
+
+/** Image aggregation fixtures contain the newest verified hit for each invocation. */
+function imageResponse(entries = []) {
+  return jsonResponse({ aggregations: { builds: { buckets: entries.map(([key, date, version]) => ({ key,
+    verified: { latest: { hits: { hits: date === undefined ? [] : [{ _source: { operator_image: { build_date: date } } }] } } },
+    latestImage: { hits: { hits: version === undefined ? [] : [{ _source: { operator_image: { version } } }] } }
+  })) } } })
 }
 
 function makeRouter() {
@@ -30,16 +55,23 @@ function makeRouter() {
 }
 
 function makeResponse() {
-  const response = {
+  const response = Object.assign(new EventEmitter(), {
     statusCode: 200,
     body: null,
     status(code) { response.statusCode = code; return response },
     json(body) { response.body = body; return response }
-  }
+  })
   return response
 }
 
-function register(secrets = {}) {
+function register(secrets = {}, imageMapping = 'text') {
+  const fetch = globalThis.fetch
+  vi.stubGlobal('fetch', vi.fn((url, options) => url.includes(`/${IMAGES_INDEX}/_field_caps?`)
+    ? Promise.resolve(jsonResponse({ fields: imageMapping === 'text'
+      ? { invocation_id: { text: { searchable: true, aggregatable: false } },
+        'invocation_id.keyword': { keyword: { searchable: true, aggregatable: true } } }
+      : { invocation_id: { [imageMapping]: { searchable: true, aggregatable: true } } } }))
+    : fetch(url, options)))
   const router = makeRouter()
   registerRoutes(router, { requireAuth: vi.fn(), secrets })
   return router.routes
@@ -47,10 +79,20 @@ function register(secrets = {}) {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
   delete process.env.WORKFLOW_VALIDATION_OPENSEARCH_URL
 })
 
 describe('OpenSearch runtime client', () => {
+  it('rejects a repeated search cursor instead of consuming the same page again', async () => {
+    const hits = Array.from({ length: 500 }, (_, id) => ({ _source: { id }, sort: [id] }))
+    const search = vi.fn().mockResolvedValue({ hits: { hits: [] } })
+      .mockResolvedValueOnce({ hits: { hits } }).mockResolvedValueOnce({ hits: { hits } })
+    await expect(readAll(search, RUNS_INDEX, { sort: ['id'] }, () => false)).rejects.toThrow(/repeated.*cursor/i)
+    expect(search).toHaveBeenCalledTimes(2)
+    expect(search.mock.calls[1][1].search_after).toEqual([499])
+  })
+
   it('uses runtime URL configuration and preserves the local POC default', () => {
     expect(getOpenSearchConfig({}, {})).toEqual({
       url: 'http://localhost:9200', httpProxy: '', httpsProxy: '', username: '', password: '', authenticated: false, authenticationValid: true
@@ -80,6 +122,14 @@ describe('OpenSearch runtime client', () => {
     expect(url).toBe(`https://search.example/${RUNS_INDEX}/_search`)
     expect(options.headers.Authorization).toBe(`Basic ${Buffer.from('reader:secret').toString('base64')}`)
     expect(JSON.stringify(options)).not.toContain('WORKFLOW_VALIDATION_OPENSEARCH_PASSWORD')
+  })
+
+  it('reads field capabilities with the same authenticated client', async () => {
+    const request = vi.fn().mockResolvedValue(jsonResponse({ fields: {} }))
+    const client = createOpenSearchClient({ url: 'https://search.example', username: 'reader', password: 'secret' }, request)
+    await client.fieldCaps(IMAGES_INDEX, ['invocation_id', 'invocation_id.keyword'])
+    expect(request.mock.calls[0][0]).toBe(`https://search.example/${IMAGES_INDEX}/_field_caps?fields=invocation_id,invocation_id.keyword`)
+    expect(request.mock.calls[0][1].headers.Authorization).toBe(`Basic ${Buffer.from('reader:secret').toString('base64')}`)
   })
 
   it('supports an unauthenticated local POC and rejects partial credentials', async () => {
@@ -130,6 +180,40 @@ describe('OpenSearch runtime client', () => {
 })
 
 describe('workflow-validation live schema routes', () => {
+  it('adds verified-empty ticket states only for the selected page when requested', async () => {
+    const searches = []
+    stubFetchWithoutAnnouncements(vi.fn((url, options) => {
+      const body = JSON.parse(options.body)
+      if (!isImagesQuery(url, body)) searches.push({ url, body })
+      if (body.aggs?.suite_runs) return Promise.resolve(jsonResponse({ aggregations: { suite_runs: { buckets: [{
+        key: { suite: 'release_gate', invocation: 'run-1' }, latest: { hits: { hits: [{ _source: { timestamp: '2026-11-01T00:00:00Z' } }] } }
+      }] } } }))
+      if (url.includes(`/${RUNS_INDEX}/`)) return Promise.resolve(jsonResponse({ hits: { hits: [{ _source: {
+        telemetry_suite: 'release_gate', invocation_id: 'run-1', workflow: 'workflow-a'
+      } }] } }))
+      return Promise.resolve(jsonResponse({ hits: { hits: [] } }))
+    }))
+    const response = makeResponse()
+    await register()['/test-suites'].at(-1)({ query: { pageSize: '20', includeBugs: 'false', includeBugTickets: 'true' } }, response)
+    expect(response.statusCode).toBe(200)
+    expect(response.body.rows[0]).toMatchObject({ suite: 'release_gate', invocationId: 'run-1', bugTickets: { status: 'empty' } })
+    expect(searches).toHaveLength(3)
+    expect(searches[2].body.query.bool.filter).toContainEqual({ terms: { run_id: ['run-1'] } })
+    expect(JSON.stringify(searches[2])).not.toContain('category')
+  })
+
+  it.each([
+    { includeBugTickets: 'true' },
+    { pageSize: '20', includeBugTickets: 'invalid' },
+  ])('rejects invalid bug ticket enrichment parameters before searches: %j', async query => {
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    const response = makeResponse()
+    await register()['/test-suites'].at(-1)({ query }, response)
+    expect(response.statusCode).toBe(400)
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
   it('uses canonical workflow identity and never maps run verdict to task status', () => {
     expect(JSON.stringify(runFilters({ workflow: 'wf-a', verdict: 'PASS' })))
       .toContain('"workflow":"wf-a"')
@@ -178,12 +262,88 @@ describe('workflow-validation live schema routes', () => {
     expect(activity).not.toContain('workaround')
   })
 
-  it('requires a Jira ID when listing product bugs', () => {
-    expect(bugFilters({ category: 'PRODUCT_BUG' }).bool.filter).toContainEqual({
-      exists: { field: 'bug_key' }
+  it('only filters RCA categories when explicitly requested', () => {
+    expect(bugFilters()).toEqual({ match_all: {} })
+    expect(bugFilters({ category: 'FEATURE_REQUEST' }).bool.filter).toEqual([{ term: { category: 'FEATURE_REQUEST' } }])
+    expect(bugFilters({ category: 'PRODUCT_BUG,UX_DEFECT' }).bool.filter).toEqual([
+      { terms: { category: ['PRODUCT_BUG', 'UX_DEFECT'] } }
+    ])
+  })
+
+  it('queries every Jira-linked category except hidden findings on the bugs route', async () => {
+    let query
+    vi.stubGlobal('fetch', vi.fn((_url, options) => {
+      query = JSON.parse(options.body).query
+      return Promise.resolve(jsonResponse({ hits: { hits: [], total: { value: 0 } }, aggregations: {} }))
+    }))
+    const response = makeResponse()
+    await register()['/bugs'].at(-1)({ query: {} }, response)
+
+    expect(response.statusCode).toBe(200)
+    expect(query.bool.filter).toContainEqual({ exists: { field: 'bug_key' } })
+    expect(query.bool.filter).toContainEqual({
+      bool: { must_not: [{ terms: { category: [
+        'ENVIRONMENT', 'CREDENTIAL_EXPOSURE', 'MISSING_PRECONDITION', 'AUTOMATION_BUG'
+      ] } }] }
     })
-    expect(bugFilters({ category: 'ENVIRONMENT' }).bool.filter)
-      .not.toContainEqual({ exists: { field: 'bug_key' } })
+    expect(JSON.stringify(query)).not.toContain('PRODUCT_BUG')
+    expect(JSON.stringify(query)).not.toContain('UX_DEFECT')
+  })
+
+  it('pages distinct Jira keys and returns the latest occurrence for each key', async () => {
+    const requests = []
+    vi.stubGlobal('fetch', vi.fn((_url, options) => {
+      const body = JSON.parse(options.body)
+      requests.push(body)
+      const nextPage = Boolean(body.aggs.issues.composite.after)
+      const key = nextPage ? 'RHOAIENG-2' : 'RHOAIENG-1'
+      return Promise.resolve(jsonResponse({
+        hits: { total: { value: 4 }, hits: [] },
+        aggregations: {
+          total: { value: 4 }, opened: { doc_count: 1 }, distinct_jira: { value: 2 },
+          issues: {
+            buckets: [{ key: { jiraKey: key }, doc_count: nextPage ? 1 : 3,
+              latest: { hits: { hits: [{ _id: nextPage ? 'second' : 'latest', _source: {
+                bug_key: key, category: nextPage ? 'FEATURE_REQUEST' : 'PRODUCT_BUG',
+                error_summary: nextPage ? 'Feature request' : 'Latest occurrence'
+              } }] } } }],
+            ...(nextPage ? {} : { after_key: { jiraKey: key } })
+          }
+        }
+      }))
+    }))
+    const routes = register()
+    const first = makeResponse()
+    await routes['/bugs'].at(-1)({ query: { distinct: 'true', size: '1' } }, first)
+    expect(first.body).toMatchObject({ total: 2, kpis: { total: 4, distinctJira: 2 },
+      bugs: [{ id: 'latest', bug_key: 'RHOAIENG-1', occurrenceCount: 3 }] })
+    expect(first.body.nextCursor).toBeTruthy()
+    expect(requests[0]).toMatchObject({ size: 0, aggs: { issues: { composite: { size: 1 } } } })
+    expect(requests[0].aggs.issues.aggs.latest.top_hits.sort).toEqual([
+      { timestamp: 'desc' }, { root_cause_id: 'asc' }
+    ])
+    expect(requests[0].query.bool.filter).toContainEqual({ exists: { field: 'bug_key' } })
+
+    const second = makeResponse()
+    await routes['/bugs'].at(-1)({ query: { distinct: 'true', size: '1', cursor: first.body.nextCursor } }, second)
+    expect(requests[1].aggs.issues.composite.after).toEqual({ jiraKey: 'RHOAIENG-1' })
+    expect(second.body).toMatchObject({ total: 2,
+      bugs: [{ id: 'second', bug_key: 'RHOAIENG-2', occurrenceCount: 1 }] })
+    expect(second.body.nextCursor).toBeNull()
+  })
+
+  it('keeps an unmatched test suite empty after applying issue visibility', async () => {
+    let rootCauseQuery
+    vi.stubGlobal('fetch', vi.fn((url, options) => {
+      const body = JSON.parse(options.body)
+      if (url.includes(`/${BUGS_INDEX}/`)) rootCauseQuery = body.query
+      return Promise.resolve(jsonResponse({ hits: { hits: [], total: { value: 0 } }, aggregations: {} }))
+    }))
+    const response = makeResponse()
+    await register()['/bugs'].at(-1)({ query: { testSuite: 'not-a-suite' } }, response)
+
+    expect(rootCauseQuery).toEqual({ match_none: {} })
+    expect(response.body.total).toBe(0)
   })
 
   it('applies the same inclusive date range to execution, task, and RCA queries', () => {
@@ -197,14 +357,17 @@ describe('workflow-validation live schema routes', () => {
     }
   })
 
-  it('links independent task documents by execution_id and RCAs by run_id plus workflow', async () => {
+  it('links tasks by execution_id and RCAs by invocation_id to run_id plus workflow', async () => {
     process.env.WORKFLOW_VALIDATION_OPENSEARCH_URL = 'https://search.example'
     const fetchMock = vi.fn((url, options) => {
       const body = JSON.parse(options.body)
       if (url.includes(`/${RUNS_INDEX}/`)) {
         return Promise.resolve(jsonResponse({ hits: { hits: [{
           _id: 'opaque-execution',
-          _source: { execution_id: 'opaque-execution', run_id: 'run-1', workflow: 'workflow-a' }
+          _source: {
+            execution_id: 'opaque-execution', invocation_id: 'invocation-1',
+            workflow: 'workflow-a'
+          }
         }] } }))
       }
       if (url.includes(`/${TASKS_INDEX}/`)) {
@@ -214,11 +377,14 @@ describe('workflow-validation live schema routes', () => {
         }] } }))
       }
       expect(url).toContain(`/${BUGS_INDEX}/`)
-      expect(JSON.stringify(body.query)).toContain('run-1')
+      expect(body.query.bool.filter).toContainEqual({ term: { run_id: 'invocation-1' } })
+      expect(JSON.stringify(body.query)).toContain('CREDENTIAL_EXPOSURE')
+      expect(JSON.stringify(body.query)).toContain('MISSING_PRECONDITION')
+      expect(JSON.stringify(body.query)).toContain('AUTOMATION_BUG')
       expect(JSON.stringify(body.query)).toContain('workflow-a')
       expect(JSON.stringify(body.query)).toContain('impacted_workflows')
       return Promise.resolve(jsonResponse({ hits: { hits: [{
-        _id: 'rca-1', _source: { root_cause_id: 'rca-1', run_id: 'run-1', workflow: 'workflow-a' }
+        _id: 'rca-1', _source: { root_cause_id: 'rca-1', run_id: 'invocation-1', workflow: 'workflow-a' }
       }] } }))
     })
     vi.stubGlobal('fetch', fetchMock)
@@ -240,11 +406,15 @@ describe('workflow-validation live schema routes', () => {
       if (url.includes(`/${RUNS_INDEX}/`)) {
         return Promise.resolve(jsonResponse({ hits: { hits: [{
           _id: 'storage-id',
-          _source: { execution_id: 'execution-1', run_id: 'run-1', workflow: 'workflow-a' }
+          _source: {
+            execution_id: 'execution-1', invocation_id: 'invocation-1',
+            workflow: 'workflow-a'
+          }
         }] } }))
       }
       expect(url).toContain(`/${BUGS_INDEX}/`)
-      expect(body.query.bool.filter).toContainEqual({ terms: { run_id: ['run-1'] } })
+      expect(body.query.bool.filter).toContainEqual({ terms: { run_id: ['invocation-1'] } })
+      expect(JSON.stringify(body.query)).toContain('ENVIRONMENT')
       expect(body.query.bool.should).toEqual([
         { term: { workflow: 'workflow-a' } },
         { term: { impacted_workflows: 'workflow-a' } }
@@ -252,7 +422,7 @@ describe('workflow-validation live schema routes', () => {
       expect(body.query.bool.minimum_should_match).toBe(1)
       return Promise.resolve(jsonResponse({ hits: { hits: [{
         _id: 'rca-1',
-        _source: { root_cause_id: 'rca-1', run_id: 'run-1', impacted_workflows: ['workflow-a'] }
+        _source: { root_cause_id: 'rca-1', run_id: 'invocation-1', impacted_workflows: ['workflow-a'] }
       }] } }))
     }))
     const routes = register()
@@ -271,10 +441,14 @@ describe('workflow-validation live schema routes', () => {
       const body = JSON.parse(options.body)
       if (url.includes(`/${RUNS_INDEX}/`)) {
         return Promise.resolve(jsonResponse({ hits: { hits: [{
-          _source: { execution_id: 'execution-1', run_id: 'run-1', workflow: 'workflow-a' }
+          _source: {
+            execution_id: 'execution-1', invocation_id: 'invocation-1',
+            workflow: 'workflow-a'
+          }
         }] } }))
       }
       expect(url).toContain(`/${BUGS_INDEX}/`)
+      expect(body.query.bool.filter).toContainEqual({ terms: { run_id: ['invocation-1'] } })
       const workflowCorrelation = body.query.bool.filter.find((filter) => filter.bool?.should)
       expect(workflowCorrelation.bool.should).toEqual([
         { terms: { workflow: ['workflow-a'] } },
@@ -287,6 +461,38 @@ describe('workflow-validation live schema routes', () => {
     const routes = register()
 
     await routes['/bugs'].at(-1)({ query: { verdict: 'FAIL' } }, makeResponse())
+  })
+
+  it('filters Jira by the linked execution version when findings store a shorter version', async () => {
+    const query = { version: '3.7.0-ea.1' }
+    const execution = { invocation_id: 'ea-run', workflow: 'workflow-a', execution_id: 'ea-execution', rhoai_version: query.version }
+    const finding = { run_id: 'ea-run', workflow: 'different-title', impacted_workflows: ['workflow-a'],
+      rhoai_version: '3.7', bug_key: 'RHAI-1' }
+    const requests = []
+    vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+      const body = JSON.parse(options.body)
+      requests.push(body.query)
+      const hits = url.includes(`/${RUNS_INDEX}/`) ? [{ _source: execution }] : [{ _source: finding, _id: 'finding' }]
+      return jsonResponse({ hits: { hits, total: { value: hits.length } } })
+    }))
+    const routes = register()
+    const issues = makeResponse()
+    await routes['/bugs'].at(-1)({ query }, issues)
+
+    expect(requests[0].bool.filter).toContainEqual({ term: { rhoai_version: query.version } })
+    expect(JSON.stringify(requests[1])).not.toContain('rhoai_version')
+    expect(requests[1].bool.filter).toContainEqual({ bool: { should: [{ bool: {
+      filter: [{ terms: { run_id: ['ea-run'] } }],
+      should: [{ term: { workflow: 'workflow-a' } }, { term: { impacted_workflows: 'workflow-a' } }],
+      minimum_should_match: 1
+    } }], minimum_should_match: 1 } })
+    expect(requests[2].bool.filter).toContainEqual({ term: { rhoai_version: query.version } })
+    expect(issues.body.bugs).toMatchObject([{ bug_key: 'RHAI-1', rhoai_version: '3.7', execution_id: 'ea-execution',
+      execution_rhoai_version: query.version }])
+
+    await routes['/bugs/open-priority'].at(-1)({ query }, makeResponse())
+    expect(JSON.stringify(requests[3])).not.toContain('rhoai_version')
+    expect(requests[4].bool.filter).toContainEqual({ bool: { filter: [{ term: { rhoai_version: query.version } }] } })
   })
 
   it('compares execution results for each test across two exact test runs', async () => {
@@ -308,7 +514,7 @@ describe('workflow-validation live schema routes', () => {
         failed: { doc_count: 4 - passed },
         latest: { hits: { hits: [{
           _id: `${version}-latest`,
-          _source: { execution_id: `${version}-latest`, run_id: `${version}-run`, workflow: 'shared-test', rhoai_version: version }
+          _source: { execution_id: `${version}-latest`, invocation_id: invocation, workflow: 'shared-test', rhoai_version: version }
         }] } }
       }] } } }))
     }))
@@ -350,7 +556,7 @@ describe('workflow-validation live schema routes', () => {
         duration: { value: 180 }, duration_count: { value: 3 },
         latest: { hits: { hits: [{ _source: {
           timestamp: '2026-09-15T10:00:00Z', rhoai_version: '3.6',
-          rhods_operator_digest: 'abcdef0123456789', run_id: 'run-1'
+          rhods_operator_digest: 'abcdef0123456789'
         } }] } }
       }] } } }))
     }))
@@ -363,6 +569,515 @@ describe('workflow-validation live schema routes', () => {
     })])
   })
 
+  it('adds only verified RHOAI build dates to paged rows', async () => {
+    const rows = [
+      { key: { suite: 'release_gate', invocation: 'run-verified' }, doc_count: 1,
+        latest: { hits: { hits: [{ _source: { timestamp: '2026-11-11T10:00:00Z', rhoai_version: '3.6' } }] } } },
+      { key: { suite: 'release_gate', invocation: 'run-unavailable' }, doc_count: 1,
+        latest: { hits: { hits: [{ _source: { timestamp: '2026-11-10T10:00:00Z', rhoai_version: '3.6' } }] } } },
+      { key: { suite: 'release_gate', invocation: 'run-no-doc' }, doc_count: 1,
+        latest: { hits: { hits: [{ _source: { timestamp: '2026-11-09T10:00:00Z', rhoai_version: '3.6' } }] } } }
+    ]
+    const requests = []
+    vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+      const body = JSON.parse(options.body)
+      if (isImagesQuery(url, body)) {
+        requests.push({ url, body })
+        return imageResponse([['run-verified', '2026-11-05T05:14:40Z', 'v3.7.0-ea.1'], ['run-unavailable']])
+      }
+      return jsonResponse({ aggregations: { suite_runs: { buckets: rows } } })
+    }))
+    const response = makeResponse()
+    await register()['/test-suites'].at(-1)({ query: { pageSize: '20', includeBugs: 'false' } }, response)
+    expect(response.body.rows.map(({ invocationId, rhoaiVersion, buildDate, buildDateStatus }) => ({ invocationId, rhoaiVersion, buildDate, buildDateStatus })))
+      .toEqual([
+        { invocationId: 'run-verified', rhoaiVersion: '3.7.0-ea.1', buildDate: '2026-11-05T05:14:40.000Z', buildDateStatus: 'verified' },
+        { invocationId: 'run-unavailable', rhoaiVersion: '3.6', buildDate: null, buildDateStatus: 'unavailable' },
+        { invocationId: 'run-no-doc', rhoaiVersion: '3.6', buildDate: null, buildDateStatus: null }
+      ])
+    expect(requests).toHaveLength(1)
+    expect(requests[0].url).toMatch(new RegExp(`/${IMAGES_INDEX}/_search$`))
+    expect(requests[0].body.query).toEqual({ terms: { 'invocation_id.keyword': ['run-verified', 'run-unavailable', 'run-no-doc'] } })
+    expect(requests[0].body.size).toBe(0)
+    expect(requests[0].body.aggs.builds).toEqual({
+      terms: { field: 'invocation_id.keyword', size: 500 },
+      aggs: {
+        verified: {
+          filter: { term: { 'operator_image.build_date_status': 'verified' } },
+          aggs: { latest: { top_hits: { size: 1,
+            sort: [{ 'operator_image.build_date': { order: 'desc', missing: '_last' } }],
+            _source: ['operator_image.build_date'] } } }
+        },
+        latestImage: {
+          top_hits: {
+            size: 1,
+            sort: [{ 'operator_image.observed_at': { order: 'desc' } }],
+            _source: ['operator_image.version']
+          }
+        }
+      }
+    })
+  })
+
+  it('uses the root invocation field when the image index maps it as keyword', async () => {
+    const queries = []
+    vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+      const body = JSON.parse(options.body)
+      if (isImagesQuery(url, body)) {
+        queries.push(body)
+        return imageResponse([['run-1', '2026-11-05T05:14:40Z']])
+      }
+      return jsonResponse({ aggregations: { suite_runs: { buckets: [
+        { key: { suite: 'release_gate', invocation: 'run-1' }, latest: { hits: { hits: [] } } }
+      ] } } })
+    }))
+    const response = makeResponse()
+    await register({}, 'keyword')['/test-suites'].at(-1)({ query: { pageSize: '20' } }, response)
+    expect(response.statusCode).toBe(200)
+    expect(response.body.rows[0].buildDate).toBe('2026-11-05T05:14:40.000Z')
+    expect(queries[0].query).toEqual({ terms: { invocation_id: ['run-1'] } })
+    expect(queries[0].aggs.builds.terms.field).toBe('invocation_id')
+  })
+
+  it.each([
+    ['v3.7.0-ea.1', '3.7.0-ea.1'],
+    ['3.7.0-ea.1', '3.7.0-ea.1'],
+    ['  v3.7.0-ea.1  ', '3.7.0-ea.1'],
+    ['', '3.4'],
+    ['   ', '3.4'],
+    [null, '3.4'],
+    [undefined, '3.4'],
+    [37, '3.4'],
+    ['v', '3.4']
+  ])('resolves image version %j without requiring a verified build date', async (version, expected) => {
+    vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+      const body = JSON.parse(options.body)
+      if (isImagesQuery(url, body)) return imageResponse([['run-1', undefined, version]])
+      return jsonResponse({ aggregations: { suite_runs: { buckets: [{
+        key: { suite: 'release_gate', invocation: 'run-1' }, doc_count: 1,
+        latest: { hits: { hits: [{ _source: { timestamp: '2026-11-11T10:00:00Z', rhoai_version: '3.4' } }] } }
+      }] } } })
+    }))
+    const response = makeResponse()
+    await register()['/test-suites'].at(-1)({ query: { pageSize: '20' } }, response)
+    expect(response.body.rows).toEqual([expect.objectContaining({
+      invocationId: 'run-1', rhoaiVersion: expected, buildDate: null, buildDateStatus: 'unavailable'
+    })])
+  })
+
+  it('filters and sorts recent runs using image versions while preserving legacy versions', async () => {
+    const rows = [
+      ['run-image', '3.4'], ['run-current', '3.6.0'], ['run-legacy', '3.5.0']
+    ].map(([invocation, version]) => ({
+      key: { suite: 'release_gate', invocation }, doc_count: 1,
+      latest: { hits: { hits: [{ _source: { timestamp: '2026-11-11T10:00:00Z', rhoai_version: version } }] } }
+    }))
+    vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+      const body = JSON.parse(options.body)
+      if (isImagesQuery(url, body)) return imageResponse([
+        ['run-image', undefined, 'v3.7.0-ea.1'], ['run-current', undefined, '3.6.0']
+      ])
+      return jsonResponse({ aggregations: { suite_runs: { buckets: rows } } })
+    }))
+    const routes = register()
+    const sorted = makeResponse()
+    await routes['/test-suites'].at(-1)({ query: { pageSize: '20', sortField: 'version', sortDir: 'asc' } }, sorted)
+    expect(sorted.body.rows.map(row => row.invocationId)).toEqual(['run-legacy', 'run-current', 'run-image'])
+    expect(sorted.body.options.versions).toContain('3.7.0-ea.1')
+    expect(sorted.body.options.versions).not.toContain('3.4')
+    const filtered = makeResponse()
+    await routes['/test-suites'].at(-1)({ query: { pageSize: '20', version: '3.7.0-ea.1' } }, filtered)
+    expect(filtered.body.rows.map(row => row.invocationId)).toEqual(['run-image'])
+  })
+
+  it('sorts the complete row set by RHOAI build date and keeps missing values last', async () => {
+    const rows = ['oldest', 'missing', 'newest'].map((name, index) => ({
+      key: { suite: 'release_gate', invocation: `run-${name}` }, doc_count: 1,
+      latest: { hits: { hits: [{ _source: { timestamp: new Date(Date.UTC(2026, 10, index + 1)).toISOString(), rhoai_version: '3.6' } }] } }
+    }))
+    vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+      const body = JSON.parse(options.body)
+      if (isImagesQuery(url, body)) {
+        return imageResponse([['run-oldest', '2026-07-03T09:28:12Z'], ['run-newest', '2026-11-05T05:14:40Z']])
+      }
+      return jsonResponse({ aggregations: { suite_runs: { buckets: rows } } })
+    }))
+    const routes = register()
+    const desc = makeResponse()
+    await routes['/test-suites'].at(-1)({ query: { pageSize: '3', includeBugs: 'false', sortField: 'buildDate', sortDir: 'desc' } }, desc)
+    expect(desc.body.rows.map(row => row.invocationId)).toEqual(['run-newest', 'run-oldest', 'run-missing'])
+    const asc = makeResponse()
+    await routes['/test-suites'].at(-1)({ query: { pageSize: '3', includeBugs: 'false', sortField: 'buildDate', sortDir: 'asc' } }, asc)
+    expect(asc.body.rows.map(row => row.invocationId)).toEqual(['run-oldest', 'run-newest', 'run-missing'])
+  })
+
+  it.each([10_001, 65_537])('bounds image queries for %i invocations before global sorting', async count => {
+    let imageQueries = 0
+    const last = `run-${count - 1}`
+    vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+      const body = JSON.parse(options.body)
+      if (isImagesQuery(url, body)) {
+        imageQueries++
+        expect(body.query.terms['invocation_id.keyword'].length).toBeLessThanOrEqual(500)
+        expect(body.size).toBe(0)
+        expect(body.aggs.builds.terms.size).toBe(500)
+        return imageResponse(body.query.terms['invocation_id.keyword'].includes(last) ? [[last, '2026-11-05T05:14:40Z']] : [])
+      }
+      const offset = Number(body.aggs.suite_runs.composite.after?.invocation || 0)
+      const end = Math.min(offset + 500, count)
+      return jsonResponse({ aggregations: { suite_runs: {
+        buckets: Array.from({ length: end - offset }, (_, index) => ({ key: { suite: 's', invocation: `run-${offset + index}` },
+          latest: { hits: { hits: [{ _source: { timestamp: '2026-11-11T00:00:00Z' } }] } } })),
+        ...(end < count ? { after_key: { suite: 's', invocation: String(end) } } : {})
+      } } })
+    }))
+    const response = makeResponse()
+    await register()['/test-suites'].at(-1)({ query: { pageSize: '1', sortField: 'buildDate' } }, response)
+    expect(response.statusCode).toBe(200)
+    expect(response.body.total).toBe(count)
+    expect(response.body.rows[0].invocationId).toBe(last)
+    expect(imageQueries).toBe(Math.ceil(count / 500))
+  })
+
+  it('uses grouped verified hits so duplicate documents cannot crowd out another invocation', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+      const body = JSON.parse(options.body)
+      if (isImagesQuery(url, body)) {
+        expect(body.aggs.builds.terms).toEqual({ field: 'invocation_id.keyword', size: 500 })
+        expect(body.aggs.builds.aggs.verified.filter).toEqual({ term: { 'operator_image.build_date_status': 'verified' } })
+        expect(body.aggs.builds.aggs.verified.aggs.latest.top_hits.sort)
+          .toEqual([{ 'operator_image.build_date': { order: 'desc', missing: '_last' } }])
+        return jsonResponse({ hits: { total: { value: 4 } }, aggregations: { builds: { buckets: [
+          { key: 'a', doc_count: 3, verified: { latest: { hits: { hits: [{ _id: 'b',
+            _source: { operator_image: { build_date: '2026-11-06T05:14:40Z' } } }] } } } },
+          { key: 'b', doc_count: 1, verified: { latest: { hits: { hits: [{ _id: 'a',
+            _source: { operator_image: { build_date: '2026-11-05T05:14:40Z' } } }] } } } }
+        ] } } })
+      }
+      return jsonResponse({ aggregations: { suite_runs: { buckets: ['a', 'b'].map(invocation => ({
+        key: { suite: 's', invocation }, latest: { hits: { hits: [] } }
+      })) } } })
+    }))
+    const response = makeResponse()
+    await register()['/test-suites'].at(-1)({ query: { pageSize: '20', sortField: 'buildDate' } }, response)
+    expect(response.body.rows.map(row => [row.invocationId, row.buildDate])).toEqual([
+      ['a', '2026-11-06T05:14:40.000Z'], ['b', '2026-11-05T05:14:40.000Z']
+    ])
+  })
+
+  it.each([
+    ['2026-02-30T05:14:40Z', null], ['2026-11-05T05:14:40', null], ['not-a-date', null],
+    ['2026-11-05', null], ['2026-11-05T24:00:00Z', null], [undefined, null],
+    ['2024-02-29T23:30:00-02:00', '2024-03-01T01:30:00.000Z'],
+    ['2026-11-05T07:14:40.123456+02:00', '2026-11-05T05:14:40.123Z']
+  ])('validates build calendar dates and explicit timezones: %s', async (date, expected) => {
+    vi.stubGlobal('fetch', vi.fn(async (url, options) => isImagesQuery(url, JSON.parse(options.body))
+      ? imageResponse([['run', date]]) : jsonResponse({ aggregations: { suite_runs: { buckets: [
+        { key: { suite: 's', invocation: 'run' }, latest: { hits: { hits: [] } } }
+      ] } } })))
+    const response = makeResponse()
+    await register()['/test-suites'].at(-1)({ query: { pageSize: '20' } }, response)
+    expect(response.body.rows[0]).toMatchObject({ buildDate: expected, buildDateStatus: expected ? 'verified' : 'unavailable' })
+  })
+
+  it('caches build metadata with run groups until refresh or expiry, preserving next-page membership', async () => {
+    let now = 1000, scans = 0, images = 0
+    vi.spyOn(Date, 'now').mockImplementation(() => now)
+    stubFetchWithoutAnnouncements(vi.fn(async (url, options) => {
+      if (isImagesQuery(url, JSON.parse(options.body))) {
+        images++
+        return imageResponse([['a', '2026-11-05T00:00:00Z'], ['b', ...(images > 1 ? ['2026-11-06T00:00:00Z'] : [])]])
+      }
+      scans++
+      return jsonResponse({ aggregations: { suite_runs: { buckets: ['a', 'b'].map(invocation => ({
+        key: { suite: 's', invocation }, latest: { hits: { hits: [] } }
+      })) } } })
+    }))
+    const route = register()['/test-suites'].at(-1), first = makeResponse(), next = makeResponse()
+    const query = { pageSize: '1', sortField: 'buildDate' }
+    await route({ query }, first)
+    await route({ query: { ...query, cursor: first.body.nextCursor } }, next)
+    expect(next.body.rows[0]).toMatchObject({ invocationId: 'b', buildDate: null })
+    expect([scans, images]).toEqual([1, 1])
+    const refreshed = makeResponse()
+    await route({ query: { ...query, refresh: 'true' } }, refreshed)
+    expect(refreshed.body.rows[0].invocationId).toBe('b')
+    expect([scans, images]).toEqual([2, 2])
+    now += 10_001
+    await route({ query }, makeResponse())
+    expect([scans, images]).toEqual([3, 3])
+  })
+
+  it('returns a restart response when an image version changes after cache expiry', async () => {
+    let now = 1000, imageVersion = null
+    vi.spyOn(Date, 'now').mockImplementation(() => now)
+    vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+      if (isImagesQuery(url, JSON.parse(options.body))) return imageResponse(
+        imageVersion ? [['b', undefined, imageVersion]] : [])
+      return jsonResponse({ aggregations: { suite_runs: { buckets: [['a', '3.5.0'], ['b', '3.6.0']].map(([invocation, rhoai_version]) => ({
+        key: { suite: 's', invocation }, latest: { hits: { hits: [{ _source: { rhoai_version } }] } }
+      })) } } })
+    }))
+    const route = register()['/test-suites'].at(-1), first = makeResponse(), cached = makeResponse()
+    const query = { pageSize: '1', sortField: 'version', sortDir: 'asc' }
+    await route({ query }, first)
+    imageVersion = 'v3.4.0'
+    const next = { ...query, cursor: first.body.nextCursor }
+    await route({ query: next }, cached)
+    expect(cached.body.rows[0].invocationId).toBe('b')
+    now += 10_001
+    const stale = makeResponse()
+    await route({ query: next }, stale)
+    expect(stale.statusCode).toBe(409)
+    expect(stale.body).toMatchObject({ code: 'STALE_CURSOR', error: expect.stringContaining('first page') })
+    const restarted = makeResponse()
+    await route({ query }, restarted)
+    expect(restarted.body.rows[0]).toMatchObject({ invocationId: 'b', rhoaiVersion: '3.4.0' })
+  })
+
+  it('stops image batches after disconnect and does not cache incomplete enrichment', async () => {
+    const response = makeResponse()
+    let images = 0, scans = 0
+    stubFetchWithoutAnnouncements(vi.fn(async (url, options) => {
+      if (isImagesQuery(url, JSON.parse(options.body))) {
+        if (++images === 1) response.emit('close')
+        return imageResponse()
+      }
+      scans++
+      return jsonResponse({ aggregations: { suite_runs: { buckets: Array.from({ length: 501 }, (_, index) => ({
+        key: { suite: 's', invocation: `run-${index}` }, latest: { hits: { hits: [] } }
+      })) } } })
+    }))
+    const route = register()['/test-suites'].at(-1)
+    await route({ query: { pageSize: '20', includeBugTickets: 'true' } }, response)
+    expect(images).toBe(1)
+    expect(response.body).toBeNull()
+    expect(response.listenerCount('close')).toBe(0)
+    await route({ query: { pageSize: '20' } }, makeResponse())
+    expect([scans, images]).toEqual([2, 3])
+  })
+
+  it('does not cache a failed image lookup', async () => {
+    let images = 0, scans = 0
+    stubFetchWithoutAnnouncements(vi.fn(async (url, options) => {
+      if (isImagesQuery(url, JSON.parse(options.body))) {
+        if (++images === 1) throw new Error('image lookup failed')
+        return imageResponse()
+      }
+      scans++
+      return jsonResponse({ aggregations: { suite_runs: { buckets: [
+        { key: { suite: 's', invocation: 'run' }, latest: { hits: { hits: [] } } }
+      ] } } })
+    }))
+    const route = register()['/test-suites'].at(-1), failed = makeResponse(), retry = makeResponse()
+    await route({ query: { pageSize: '20' } }, failed)
+    expect(failed.statusCode).toBe(503)
+    await route({ query: { pageSize: '20' } }, retry)
+    expect(retry.statusCode).toBe(200)
+    expect([scans, images]).toEqual([2, 2])
+  })
+
+  it('keeps newer enriched metadata cached when an older image query finishes later', async () => {
+    const pending = []
+    vi.stubGlobal('fetch', vi.fn(async (url, options) => isImagesQuery(url, JSON.parse(options.body))
+      ? new Promise(resolve => pending.push(resolve))
+      : jsonResponse({ aggregations: { suite_runs: { buckets: [
+        { key: { suite: 's', invocation: 'run' }, latest: { hits: { hits: [] } } }
+      ] } } })))
+    const route = register()['/test-suites'].at(-1)
+    const older = route({ query: { pageSize: '20' } }, makeResponse())
+    await vi.waitFor(() => expect(pending).toHaveLength(1))
+    const newer = route({ query: { pageSize: '20', refresh: 'true' } }, makeResponse())
+    await vi.waitFor(() => expect(pending).toHaveLength(2))
+    pending[1](imageResponse([['run', '2026-11-06T00:00:00Z']]))
+    await newer
+    pending[0](imageResponse([['run', '2026-11-05T00:00:00Z']]))
+    await older
+    const cached = makeResponse()
+    await route({ query: { pageSize: '20' } }, cached)
+    expect(cached.body.rows[0].buildDate).toBe('2026-11-06T00:00:00.000Z')
+    expect(pending).toHaveLength(2)
+  })
+
+  it('paginates and filters complete run groups across composite pages without loading bugs', async () => {
+    const all = Array.from({ length: 45 }, (_, index) => ({
+      key: { suite: 'release_gate', invocation: `run-${index}` }, doc_count: 2,
+      latest: { hits: { hits: [{ _source: { timestamp: new Date(Date.UTC(2026, 0, index + 1)).toISOString(), rhoai_version: index === 0 ? '3.0' : '3.6' } }] } }
+    }))
+    const requests = []
+    stubFetchWithoutAnnouncements(vi.fn(async (url, options) => {
+      const body = JSON.parse(options.body)
+      if (isImagesQuery(url, body)) {
+        return imageResponse(body.query.terms['invocation_id.keyword'].map(id => [id, '2026-11-05T05:14:40Z']))
+      }
+      requests.push(body)
+      return jsonResponse({ aggregations: { suite_runs: body.aggs.suite_runs.composite.after
+        ? { buckets: all.slice(25) }
+        : { buckets: all.slice(0, 25), after_key: { suite: 'release_gate', invocation: 'run-24' } } } })
+    }))
+    const route = register()['/test-suites'].at(-1)
+    const first = makeResponse()
+    await route({ query: { pageSize: '20', includeBugs: 'false' } }, first)
+    expect(first.body).toMatchObject({ total: 45, start: 1, end: 20, previousCursor: null })
+    expect(first.body.rows[0].invocationId).toBe('run-44')
+    const next = makeResponse()
+    await route({ query: { pageSize: '20', includeBugs: 'false', cursor: first.body.nextCursor } }, next)
+    expect(next.body).toMatchObject({ start: 21, end: 40 })
+    const old = makeResponse()
+    await route({ query: { pageSize: '20', version: '3.0', includeBugs: 'false' } }, old)
+    expect(old.body.rows.map(row => row.invocationId)).toEqual(['run-0'])
+    expect(requests).toHaveLength(2) // Page and filter changes reuse the complete metadata snapshot.
+    expect(requests.every(body => Object.keys(body.aggs.suite_runs.aggs).join() === 'latest')).toBe(true)
+    expect(requests.at(-1).query.bool.filter).not.toContainEqual({ term: { rhoai_version: '3.0' } })
+  })
+
+  it('expires metadata after 10 seconds, bypasses it on refresh, and isolates connections', async () => {
+    let now = 1000
+    vi.spyOn(Date, 'now').mockImplementation(() => now)
+    const fetch = vi.fn().mockImplementation(async () => jsonResponse({ aggregations: { suite_runs: { buckets: [] } } }))
+    vi.stubGlobal('fetch', fetch)
+    const route = register()['/test-suites'].at(-1)
+    const read = query => route({ query: { pageSize: '20', ...query } }, makeResponse())
+    await read({})
+    await read({ version: '3.6' })
+    expect(fetch).toHaveBeenCalledTimes(2)
+    await read({ refresh: 'true' })
+    expect(fetch).toHaveBeenCalledTimes(4)
+    now += 10_001
+    await read({})
+    expect(fetch).toHaveBeenCalledTimes(6)
+    process.env.WORKFLOW_VALIDATION_OPENSEARCH_URL = 'https://changed.example'
+    await read({})
+    expect(fetch).toHaveBeenCalledTimes(8)
+    expect(fetch.mock.lastCall[0]).toMatch(/^https:\/\/changed.example\//)
+    await route({ query: { includeBugs: 'false' } }, makeResponse())
+    await route({ query: { includeBugs: 'false' } }, makeResponse())
+    expect(fetch).toHaveBeenCalledTimes(10) // Legacy callers remain uncached.
+  })
+
+  it('keeps newer refresh results cached when an older scan finishes later', async () => {
+    const pending = []
+    const fetch = vi.fn((url, options) => isImagesQuery(url, JSON.parse(options.body))
+      ? Promise.resolve(jsonResponse({ hits: { hits: [] } }))
+      : new Promise(resolve => pending.push(resolve)))
+    stubFetchWithoutAnnouncements(fetch)
+    const route = register()['/test-suites'].at(-1)
+    const older = route({ query: { pageSize: '20' } }, makeResponse())
+    await vi.waitFor(() => expect(pending).toHaveLength(1))
+    const refreshed = makeResponse()
+    const newer = route({ query: { pageSize: '20', refresh: 'true' } }, refreshed)
+    await vi.waitFor(() => expect(pending).toHaveLength(2))
+    pending[1](jsonResponse({ aggregations: { suite_runs: { buckets: [{
+      key: { suite: 'release_gate', invocation: 'new-run' },
+      latest: { hits: { hits: [{ _source: { timestamp: '2026-01-01T00:00:00Z' } }] } }
+    }] } } }))
+    await newer
+    expect(refreshed.body.rows[0].invocationId).toBe('new-run')
+    pending[0](jsonResponse({ aggregations: { suite_runs: { buckets: [] } } }))
+    await older
+    const cached = makeResponse()
+    await route({ query: { pageSize: '20' } }, cached)
+    expect(cached.body.rows[0].invocationId).toBe('new-run')
+    expect(fetch.mock.calls.filter(([url, options]) => !isImagesQuery(url, JSON.parse(options.body)))).toHaveLength(2)
+  })
+
+  it('stops a disconnected composite scan and never caches its partial rows', async () => {
+    const response = makeResponse()
+    const fetch = vi.fn().mockImplementationOnce(async () => {
+      response.emit('close')
+      return jsonResponse({ aggregations: { suite_runs: { buckets: [], after_key: { suite: 's', invocation: 'i' } } } })
+    }).mockImplementation(async () => jsonResponse({ aggregations: { suite_runs: { buckets: [] } } }))
+    vi.stubGlobal('fetch', fetch)
+    const route = register()['/test-suites'].at(-1)
+    await route({ query: { pageSize: '20' } }, response)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(response.body).toBeNull()
+    expect(response.listenerCount('close')).toBe(0)
+    const connected = makeResponse()
+    await route({ query: { pageSize: '20' } }, connected)
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(connected.body.total).toBe(0)
+  })
+
+  it('does not start a search after an early disconnect or cache a failed search', async () => {
+    const fetch = vi.fn().mockRejectedValueOnce(new Error('network failed'))
+      .mockImplementation(async () => jsonResponse({ aggregations: { suite_runs: { buckets: [] } } }))
+    vi.stubGlobal('fetch', fetch)
+    const route = register()['/test-suites'].at(-1)
+    const closed = makeResponse()
+    const pending = route({ query: { pageSize: '20' } }, closed)
+    closed.emit('close')
+    await pending
+    expect(fetch).not.toHaveBeenCalled()
+    const failed = makeResponse()
+    await route({ query: { pageSize: '20' } }, failed)
+    expect(failed.statusCode).toBe(503)
+    const retry = makeResponse()
+    await route({ query: { pageSize: '20' } }, retry)
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(retry.body.total).toBe(0)
+  })
+
+  it('rejects invalid recent-run pagination before querying OpenSearch', async () => {
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    const response = makeResponse()
+    await register()['/test-suites'].at(-1)({ query: { pageSize: '20', sortDir: 'wrong' } }, response)
+    expect(response.statusCode).toBe(400)
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('selects the newest 20 run groups across all composite pages without loading bugs', async () => {
+    const buckets = Array.from({ length: 25 }, (_, i) => ({
+      key: { suite: i % 2 ? 'release_gate' : 'exploratory_specs', invocation: `run-${i}` },
+      doc_count: 1,
+      latest: { hits: { hits: [{ _source: { timestamp: new Date(Date.UTC(2026, 0, i + 1)).toISOString(), rhoai_version: '3.6' } }] } }
+    }))
+    const request = vi.fn((url, options) => {
+      expect(url).toContain(`/${RUNS_INDEX}/`)
+      const body = JSON.parse(options.body)
+      expect(body.query.bool.filter).toEqual([
+        { exists: { field: 'telemetry_suite' } }, { exists: { field: 'invocation_id' } }
+      ])
+      const after = body.aggs.suite_runs.composite.after
+      return Promise.resolve(jsonResponse({ aggregations: { suite_runs: after
+        ? { buckets: buckets.slice(15) }
+        : { buckets: buckets.slice(0, 15), after_key: { suite: 'release_gate', invocation: 'run-14' } }
+      } }))
+    })
+    vi.stubGlobal('fetch', request)
+    const response = makeResponse()
+    await register()['/test-suites'].at(-1)({ query: { limit: '20', includeBugs: 'false' } }, response)
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(response.body.rows.map(row => row.invocationId)).toEqual(Array.from({ length: 20 }, (_, i) => `run-${24 - i}`))
+    expect(response.body.rows.every(row => Object.keys(row).sort().join(',') === 'invocationId,rhoaiVersion,suite,timestamp')).toBe(true)
+  })
+
+  it('keeps missing metadata and orders tied or missing timestamps consistently', async () => {
+    const sources = [
+      ['z', '2026-01-01T12:00:00Z'], ['a', '2026-01-01T10:00:00-02:00'], ['missing', null], ['invalid', 'not-a-date']
+    ]
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ aggregations: { suite_runs: {
+      buckets: sources.map(([invocation, timestamp]) => ({
+        key: { suite: 'suite', invocation }, doc_count: 1,
+        latest: { hits: { hits: [{ _source: { timestamp } }] } }
+      }))
+    } } })))
+    const response = makeResponse()
+    await register()['/test-suites'].at(-1)({ query: { limit: '20', includeBugs: 'false' } }, response)
+    expect(response.body.rows.map(row => row.invocationId)).toEqual(['a', 'z', 'invalid', 'missing'])
+    expect(response.body.rows.every(row => row.rhoaiVersion === null)).toBe(true)
+  })
+
+  it.each(['0', '-1', '201', '1.5', '20junk', ''])('rejects invalid run limit %j before querying OpenSearch', async (limit) => {
+    const request = vi.fn()
+    vi.stubGlobal('fetch', request)
+    const response = makeResponse()
+    await register()['/test-suites'].at(-1)({ query: { limit } }, response)
+    expect(response.statusCode).toBe(400)
+    expect(request).not.toHaveBeenCalled()
+  })
+
   it('returns exact tests for one test run', async () => {
     vi.stubGlobal('fetch', vi.fn((url, options) => {
       const body = JSON.parse(options.body)
@@ -371,7 +1086,8 @@ describe('workflow-validation live schema routes', () => {
       expect(body.query.bool.filter).toContainEqual({ term: { invocation_id: 'invocation-1' } })
       return Promise.resolve(jsonResponse({ hits: { hits: [{
         _id: 'execution-1', _source: {
-          execution_id: 'execution-1', run_id: 'run-1', workflow: 'test-a', verdict: 'PASS',
+          execution_id: 'execution-1', invocation_id: 'invocation-1',
+          workflow: 'test-a', verdict: 'PASS',
           timestamp: '2026-09-15T10:00:00Z', rhoai_version: '3.6', rhods_operator_digest: 'abcdef0123456789'
         }
       }] } }))
@@ -384,26 +1100,32 @@ describe('workflow-validation live schema routes', () => {
   })
 
   it('returns every test and separates new from known product bugs for a test run', async () => {
+    const rootCauseQueries = []
     vi.stubGlobal('fetch', vi.fn((url, options) => {
       const body = JSON.parse(options.body)
       if (url.includes(`/${RUNS_INDEX}/`) && body._source?.includes('execution_id')) {
         const dashboardShape = body._source.includes('tasks_passed')
         return Promise.resolve(jsonResponse({ hits: { hits: dashboardShape ? [{
-          _id: 'execution-a', _source: { execution_id: 'execution-a', run_id: 'run-1', workflow: 'test-a', verdict: 'PASS' }, sort: ['2026-09-16', 'execution-a']
+          _id: 'execution-a', _source: { execution_id: 'execution-a', invocation_id: 'invocation-1', workflow: 'test-a', verdict: 'PASS' }, sort: ['2026-09-16', 'execution-a']
         }, {
-          _id: 'execution-b', _source: { execution_id: 'execution-b', run_id: 'run-1', workflow: 'test-b', verdict: 'FAIL' }, sort: ['2026-09-16', 'execution-b']
+          _id: 'execution-b', _source: { execution_id: 'execution-b', invocation_id: 'invocation-1', workflow: 'test-b', verdict: 'FAIL' }, sort: ['2026-09-16', 'execution-b']
         }] : [{
-          _source: { execution_id: 'execution-a', run_id: 'run-1', workflow: 'test-a' }, sort: ['2026-09-16', 'execution-a']
+          _source: { execution_id: 'execution-a', invocation_id: 'invocation-1', workflow: 'test-a' }, sort: ['2026-09-16', 'execution-a']
         }, {
-          _source: { execution_id: 'execution-b', run_id: 'run-1', workflow: 'test-b' }, sort: ['2026-09-16', 'execution-b']
+          _source: { execution_id: 'execution-b', invocation_id: 'invocation-1', workflow: 'test-b' }, sort: ['2026-09-16', 'execution-b']
         }] } }))
       }
       if (url.includes(`/${RUNS_INDEX}/`)) return Promise.resolve(jsonResponse({ aggregations: {} }))
+      if (url.includes(`/${BUGS_INDEX}/`)) rootCauseQueries.push(body.query)
       if (body.size === 0) return Promise.resolve(jsonResponse({ aggregations: {} }))
       return Promise.resolve(jsonResponse({ hits: { hits: [{
-        _id: 'new-bug', _source: { root_cause_id: 'new-bug', run_id: 'run-1', workflow: 'test-a', category: 'PRODUCT_BUG', opened: true, bug_key: 'RHOAIENG-1' }, sort: ['2026-09-16', 'new-bug']
+        _id: 'new-bug', _source: { root_cause_id: 'new-bug', run_id: 'invocation-1', workflow: 'test-a', category: 'PRODUCT_BUG', opened: true, bug_key: 'RHOAIENG-1' }, sort: ['2026-09-16', 'new-bug']
       }, {
-        _id: 'known-bug', _source: { root_cause_id: 'known-bug', run_id: 'run-1', workflow: 'test-b', category: 'PRODUCT_BUG', opened: false, action: 'EXISTING', bug_key: 'RHOAIENG-2' }, sort: ['2026-09-16', 'known-bug']
+        _id: 'known-bug', _source: { root_cause_id: 'known-bug', run_id: 'invocation-1', workflow: 'test-b', category: 'PRODUCT_BUG', opened: false, action: 'EXISTING', bug_key: 'RHOAIENG-2' }, sort: ['2026-09-16', 'known-bug']
+      }, {
+        _id: 'ux-defect', _source: { root_cause_id: 'ux-defect', run_id: 'invocation-1', workflow: 'test-a', category: 'UX_DEFECT', opened: true, action: 'FILED', bug_key: 'RHOAIENG-3' }, sort: ['2026-09-16', 'ux-defect']
+      }, {
+        _id: 'rfe', _source: { root_cause_id: 'rfe', run_id: 'invocation-1', workflow: 'test-a', category: 'FEATURE_REQUEST', opened: true, action: 'FILED', bug_key: 'RHAIRFE-123' }, sort: ['2026-09-16', 'rfe']
       }] } }))
     }))
     const routes = register()
@@ -413,11 +1135,29 @@ describe('workflow-validation live schema routes', () => {
     } }, response)
 
     expect(response.body.tests).toHaveLength(2)
-    expect(response.body.tests[0].productBugs).toEqual([expect.objectContaining({ bug_key: 'RHOAIENG-1' })])
-    expect(response.body.newProductBugs).toEqual([expect.objectContaining({ bug_key: 'RHOAIENG-1' })])
+    expect(response.body.tests[0].productBugs).toEqual(expect.arrayContaining([
+      expect.objectContaining({ bug_key: 'RHOAIENG-1', category: 'PRODUCT_BUG' }),
+      expect.objectContaining({ bug_key: 'RHOAIENG-3', category: 'UX_DEFECT' }),
+      expect.objectContaining({ bug_key: 'RHAIRFE-123', category: 'FEATURE_REQUEST' })
+    ]))
+    expect(response.body.newProductBugs).toEqual(expect.arrayContaining([
+      expect.objectContaining({ bug_key: 'RHOAIENG-1', category: 'PRODUCT_BUG' }),
+      expect.objectContaining({ bug_key: 'RHOAIENG-3', category: 'UX_DEFECT' }),
+      expect.objectContaining({ bug_key: 'RHAIRFE-123', category: 'FEATURE_REQUEST' })
+    ]))
     expect(response.body.knownProductBugs).toEqual([expect.objectContaining({ bug_key: 'RHOAIENG-2' })])
     expect(response.body).not.toHaveProperty('failedTests')
     expect(response.body).not.toHaveProperty('recentTests')
+    expect(rootCauseQueries.length).toBeGreaterThan(0)
+    expect(rootCauseQueries.every((query) => !JSON.stringify(query).includes('telemetry_suite'))).toBe(true)
+    expect(rootCauseQueries.some((query) => JSON.stringify(query).includes('invocation-1'))).toBe(true)
+    expect(rootCauseQueries.some((query) => JSON.stringify(query).includes('ENVIRONMENT'))).toBe(true)
+    expect(rootCauseQueries.some((query) => JSON.stringify(query).includes('CREDENTIAL_EXPOSURE'))).toBe(true)
+    expect(rootCauseQueries.some((query) => JSON.stringify(query).includes('MISSING_PRECONDITION'))).toBe(true)
+    expect(rootCauseQueries.some((query) => JSON.stringify(query).includes('AUTOMATION_BUG'))).toBe(true)
+    expect(rootCauseQueries.every((query) => !JSON.stringify(query).includes('PRODUCT_BUG'))).toBe(true)
+    expect(rootCauseQueries.every((query) => !JSON.stringify(query).includes('UX_DEFECT'))).toBe(true)
+    expect(rootCauseQueries.every((query) => JSON.stringify(query).includes('bug_key'))).toBe(true)
   })
 
   it('requires charts to be scoped to one concrete test run', async () => {
@@ -428,7 +1168,7 @@ describe('workflow-validation live schema routes', () => {
     expect(response.body.error).toMatch(/test suite and test run/i)
   })
 
-  it('deduplicates infrastructure cost by run_id and contains no legacy path-derived fields', async () => {
+  it('deduplicates infrastructure cost by invocation_id with a legacy run_id fallback', async () => {
     const bodies = []
     vi.stubGlobal('fetch', vi.fn((url, options) => {
       bodies.push(JSON.parse(options.body))
@@ -439,10 +1179,14 @@ describe('workflow-validation live schema routes', () => {
 
     await routes['/overview'].at(-1)({ query: {} }, response)
 
-    const infraQuery = bodies.find((body) => body.aggs?.runs?.composite)
-    expect(infraQuery.aggs.runs.composite.sources)
-      .toEqual([{ runId: { terms: { field: 'run_id' } } }])
-    expect(infraQuery.aggs.runs.aggs.infraCost.max.field).toBe('infra_cost_usd')
+    const infraQueries = bodies.filter((body) => body.aggs?.runs?.composite)
+    expect(infraQueries).toHaveLength(2)
+    expect(infraQueries[0].aggs.runs.composite.sources)
+      .toEqual([{ correlationId: { terms: { field: 'invocation_id' } } }])
+    expect(infraQueries[1].aggs.runs.composite.sources)
+      .toEqual([{ correlationId: { terms: { field: 'run_id' } } }])
+    expect(JSON.stringify(infraQueries[1].query)).toContain('must_not')
+    expect(infraQueries.every((body) => body.aggs.runs.aggs.infraCost.max.field === 'infra_cost_usd')).toBe(true)
     expect(JSON.stringify(bodies)).not.toMatch(/run_key|test_name|spec_path|artifact_dir|playwright_project/)
   })
 

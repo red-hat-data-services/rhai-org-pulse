@@ -17,25 +17,14 @@ var SEVERITY_RANK = {
 var FPDOR_SEVERITY_BY_NAME = {
   // Critical
   Components: 'critical',
-  'Child epics': 'critical',
   'Target Version': 'critical',
-  'Delivery Owner': 'critical',
+  'Assignee': 'critical',
   // High
   'Release Type': 'high',
-  Priority: 'high',
-  'RICE': 'high',
-  'Docs impact': 'high',
+  'Product Documentation Required': 'high',
   // Medium
-  'Cross-team deps': 'medium',
   PM: 'medium',
-  'Feature human sign-off': 'medium',
-  'Requirements clarity': 'medium',
-  'Acceptance criteria': 'medium',
-  'Risks & assumptions': 'medium',
-  'Architectural alignment': 'medium',
-  // Soft
-  UXD: 'soft',
-  'Source RFE / AI SDLC': 'soft'
+  'Feature Human Signoff': 'medium'
 }
 
 function fpdorItemSeverity(name) {
