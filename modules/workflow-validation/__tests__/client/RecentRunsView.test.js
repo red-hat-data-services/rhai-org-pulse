@@ -73,7 +73,8 @@ describe('Recent Runs', () => {
     await flushPromises()
     const cell = wrapper.get('tbody tr').findAll('td')[2]
     expect(cell.get('time').text()).toBe('5 Nov 2026, 23:14:40')
-    expect(cell.text()).toBe(wrapper.get('tbody tr').findAll('td')[3].text())
+    expect(cell.get('time').text()).toBe(wrapper.get('tbody tr').findAll('td')[3].text())
+    expect(cell.text()).toContain('FBC not recorded')
     expect(cell.find('br').exists()).toBe(false)
     expect(cell.text()).not.toContain('UTC')
     expect(cell.get('time').attributes('datetime')).toBe('2026-11-06T01:14:40+02:00')
@@ -89,7 +90,8 @@ describe('Recent Runs', () => {
     wrapper = mount(RecentRunsView)
     await flushPromises()
     const cell = wrapper.get('tbody tr').findAll('td')[2]
-    expect(cell.text()).toBe('unavailable')
+    expect(cell.text()).toContain('unavailable')
+    expect(cell.text()).toContain('FBC not recorded')
     expect(cell.find('time').exists()).toBe(false)
   })
 

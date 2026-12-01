@@ -163,8 +163,8 @@ module.exports = function createRecentRuns({ parseVersion, normalizeVersion, nor
       ...(versionsHash ? { versionsHash } : {}),
       anchor: [sortField === 'suite' ? null : sortValue(row, sortField), hash(row.suite), hash(row.invocationId)] })).toString('base64url');
     return { rows: page.map(row => {
-      const { suite, invocationId, timestamp, rhoaiVersion, buildDate = null, buildDateStatus = null } = row;
-      return { suite, invocationId, timestamp, rhoaiVersion, buildDate, buildDateStatus,
+      const { suite, invocationId, timestamp, rhoaiVersion, buildDate = null, buildDateStatus = null, fbcFragment = null } = row;
+      return { suite, invocationId, timestamp, rhoaiVersion, buildDate, buildDateStatus, fbcFragment,
         ...(row.hasExecutions === false ? { hasExecutions: false, announcedAt: row.announcedAt } : {}),
         ...(request.includeSummary ? Object.fromEntries(['workflows', 'tasks', 'passed', 'failed', 'skipped', 'bugs'].map(key => [key, row[key] ?? null])) : {}),
         ...(request.includeSummary ? { hasBugs: row.hasBugs ?? (row.bugs == null ? null : row.bugs > 0) } : {}),

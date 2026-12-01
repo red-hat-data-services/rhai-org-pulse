@@ -310,6 +310,36 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     }))).toEqual([1, 1, 1, 1])
   })
 
+  test('shows FBC states in the build cell and supports keyboard inspection and copy', async ({ page, context }) => {
+    const digest = 'sha256:' + 'a'.repeat(64)
+    const reference = 'quay.io/rhoai/rhoai-fbc-fragment:rhoai-3.7-ea.1@' + digest
+    const row = { ...summaryRows[0], suite: 'release_gate' }
+    await mockRecentData(page, [
+      { ...row, invocationId: 'fbc-observed', fbcFragment: { status: 'observed', reference, digest } },
+      { ...row, invocationId: 'fbc-unavailable', fbcFragment: { status: 'unavailable', reason: 'catalog_source_not_found' } },
+      { ...row, invocationId: 'fbc-legacy', fbcFragment: null },
+    ])
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    await page.goto('/#/workflow-validation/recent-runs')
+    const table = page.getByRole('table', { name: 'Recent Workflow Validation runs. Select a run to open its details.' })
+    const open = table.getByRole('button', { name: 'View FBC', exact: true })
+    await expect(table.getByText('FBC not recorded', { exact: true })).toBeVisible()
+    await open.press('Enter')
+    const dialog = page.getByRole('dialog', { name: 'FBC fragment' })
+    await expect(dialog).toBeVisible()
+    await expect(dialog.getByText('Observed catalog', { exact: true })).toBeVisible()
+    await expect(dialog.getByText(reference, { exact: true })).toBeVisible()
+    await dialog.getByRole('button', { name: 'Copy reference' }).click()
+    await expect(dialog.getByRole('status')).toHaveText('Copied')
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(reference)
+    await dialog.press('Escape')
+    await expect(open).toBeFocused()
+    await expect(page).toHaveURL(/recent-runs/)
+    await table.getByRole('button', { name: 'FBC unavailable', exact: true }).click()
+    await expect(dialog.getByText('Catalog source not found.', { exact: true })).toBeVisible()
+    await expect(dialog.getByRole('button', { name: 'Copy reference' })).toHaveCount(0)
+  })
+
   test('appends API counts to the original Recent Runs table', async ({ page }) => {
     const runRequests = []
     page.on('request', request => {
@@ -519,12 +549,12 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await page.goto('/#/workflow-validation/recent-runs?recentDatePreset=all')
     const recent = page.getByRole('row', { name: 'Open run image-version-run-0', exact: true })
     await expect(recent.getByRole('cell').nth(1)).toHaveText('3.7.0-ea.1')
-    await expect(recent.getByRole('cell').nth(2)).not.toHaveText('unavailable')
+    await expect(recent.getByRole('cell').nth(2).locator('time')).toHaveText('14 Nov 2026, 02:24:01')
     await expect(page.getByRole('row', { name: 'Open run legacy-execution-version', exact: true })).toHaveCount(0)
     await page.getByRole('button', { name: 'Next page', exact: true }).click()
     const legacy = page.getByRole('row', { name: 'Open run legacy-execution-version', exact: true })
     await expect(legacy.getByRole('cell').nth(1)).toHaveText('3.4')
-    await expect(legacy.getByRole('cell').nth(2)).toHaveText('unavailable')
+    await expect(legacy.getByRole('cell').nth(2).getByText('unavailable', { exact: true })).toBeVisible()
     await expect(page.getByRole('heading', { name: 'Recent Runs', exact: true })).toBeVisible()
   })
 
@@ -1173,7 +1203,9 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(page.getByRole('table').locator('tbody tr')).toHaveCount(2)
     await expect(page.getByRole('columnheader')).toHaveCount(11)
     await expect(page.getByRole('columnheader', { name: 'RHOAI build (UTC)', exact: true })).toBeVisible()
-    await expect(page.getByRole('table').locator('tbody tr').first().locator('td').nth(2)).toHaveText('unavailable')
+    const buildCell = page.getByRole('row', { name: 'Open run original-run' }).getByRole('cell').nth(2)
+    await expect(buildCell.getByText('unavailable', { exact: true })).toBeVisible()
+    await expect(buildCell.getByText('FBC not recorded', { exact: true })).toBeVisible()
     await expect(page.locator('table time')).toHaveCount(0)
     await expect(page.getByRole('table')).not.toContainText('10:30')
     await expect(page.getByRole('row', { name: 'Open run original-run' })).toHaveAttribute('tabindex', '0')
@@ -1206,7 +1238,8 @@ test.describe('Workflow Validation module @workflow-validation', () => {
       } while (visited.length < rows.length)
       const expected = tools.pageRecentRuns(rows, tools.parseRecentRuns({ pageSize: '200', sortField: 'buildDate', sortDir }))
       expect(visited).toEqual(expected.rows.map(row => row.invocationId))
-      await expect(table.locator('tbody tr').last().locator('td').nth(2)).toHaveText('unavailable')
+      const lastBuildCell = table.locator('tbody tr').last().getByRole('cell').nth(2)
+      await expect(lastBuildCell.getByText('unavailable', { exact: true })).toBeVisible()
       await page.reload()
       await expect(pages).toContainText('Showing 41–47 of 47 runs')
     }
@@ -1218,7 +1251,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
       timestamp: '2026-11-06T10:00:00Z', buildDate: '2026-11-05T05:14:40Z', buildDateStatus: 'verified' }])
     await page.goto('/#/workflow-validation/recent-runs')
     const row = page.getByRole('row', { name: `Open run ${invocationId}` })
-    await expect(row.locator('td').nth(2)).toHaveText('5 Nov 2026, 05:14:40')
+    await expect(row.getByRole('cell').nth(2).locator('time')).toHaveText('5 Nov 2026, 05:14:40')
     await row.click()
     await expect.poll(() => new URL(page.url().split('#')[1], 'http://localhost').searchParams.get('invocationId')).toBe(invocationId)
   })

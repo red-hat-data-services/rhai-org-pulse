@@ -7,6 +7,15 @@ It is not a stored production snapshot. Rows contain `suite`, `invocationId`,
 invocation identify one run. Version, timestamp, and build date can be null.
 `buildDate` is a verified operator image build timestamp, normalized to UTC.
 `buildDateStatus` is `verified`, `unavailable`, or null when no image group exists.
+
+`fbcFragment` is null when the run has no saved catalog observation. The API
+looks up the exact suite and invocation using the SHA-256 hex digest of the
+UTF-8 JSON array `[telemetry_suite, invocation_id]`. It reads the latest
+observation and breaks ties by ascending execution ID. A saved observation
+includes `status`, `reference`, `digest`, `provenance`, `reason`, and `observedAt`.
+`observed` identifies the catalog seen at startup. `verified` requires
+installation evidence and a pinned digest. `unavailable` includes a reason and
+null reference and digest. The API uses UTC for `observedAt`.
 Missing or invalid build dates render as lowercase `unavailable`.
 
 `timestamp` is the latest recorded execution start in the run. It is not a
