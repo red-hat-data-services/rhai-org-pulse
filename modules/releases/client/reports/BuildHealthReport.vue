@@ -45,6 +45,18 @@
       </div>
 
       <div v-if="activeView === 'overview'" role="tabpanel" class="space-y-4">
+        <section v-if="report.dailyTrend?.length" aria-label="Daily build history" class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-800">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div><h3 class="text-base font-bold">Daily build history</h3><p class="mt-1 text-xs text-slate-500 dark:text-slate-400">{{ reportLabel(report) }} · {{ windowDays }}-day window · UTC · * partial day</p></div>
+            <button type="button" class="text-xs font-bold text-blue-700 hover:underline dark:text-blue-300" @click="activeView = 'trend'">View detailed trend →</button>
+          </div>
+          <div class="mt-4 flex flex-wrap gap-1" aria-label="Daily outcomes">
+            <span v-for="day in report.dailyTrend" :key="day.date" role="img" :aria-label="overviewHistoryLabel(day)" :title="overviewHistoryLabel(day)" class="grid h-9 min-w-9 place-items-center rounded border text-xs font-bold" :class="overviewHistoryClass(day)">{{ day.partial ? '*' : '' }}{{ day.total || '·' }}</span>
+          </div>
+          <div class="mt-4 flex flex-wrap gap-x-4 gap-y-2 text-xs text-slate-600 dark:text-slate-300" role="group" aria-label="Daily outcome counts">
+            <span v-for="category in historyCategories" :key="category.id" class="flex items-center gap-1.5"><i class="h-3 w-3 rounded-sm border" :class="category.class" aria-hidden="true"></i>{{ historyCategoryCount(report.dailyTrend, category.id) }} {{ category.label }} {{ historyCategoryCount(report.dailyTrend, category.id) === 1 ? 'day' : 'days' }}</span>
+          </div>
+        </section>
         <div class="grid gap-4 lg:grid-cols-[minmax(280px,0.6fr)_minmax(0,1.4fr)]">
           <div class="space-y-4">
           <section class="relative rounded-xl border border-t-4 bg-white p-6 shadow-sm dark:bg-slate-800" :class="latestCardClass(report)" aria-labelledby="release-health-title">
@@ -566,6 +578,38 @@ function utcDateFor(value) {
 
 function reportLabel(data) {
   return data.label || data.version
+}
+
+const historyCategories = [
+  { id: 'successful', label: 'successful', class: 'border-emerald-600 bg-emerald-500' },
+  { id: 'unsuccessful', label: 'unsuccessful', class: 'border-red-600 bg-red-500' },
+  { id: 'mixed', label: 'mixed', class: 'border-amber-500 bg-amber-300' },
+  { id: 'no-run', label: 'no-run', class: 'border-gray-300 bg-gray-100 dark:border-gray-600 dark:bg-gray-700' }
+]
+
+function historyCategory(day) {
+  if (!day.total) return 'no-run'
+  if (day.successful && day.successful < day.total) return 'mixed'
+  return day.successful === day.total ? 'successful' : 'unsuccessful'
+}
+
+function historyCategoryCount(days, category) {
+  return days.filter(day => historyCategory(day) === category).length
+}
+
+function overviewHistoryClass(day) {
+  const category = historyCategory(day)
+  if (category === 'successful') return 'border-emerald-600 bg-emerald-500 text-white'
+  if (category === 'unsuccessful') return 'border-red-600 bg-red-500 text-white'
+  if (category === 'mixed') return 'border-amber-500 bg-amber-300 text-amber-950'
+  return 'border-gray-300 bg-gray-100 text-gray-600 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200'
+}
+
+function overviewHistoryLabel(day) {
+  const partial = day.partial ? ', partial UTC day' : ''
+  const category = historyCategory(day)
+  if (category === 'no-run') return `${formatTrendDate(day.date)}${partial}: no runs`
+  return `${formatTrendDate(day.date)}${partial}: ${category}, ${day.total} run${day.total === 1 ? '' : 's'}, ${historySummary(day)}`
 }
 
 function historyTileClass(day) {
