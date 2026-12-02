@@ -45,7 +45,13 @@
           {{ visibleDayRangeLabel }}
           <span class="pager-count">({{ visibleDays.length }} days)</span>
         </span>
-        <button type="button" class="pager-btn" @click="emit('step-window', -1)">
+        <button
+          type="button"
+          class="pager-btn"
+          :disabled="!canStepWindowOlder"
+          :title="canStepWindowOlder ? undefined : `No nightly data before ${friendlyDate(windowMinDate)}`"
+          @click="emit('step-window', -1)"
+        >
           Older {{ visibleDays.length }} days →
         </button>
       </div>
@@ -89,11 +95,12 @@
                   <span class="date-label">{{ friendlyDate(day.date) }}</span>
                   <span v-if="columnBuildLabel(day)" class="build-label">{{ columnBuildLabel(day) }}</span>
                   <span v-if="emptyDayMessage(day)" class="empty-day-label">{{ emptyDayMessage(day) }}</span>
+                  <span v-if="showMoreInfo" class="more-info-label">More info</span>
                 </div>
               </button>
               <div v-else class="date-cell">
                 <span class="date-label">{{ friendlyDate(day.date) }}</span>
-                <span class="empty-day-label">{{ emptyDayMessage(day) || 'No nightly run' }}</span>
+                <span class="empty-day-label">{{ emptyDayMessage(day) || NO_NIGHTLY_BUILDS_MESSAGE }}</span>
               </div>
             </th>
           </tr>
@@ -323,6 +330,7 @@ import {
   resolveDisplayMatrixCell,
   cellDisplayStatus,
   emptyNightlyDayMessage,
+  NO_NIGHTLY_BUILDS_MESSAGE,
   nightlyCellTone,
   cellDscCaption,
   dscSourceStatusClass,
@@ -385,6 +393,16 @@ const props = defineProps({
   windowMaxDate: {
     type: String,
     default: null
+  },
+  /** With `dateWindow`: earliest date the window can reach (Older is disabled once `dateWindow.from` gets there). */
+  windowMinDate: {
+    type: String,
+    default: null
+  },
+  /** Show a "More info" link in each date header that has runs; it opens the day panel (RHAI-137038). */
+  showMoreInfo: {
+    type: Boolean,
+    default: false
   }
 })
 
@@ -401,6 +419,7 @@ const viewOptions = computed(() => ({
 }))
 const hasDateWindow = computed(() => Boolean(props.dateWindow?.from && props.dateWindow?.to))
 const canStepWindowNewer = computed(() => !props.windowMaxDate || props.dateWindow?.to < props.windowMaxDate)
+const canStepWindowOlder = computed(() => !props.windowMinDate || props.dateWindow?.from > props.windowMinDate)
 
 const {
   visibleDays,
@@ -875,6 +894,20 @@ table.nightly-matrix th {
   white-space: normal;
   text-align: center;
   line-height: 1.2;
+}
+
+.more-info-label {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--te-accent, #2563eb);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  margin-top: 2px;
+}
+
+.date-header-btn:hover .more-info-label,
+.date-header-btn:focus-visible .more-info-label {
+  text-decoration-thickness: 2px;
 }
 
 .empty-day-label {

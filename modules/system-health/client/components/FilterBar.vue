@@ -124,6 +124,7 @@
           id="te-filter-from"
           v-model="localFilters.fromDate"
           type="date"
+          :min="minDate || undefined"
           :max="localFilters.toDate || maxDate || undefined"
           @change="emitFilters"
         >
@@ -134,7 +135,7 @@
           id="te-filter-to"
           v-model="localFilters.toDate"
           type="date"
-          :min="localFilters.fromDate || undefined"
+          :min="localFilters.fromDate || minDate || undefined"
           :max="maxDate || undefined"
           @change="emitFilters"
         >
@@ -203,6 +204,11 @@ const props = defineProps({
   },
   /** Latest selectable date (YYYY-MM-DD), e.g. today. */
   maxDate: {
+    type: String,
+    default: null
+  },
+  /** Earliest selectable date (YYYY-MM-DD), e.g. the first day with data. */
+  minDate: {
     type: String,
     default: null
   }
