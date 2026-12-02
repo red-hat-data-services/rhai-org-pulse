@@ -1102,6 +1102,24 @@ export function applyPrerequisiteBlockingForDisplay(cell, run) {
 }
 
 /**
+ * Hover text for the RHOAI Deployment cell: the one-sentence failure reason that
+ * TRD derives from the BVT summary (`run.deployment.reason`). Undefined when the
+ * deployment is ready or no reason was recorded.
+ *
+ * @param {object|null} run
+ * @param {string} rowId
+ * @returns {string|undefined}
+ */
+export function deploymentReasonTooltip(run, rowId) {
+  if (rowId !== 'operator-health' || !run || typeof run !== 'object') return undefined
+  const deployment = run.deployment
+  if (!deployment || typeof deployment !== 'object') return undefined
+  if (String(deployment.state || '').toLowerCase() === 'ready') return undefined
+  const reason = typeof deployment.reason === 'string' ? deployment.reason.trim() : ''
+  return reason || undefined
+}
+
+/**
  * @param {object|null} run
  * @param {string} rowId
  * @returns {object|null}

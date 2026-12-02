@@ -8,6 +8,7 @@ import {
   EMPTY_DAY_REASON,
   calendarDatesDesc,
   collectNightlyVersionReleases,
+  deploymentReasonTooltip,
   emptyNightlyDayMessage,
   filterNightlyDayByVersionRelease,
   shiftDateWindow,
@@ -138,6 +139,21 @@ describe('nightly version and date window helpers', () => {
       .toEqual({ from: '2026-12-03', to: '2026-12-07' })
   })
 
+  it('uses the deployment failure reason as the RHOAI Deployment hover text', () => {
+    const failed = {
+      deployment: { state: 'failed', reason: '  Deploy RHOAI operator failed: Can Install RHODS Operator  ' }
+    }
+    expect(deploymentReasonTooltip(failed, 'operator-health'))
+      .toBe('Deploy RHOAI operator failed: Can Install RHODS Operator')
+    expect(deploymentReasonTooltip(failed, 'cluster-health')).toBeUndefined()
+    expect(deploymentReasonTooltip(failed, 'dashboard')).toBeUndefined()
+    expect(deploymentReasonTooltip({ deployment: { state: 'ready', reason: 'stale' } }, 'operator-health'))
+      .toBeUndefined()
+    expect(deploymentReasonTooltip({ deployment: { state: 'failed' } }, 'operator-health')).toBeUndefined()
+    expect(deploymentReasonTooltip({}, 'operator-health')).toBeUndefined()
+    expect(deploymentReasonTooltip(null, 'operator-health')).toBeUndefined()
+  })
+
   it('builds one column per date in the window, with placeholders', () => {
     const options = ref({
       versionFilter: { version: '3.6', release: 'GA' },
@@ -204,6 +220,20 @@ describe('NightlyHealthTable in Nightly Build Stability mode', () => {
     expect(wrapper.findAll('.pager-toolbar')).toHaveLength(1)
     expect(wrapper.find('.pager-job-select').exists()).toBe(false)
     expect(wrapper.find('.day-snapshot-hint').exists()).toBe(false)
+  })
+
+  it('shows the deployment failure reason on hover of the RHOAI Deployment cell only', async () => {
+    const reason = 'Cluster Health Check was aborted before it finished (the Jenkins agent went offline)'
+    const withReason = structuredClone(payload)
+    withReason.days[0].runs[1].deployment = { state: 'failed', reason_code: 'build_aborted', reason }
+    mountTable({ payload: withReason })
+    await nextTick()
+    const deploymentRow = wrapper.findAll('tbody tr').find((tr) => tr.text().includes('RHOAI Deployment'))
+    const cells = deploymentRow.findAll('.cell')
+    // Nov 24 (3.7 EA1, bvt:12) has the reason; Nov 22 (bvt:9) has none
+    expect(cells[0].attributes('title')).toBe(reason)
+    expect(cells[1].attributes('title')).toBeUndefined()
+    expect(wrapper.findAll(`.cell[title="${reason}"]`)).toHaveLength(1)
   })
 
   it('opens the day panel from the date header only', async () => {

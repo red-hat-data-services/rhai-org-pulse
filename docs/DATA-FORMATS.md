@@ -3463,7 +3463,7 @@ Producer-computed nightly readiness (not derived from the heatmap). Stored as th
           "run_id": "example-job:102",
           "build_number": 102,
           "source_result": "FAILURE",
-          "deployment": { "state": "failed", "evidence_ref": "…" },
+          "deployment": { "state": "failed", "evidence_ref": "…", "reason_code": "operator_gate_failed", "reason": "Deploy RHOAI operator failed: …" },
           "components": [
             {
               "id": "platform",
@@ -3496,7 +3496,7 @@ Producer-computed nightly readiness (not derived from the heatmap). Stored as th
 - `artifacts` — durable refs plus optional browser URLs when verified; null when unavailable.
 
 **UI:** Test Execution Dashboard renders a **date-column matrix**; clicking a date lists all `runs[]` for that day.
-- **RHOAI Releases tab — RHOAI Nightly Build Stability - DSC Readiness** (`stream_key: rhoai-nightly-bvt` only): one column per calendar date in the From/To window (default: the last 5 UTC days; Newer/Older move the window by its length). The window can't start before 2026-11-26, the first day with nightly BVT data. Version/Release select the runs shown, matched on `runs[].promotion_gate.rhoai_version` (`3.7.0-ea.1` → 3.7 / EA1, `3.6.0` → 3.6 / GA); there is no "All" and the default is the newest version/release with runs. A column whose date has no run, or no run of the selected version, shows "No available nightly builds" (or "No available 3.7 EA1 nightly builds") instead of cells and does not open the day panel. Only the date header, with its "More info" link, opens the day panel, which lists that date's runs of the selected version/release and their Jira issues. The heatmap, totals and trend chart are not shown on this tab.
+- **RHOAI Releases tab — RHOAI Nightly Build Stability - DSC Readiness** (`stream_key: rhoai-nightly-bvt` only): one column per calendar date in the From/To window (default: the last 5 UTC days; Newer/Older move the window by its length). The window can't start before 2026-11-26, the first day with nightly BVT data. Version/Release select the runs shown, matched on `runs[].promotion_gate.rhoai_version` (`3.7.0-ea.1` → 3.7 / EA1, `3.6.0` → 3.6 / GA); there is no "All" and the default is the newest version/release with runs. A column whose date has no run, or no run of the selected version, shows "No available nightly builds" (or "No available 3.7 EA1 nightly builds") instead of cells and does not open the day panel. Only the date header, with its "More info" link, opens the day panel, which lists that date's runs of the selected version/release and their Jira issues. Hovering the RHOAI Deployment cell of a run whose deployment is not ready shows `runs[].deployment.reason` (one sentence from the BVT summary's `failureReason`, set by TRD), when present. The heatmap, totals and trend chart are not shown on this tab.
 - **Promotion Gate tab**: every other stream, with five-day paging over the snapshot and the Test Results Source filter; clicking a date or a cell opens the day panel.
 
 **API:**

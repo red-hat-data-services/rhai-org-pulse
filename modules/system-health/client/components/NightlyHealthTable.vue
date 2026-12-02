@@ -136,6 +136,7 @@
                   <div
                     class="cell"
                     :class="`cell-${nightlyCellTone(cellFor(day, rowId))}`"
+                    :title="deploymentReasonTooltip(selectedRun(day), rowId)"
                   >
                     <div
                       class="cell-pct"
@@ -336,6 +337,7 @@ import {
   dscSourceStatusClass,
   matrixRowLabel,
   matrixRowLabelTooltip,
+  deploymentReasonTooltip,
   nightlyRowHeatmapLinkTarget,
   friendlyDate,
   formatTimestamp,
