@@ -4,8 +4,8 @@
       <div>
         <p class="mb-2 text-[10px] font-bold uppercase tracking-[0.18em] text-blue-600 dark:text-blue-400">Releases / Reports</p>
         <div class="flex items-center gap-2">
-          <h2 class="text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">Build health</h2>
-          <ReportInfoBubble label="How build health is measured" text="Health summarizes published builds for the selected release or stream. Unstable and aborted builds count as unsuccessful." />
+          <h2 class="text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">Dashboard E2E Build Health</h2>
+          <ReportInfoBubble label="About Dashboard E2E Build Health" text="This report tracks published Jenkins Dashboard E2E builds across ODH nightly and downstream releases. Stream cards show the latest build; history and health use the last 14 days. Failed, unstable, and aborted builds count as unsuccessful." />
         </div>
       </div>
     </header>
@@ -17,23 +17,37 @@
           <button v-if="odhVersion" type="button" :aria-pressed="selectedVersion === odhVersion.version" class="block w-full rounded-md px-3 py-2 text-left text-sm font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600" :class="selectedVersion === odhVersion.version ? 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-white' : 'hover:bg-slate-100 dark:hover:bg-slate-700'" @click="selectedVersion = odhVersion.version">ODH nightly</button>
           <p v-if="downstreamVersions.length" class="mt-3 px-3 text-xs font-semibold text-slate-500">Downstream product</p>
           <button v-for="item in downstreamVersions" :key="item.version" type="button" :aria-pressed="selectedVersion === item.version" class="block w-full rounded-md px-3 py-2 text-left text-sm font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600" :class="selectedVersion === item.version ? 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-white' : 'hover:bg-slate-100 dark:hover:bg-slate-700'" @click="selectedVersion = item.version">{{ item.label || item.version }}</button>
+          <button v-if="unknownVersion" type="button" :aria-pressed="selectedVersion === unknownVersion.version" class="mt-3 block w-full rounded-md px-3 py-2 text-left text-sm font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600" :class="selectedVersion === unknownVersion.version ? 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-white' : 'hover:bg-slate-100 dark:hover:bg-slate-700'" @click="selectedVersion = unknownVersion.version">{{ unknownVersion.label || 'Unknown release' }}</button>
         </div>
-        <label class="block text-xs font-semibold text-slate-500">Window
-          <select v-model.number="windowDays" class="mt-1 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-600 dark:bg-slate-900 dark:text-white">
-            <option :value="7">7 days</option><option :value="14">14 days</option><option :value="30">30 days</option><option :value="90">90 days</option>
-          </select>
-        </label>
-        <div v-if="!loading && !error && report">
-          <h3 class="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">Recent runs</h3>
-          <div v-if="navigatorRuns.length" class="max-h-96 space-y-1 overflow-y-auto">
-            <button v-for="run in navigatorRuns" :key="run.runKey" type="button" :aria-pressed="selectedRun?.runKey === run.runKey" class="block w-full rounded-md px-3 py-2 text-left text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600" :class="selectedRun?.runKey === run.runKey ? 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-white' : 'hover:bg-slate-100 dark:hover:bg-slate-700'" @click="selectedRunKey = run.runKey; activeView = 'overview'">
-              <span class="font-bold">Build #{{ run.jenkins.buildNumber }}</span> <span v-if="run.runKey === report.latestRun?.runKey" class="text-xs">Latest</span><span class="block text-xs">{{ resultLabel(run.run.result) }} · {{ formatDate(run.run.completedAt) }}</span>
+        <section v-if="!loading && !error && report" aria-label="Run list">
+          <h3 ref="runsHeading" tabindex="-1" class="text-xs font-bold uppercase tracking-wide text-slate-500">Runs</h3>
+          <div v-if="selectedDay" class="mt-2 space-y-1 text-xs text-slate-600 dark:text-slate-300">
+            <p class="font-semibold">Runs on {{ formatTrendDate(selectedDay.date) }} (UTC){{ selectedDay.partial ? ' · partial day' : '' }}</p>
+            <button type="button" class="font-bold text-blue-700 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 dark:text-blue-300" @click="showAllRuns(true)">Show all runs</button>
+          </div>
+          <p v-else class="mt-2 text-xs text-slate-500 dark:text-slate-400">All available runs</p>
+          <div aria-live="polite" aria-atomic="true" class="mt-2 text-xs text-slate-500 dark:text-slate-400">
+            <p v-if="runsLoading">Loading runs…</p>
+            <p v-else-if="runsError" role="alert">{{ runsError }}</p>
+            <p v-else-if="listTotal">Showing {{ (runsPage - 1) * RUNS_PAGE_SIZE + 1 }}–{{ Math.min(runsPage * RUNS_PAGE_SIZE, listTotal) }} of {{ listTotal }} runs</p>
+            <p v-else>{{ selectedDay ? 'No runs on this day.' : 'No runs recorded for this stream.' }}</p>
+          </div>
+          <button v-if="runsError && !selectedDay" type="button" class="mt-2 text-xs font-bold text-blue-700 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 dark:text-blue-300" @click="loadRuns">Retry</button>
+          <div v-if="!runsLoading && !runsError && navigatorRuns.length" class="mt-2 max-h-96 space-y-1 overflow-y-auto">
+            <button v-for="run in navigatorRuns" :key="run.runKey" type="button" :aria-pressed="selectedRun?.runKey === run.runKey" class="block w-full rounded-md px-3 py-2 text-left text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600" :class="selectedRun?.runKey === run.runKey ? 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-white' : 'hover:bg-slate-100 dark:hover:bg-slate-700'" @click="selectRun(run)">
+              <span class="font-bold">Build #{{ run.jenkins.buildNumber }}</span> <span v-if="run.runKey === latestKnownRun?.runKey" class="text-xs">Latest</span><span class="block text-xs">{{ resultLabel(run.run.result) }} · {{ formatDate(run.run.completedAt) }}</span>
             </button>
           </div>
-          <p v-else class="text-sm text-slate-500">No builds in this window.</p>
-        </div>
+          <div v-if="listTotal > RUNS_PAGE_SIZE" role="navigation" aria-label="Run pages" class="mt-3 flex items-center gap-0.5 overflow-x-auto text-xs">
+            <template v-for="item in pageLinks" :key="item">
+              <span v-if="typeof item === 'string'" aria-hidden="true" class="w-6 shrink-0 text-center text-slate-500">…</span>
+              <button v-else type="button" :aria-label="`Page ${item}`" :aria-current="item === runsPage ? 'page' : undefined" :aria-disabled="runsLoading" class="w-6 shrink-0 rounded py-1 font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 aria-disabled:cursor-not-allowed" :class="item === runsPage ? 'bg-blue-700 text-white dark:bg-blue-600' : 'text-blue-700 hover:bg-blue-50 dark:text-blue-300 dark:hover:bg-slate-700'" @click="changeRunsPage(item)">{{ item }}</button>
+            </template>
+          </div>
+        </section>
       </nav>
       <div class="min-w-0 space-y-4">
+      <BuildHealthStreamStatus v-if="versions.length" :versions="versions" :selected-version="selectedVersion" @select="selectStream" />
     <div v-if="loading" role="status" class="rounded-xl border border-slate-200 bg-white p-12 text-center text-sm text-slate-500 dark:border-slate-700 dark:bg-slate-800">Loading build health…</div>
     <div v-else-if="error" role="alert" class="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800 dark:border-red-800 dark:bg-red-950 dark:text-red-200">{{ error }}</div>
     <div v-else-if="versions.length === 0" class="rounded-xl border border-slate-200 bg-white p-10 text-center dark:border-slate-700 dark:bg-slate-800">
@@ -49,37 +63,38 @@
       <div v-if="activeView === 'overview'" role="tabpanel" class="space-y-4">
         <section v-if="report.dailyTrend?.length" aria-label="Daily build history" class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-800">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <div><h3 class="text-base font-bold">Daily build history</h3><p class="mt-1 text-xs text-slate-500 dark:text-slate-400">{{ reportLabel(report) }} · {{ windowDays }}-day window · UTC · * partial day</p></div>
+            <div><h3 class="text-base font-bold">Daily build history</h3><p class="mt-1 text-xs text-slate-500 dark:text-slate-400">{{ reportLabel(report) }} · {{ WINDOW_DAYS }}-day window · UTC · * partial day · Select a day to view its latest build</p></div>
             <button type="button" class="text-xs font-bold text-blue-700 hover:underline dark:text-blue-300" @click="activeView = 'trend'">View detailed trend →</button>
           </div>
           <div class="mt-4 flex flex-wrap gap-1" aria-label="Daily outcomes">
-            <span v-for="day in report.dailyTrend" :key="day.date" role="img" :aria-label="overviewHistoryLabel(day)" :title="overviewHistoryLabel(day)" class="grid h-9 min-w-9 place-items-center rounded border text-xs font-bold" :class="overviewHistoryClass(day)">{{ day.partial ? '*' : '' }}{{ day.total || '·' }}</span>
+            <button v-for="day in report.dailyTrend" :key="day.date" type="button" :aria-label="overviewHistoryLabel(day)" :aria-pressed="selectedDay?.date === day.date" :title="overviewHistoryLabel(day)" class="grid h-9 min-w-9 place-items-center rounded border text-xs font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600" :class="[overviewHistoryClass(day), selectedDay?.date === day.date ? 'ring-2 ring-blue-600 ring-offset-2 dark:ring-offset-slate-800' : '']" @click="toggleDay(day)">{{ day.partial ? '*' : '' }}{{ day.total || '·' }}</button>
           </div>
           <div class="mt-4 flex flex-wrap gap-x-4 gap-y-2 text-xs text-slate-600 dark:text-slate-300" role="group" aria-label="Daily outcome counts">
             <span v-for="category in historyCategories" :key="category.id" class="flex items-center gap-1.5"><i class="h-3 w-3 rounded-sm border" :class="category.class" aria-hidden="true"></i>{{ historyCategoryCount(report.dailyTrend, category.id) }} {{ category.label }} {{ historyCategoryCount(report.dailyTrend, category.id) === 1 ? 'day' : 'days' }}</span>
           </div>
         </section>
-        <div class="grid gap-4 lg:grid-cols-[minmax(280px,0.6fr)_minmax(0,1.4fr)]">
+        <div class="grid gap-4 xl:grid-cols-[minmax(240px,0.8fr)_minmax(0,1fr)_minmax(0,1.2fr)]">
           <div class="space-y-4">
-          <section aria-label="Selected build" class="relative rounded-xl border border-t-4 bg-white p-6 shadow-sm dark:bg-slate-800" :class="latestCardClass(report)">
+          <section ref="selectedBuildSection" tabindex="-1" aria-label="Selected build" class="relative rounded-xl border border-t-4 bg-white p-6 shadow-sm dark:bg-slate-800" :class="latestCardClass(report, selectedRun, latestKnownRun)">
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <span class="text-[11px] font-extrabold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">{{ selectedRun?.runKey === report.latestRun?.runKey ? 'Latest build' : 'Selected build' }}</span>
+              <span class="text-[11px] font-extrabold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">{{ selectedRun && selectedRun.runKey === latestKnownRun?.runKey ? 'Latest build' : 'Selected build' }}</span>
             </div>
             <div class="mt-6 flex items-center gap-4">
-              <div class="grid h-14 w-14 shrink-0 place-items-center rounded-full" :class="report.status === 'stale' && selectedRun?.runKey === report.latestRun?.runKey ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300' : resultIconClass(selectedRun?.run.result)">
-                <component :is="report.status === 'stale' && selectedRun?.runKey === report.latestRun?.runKey ? Clock3 : resultIcon(selectedRun?.run.result)" class="h-7 w-7" aria-hidden="true" />
+              <div class="grid h-14 w-14 shrink-0 place-items-center rounded-full" :class="report.status === 'stale' && selectedRun?.runKey === latestKnownRun?.runKey && latestKnownRun?.runKey === report.latestRun?.runKey ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300' : resultIconClass(selectedRun?.run.result)">
+                <component :is="report.status === 'stale' && selectedRun?.runKey === latestKnownRun?.runKey && latestKnownRun?.runKey === report.latestRun?.runKey ? Clock3 : resultIcon(selectedRun?.run.result)" class="h-7 w-7" aria-hidden="true" />
               </div>
               <div class="min-w-0">
-                <p class="text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">{{ report.status === 'stale' && selectedRun?.runKey === report.latestRun?.runKey ? 'No recent run' : resultLabel(selectedRun?.run.result) }}</p>
-                <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">{{ selectedRun ? `${report.status === 'stale' && selectedRun?.runKey === report.latestRun?.runKey ? 'Last known' : 'Build'} #${selectedRun.jenkins.buildNumber}${report.status === 'stale' && selectedRun?.runKey === report.latestRun?.runKey ? ` · ${resultLabel(selectedRun.run.result)}` : ''}` : 'No build linked to this selection' }}</p>
+                <p class="text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">{{ report.status === 'stale' && selectedRun?.runKey === latestKnownRun?.runKey && latestKnownRun?.runKey === report.latestRun?.runKey ? 'No recent run' : resultLabel(selectedRun?.run.result) }}</p>
+                <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">{{ selectedRun ? `${report.status === 'stale' && selectedRun?.runKey === latestKnownRun?.runKey && latestKnownRun?.runKey === report.latestRun?.runKey ? 'Last known' : 'Build'} #${selectedRun.jenkins.buildNumber}${report.status === 'stale' && selectedRun?.runKey === latestKnownRun?.runKey && latestKnownRun?.runKey === report.latestRun?.runKey ? ` · ${resultLabel(selectedRun.run.result)}` : ''}` : 'No build linked to this selection' }}</p>
               </div>
             </div>
             <div class="mt-6 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400" v-if="selectedRun">
               <span>{{ formatDate(selectedRun.run.completedAt) }}</span><span aria-hidden="true">·</span><span>{{ selectedRun.environment?.name || 'Unknown environment' }}</span><span aria-hidden="true">·</span><span>{{ testCountsSummary(selectedRun) }}</span>
-              <template v-if="selectedRun.run.durationMs"><span aria-hidden="true">·</span><span>{{ formatDuration(selectedRun.run.durationMs) }}</span></template>
+              <span aria-hidden="true">·</span><span>Duration: {{ selectedRun.run.durationMs != null ? formatDuration(selectedRun.run.durationMs) : 'Unknown' }}</span>
             </div>
               <div class="relative mt-5 z-20 rounded-lg px-3 py-2.5" :class="releaseSignalClass(report)">
               <p class="text-[10px] font-bold uppercase tracking-wide opacity-75">Build health · {{ releaseStatusLabel(report) }}</p>
+              <p v-if="isNewerRun(latestKnownRun, report.latestRun)" class="mt-1 text-xs font-semibold">Health summary is based on an earlier snapshot. Refresh to update.</p>
               <div class="mt-1 flex items-center gap-1.5"><h3 id="release-health-title" class="text-sm font-bold">{{ answerTitle(report) }}</h3><ReportInfoBubble label="What this health status means" :text="statusInfo(report)" /></div>
               <p v-if="answerDetail(report)" class="mt-1 text-xs opacity-80">{{ answerDetail(report) }}</p>
             </div>
@@ -90,63 +105,65 @@
               <p v-if="!selectedRun.agentAnalysis" class="mt-1 text-xs text-slate-500">Agent analysis was not reported for this build.</p>
               <p v-else class="mt-1 text-xs text-slate-500">{{ selectedRun.agentAnalysis.reviewStatus === 'unverified' || !selectedRun.agentAnalysis.reviewStatus ? 'Unverified agent analysis' : `Agent analysis: ${selectedRun.agentAnalysis.reviewStatus}` }}</p>
             </div>
-            <div v-if="latestRootCause" class="relative mt-3 z-20 rounded-lg border border-amber-300 border-l-4 bg-amber-50 px-3 py-2.5 dark:border-amber-700 dark:bg-amber-950/40">
-              <p class="text-[10px] font-bold uppercase tracking-wide text-amber-800 dark:text-amber-200">Root cause analysis · agent · {{ selectedRun.agentAnalysis.reviewStatus || 'unverified' }}</p>
-              <AgentMarkdownContent class="mt-1 max-h-48 overflow-y-auto text-xs" :content="latestRootCause" />
-            </div>
-            <a v-if="selectedRun" :href="selectedRun.jenkins.buildUrl" target="_blank" rel="noopener noreferrer" class="relative z-20 mt-3 inline-flex items-center gap-1 text-xs font-bold text-blue-700 hover:underline dark:text-blue-300">Open build <ArrowUpRight class="h-3.5 w-3.5" /></a>
-            <button v-if="selectedRun" type="button" class="relative z-20 ml-4 mt-3 inline-flex rounded text-xs font-bold text-blue-700 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 dark:text-blue-300" :aria-label="`View details for build #${selectedRun.jenkins.buildNumber}`" @click="openRun(selectedRun)">View details</button>
+            <p v-if="selectedRun?.jenkins.job" class="mt-3 break-all text-xs text-slate-500 dark:text-slate-400"><span class="font-bold">Jenkins job:</span> {{ selectedRun.jenkins.job }}</p>
+            <a v-if="selectedRun?.jenkins.buildUrl" :href="selectedRun.jenkins.buildUrl" target="_blank" rel="noopener noreferrer" class="relative z-20 mt-4 inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-blue-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:bg-blue-600 dark:hover:bg-blue-500">Open in Jenkins <ArrowUpRight class="h-4 w-4" aria-hidden="true" /></a>
           </section>
 
-          <section class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-800" aria-labelledby="recent-runs-title">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <div><h3 id="recent-runs-title" class="text-base font-bold">Recent builds</h3><p class="mt-1 text-xs text-slate-500 dark:text-slate-400">{{ windowDays }}-day window</p></div>
-              <button type="button" class="text-xs font-bold text-blue-700 hover:underline dark:text-blue-300" @click="activeView = 'trend'">View trend →</button>
-            </div>
-            <div v-if="report.recentRuns?.length" class="mt-4 divide-y divide-slate-100 border-t border-slate-100 dark:divide-slate-700 dark:border-slate-700">
-              <BuildRunRow v-for="run in report.recentRuns.slice(0, 3)" :key="run.runKey" :run="run" @open="openRun" />
-            </div>
-            <p v-else class="mt-4 border-t border-slate-100 pt-4 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">No builds in this window.</p>
-            <details v-if="report.recentRuns?.length > 3" class="group mt-2 border-t border-slate-100 pt-3 dark:border-slate-700">
-              <summary class="flex cursor-pointer items-center gap-1 text-xs font-bold text-blue-700 dark:text-blue-300">Show all {{ report.recentRuns.length }} builds <ChevronDown class="h-3.5 w-3.5 transition-transform group-open:rotate-180" aria-hidden="true" /></summary>
-              <div class="mt-2 max-h-80 divide-y divide-slate-100 overflow-y-auto dark:divide-slate-700">
-                <BuildRunRow v-for="run in report.recentRuns.slice(3)" :key="run.runKey" :run="run" @open="openRun" />
-              </div>
-            </details>
-
-            <details v-if="report.environments.length" data-testid="environment-breakdown" class="group mt-4 rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-800">
-              <summary class="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-4 text-sm font-bold"><span>Environments · {{ report.environments.length }}</span><span class="flex items-center gap-2 font-normal text-slate-500 dark:text-slate-400">{{ environmentSummary(report) }}<ChevronDown class="h-4 w-4 transition-transform group-open:rotate-180" aria-hidden="true" /></span></summary>
-              <div class="divide-y divide-slate-100 border-t border-slate-100 px-5 dark:divide-slate-700 dark:border-slate-700">
-                <div v-for="environment in report.environments" :key="environment.name" class="flex flex-wrap items-center gap-2 py-4 text-sm">
-                  <strong class="min-w-[110px]">{{ environment.name }}</strong>
-                  <StatusBadge v-if="environment.latestRun" :status="environment.latestRun.run.result" />
-                  <button v-if="environment.latestRun" type="button" class="font-semibold text-blue-700 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 dark:text-blue-300" @click="openRun(environment.latestRun)">#{{ environment.latestRun.jenkins.buildNumber }}</button>
-                  <span v-if="!environment.rolling.total" class="text-xs text-amber-700 dark:text-amber-300">Outside {{ windowDays }}-day window</span>
-                  <span class="ml-auto text-xs text-slate-500 dark:text-slate-400">{{ environment.rolling.total ? `${environment.rolling.successful}/${environment.rolling.total} passed` : 'No recent run' }}</span>
-                  <p v-if="environment.latestRun && hasFailure(environment.latestRun)" class="basis-full text-xs text-slate-500 dark:text-slate-400">{{ ownershipSummary(environment.latestRun) }}</p>
-                </div>
-              </div>
-            </details>
-          </section>
           </div>
 
-          <section class="rounded-xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-700 dark:bg-slate-800" aria-labelledby="latest-product-areas-title">
+            <section aria-label="Agent analysis" class="min-w-0 rounded-xl border border-blue-200 bg-blue-50 p-5 text-sm text-slate-700 dark:border-blue-800 dark:bg-blue-950/40 dark:text-slate-200">
+              <div class="flex flex-wrap items-center gap-2">
+                <h3 class="text-sm font-bold">Agent analysis</h3>
+                <span v-if="selectedRun?.agentAnalysis" class="rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-bold uppercase text-blue-800 dark:bg-blue-900/50 dark:text-blue-200">{{ selectedRun.agentAnalysis.reviewStatus || 'unverified' }}</span>
+              </div>
+              <template v-if="selectedRun?.agentAnalysis">
+                <div v-if="selectedRootCause" class="mt-2 rounded-lg border border-amber-300 border-l-4 bg-amber-50 p-3 dark:border-amber-700 dark:bg-amber-950/40">
+                  <div class="flex items-center gap-1.5">
+                    <h4 class="text-xs font-bold uppercase tracking-wide text-amber-800 dark:text-amber-200">Root cause analysis</h4>
+                    <ReportInfoBubble label="About agent root cause" text="This section is extracted from the unverified agent analysis. Treat it as an investigation lead until a human confirms the diagnosis." />
+                  </div>
+                  <AgentMarkdownContent class="mt-2 overflow-x-auto" :content="selectedRootCause" />
+                </div>
+                <details v-if="selectedRootCause" class="mt-2 rounded-lg border border-slate-200 bg-white/70 p-3 text-xs dark:border-slate-700 dark:bg-slate-900/50">
+                  <summary class="cursor-pointer font-bold text-slate-700 hover:text-slate-900 dark:text-slate-200 dark:hover:text-white">Full TFA report</summary>
+                  <div class="mt-2 overflow-x-auto">
+                    <AgentMarkdownContent :content="selectedRun.agentAnalysis.summary" />
+                  </div>
+                </details>
+                <div v-else class="mt-2 overflow-x-auto rounded-lg bg-white/70 p-3 dark:bg-slate-900/50">
+                  <AgentMarkdownContent :content="selectedRun.agentAnalysis.summary" />
+                </div>
+                <ul v-if="selectedFindings.length" class="mt-3 space-y-2">
+                  <li v-for="finding in selectedFindings" :key="finding.id" class="rounded-lg bg-white/70 p-3 text-xs dark:bg-slate-900/50">
+                    <p class="font-bold">{{ findingTitle(finding) }}</p>
+                    <p v-if="findingCaseCount(finding)" class="mt-1 text-slate-500 dark:text-slate-400">{{ findingCaseCount(finding) }} linked failed test{{ findingCaseCount(finding) === 1 ? '' : 's' }}</p>
+                    <AgentMarkdownContent v-if="findingExplanation(selectedRun.agentAnalysis.summary, finding.explanation)" class="mt-1 text-xs" :content="findingExplanation(selectedRun.agentAnalysis.summary, finding.explanation)" />
+                    <p v-if="finding.jiraIssue" class="mt-1 font-semibold">Jira: {{ finding.jiraIssue }}</p>
+                  </li>
+                </ul>
+                <a v-if="selectedRun.agentAnalysis.url" :href="selectedRun.agentAnalysis.url" target="_blank" rel="noopener noreferrer" class="mt-3 inline-flex items-center gap-1 text-xs font-bold text-blue-700 hover:underline dark:text-blue-300">Open full TFA report <ArrowUpRight class="h-3.5 w-3.5" /></a>
+              </template>
+              <p v-else class="mt-2 text-xs font-semibold text-slate-600 dark:text-slate-300">{{ selectedRun ? 'Agent analysis was not reported for this build.' : 'No build selected.' }}</p>
+            </section>
+
+          <section class="min-w-0 rounded-xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-700 dark:bg-slate-800" aria-labelledby="latest-product-areas-title">
             <div class="flex items-center gap-1.5">
               <h3 id="latest-product-areas-title" class="text-[11px] font-extrabold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">Selected build product areas</h3>
-              <ReportInfoBubble label="About latest product areas" text="Passed and failed cases from the most recent run are grouped by product area. Green means no failed cases were reported for that area; red means at least one failed case was reported. Failing areas also show the mapped owning team and responsible individuals when that information is available." />
+              <ReportInfoBubble label="About latest product areas" text="Passed and failed cases from the selected run are grouped by product area. Green means no failed cases were reported for that area; red means at least one failed case was reported. Owner mappings are investigation hints, not proof of responsibility." />
             </div>
             <template v-if="!selectedRun">
-              <p class="mt-5 text-sm text-slate-500 dark:text-slate-400">No latest build is available for this selection.</p>
+              <p class="mt-5 text-sm text-slate-500 dark:text-slate-400">No build is available for this selection.</p>
             </template>
             <template v-else-if="testResultsUnavailable(selectedRun)">
               <div class="mt-5 rounded-lg border border-amber-200 bg-amber-50 p-4 dark:border-amber-800 dark:bg-amber-900/30">
                 <p class="text-sm font-bold text-amber-900 dark:text-amber-100">Test results unavailable</p>
                 <p class="mt-1 text-xs text-amber-800 dark:text-amber-200">Build #{{ selectedRun.jenkins.buildNumber }} did not publish passed or failed test cases, so product areas cannot be shown. This can happen when cluster or operator setup fails before the E2E tests start.</p>
-                <button type="button" class="mt-3 inline-flex items-center gap-1 text-xs font-bold text-amber-900 transition hover:underline dark:text-amber-100" @click="openRun(selectedRun)">Investigate build #{{ selectedRun.jenkins.buildNumber }}<ArrowUpRight class="h-3.5 w-3.5" aria-hidden="true" /></button>
               </div>
             </template>
             <template v-else-if="!areaSummaries(selectedRun).length">
               <p class="mt-5 text-sm text-slate-500 dark:text-slate-400">No product area details were reported for build #{{ selectedRun.jenkins.buildNumber }}.</p>
+              <p v-if="hasFailure(selectedRun) && !selectedRun.tests?.failedCases?.length" class="mt-2 text-xs text-slate-500">Failing case and test owner were not reported.</p>
+              <p v-if="testEvidenceCoverage(selectedRun)" class="mt-2 text-xs text-slate-500">{{ testEvidenceCoverage(selectedRun) }}</p>
             </template>
             <template v-else>
               <div class="mt-5">
@@ -155,7 +172,6 @@
               </div>
               <ul class="mt-4 space-y-3">
                 <li v-for="area in areaSummaries(selectedRun)" :key="area.key" class="rounded-lg border p-3 transition-all duration-150" :class="areaRowClass(area)">
-                  <button type="button" class="block w-full text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600" :aria-label="`Investigate ${area.name} in build #${selectedRun.jenkins.buildNumber}`" @click="openRun(selectedRun, area)">
                   <span class="flex flex-wrap items-center justify-between gap-2">
                     <span class="min-w-0 break-words text-sm font-bold text-slate-900 dark:text-white">{{ area.name }}</span>
                     <span class="shrink-0 rounded-full px-2.5 py-1 text-xs font-bold" :class="areaStatusClass(area)">{{ areaCountLabel(area) }}</span>
@@ -178,11 +194,22 @@
                       {{ areaOwnership(area).individuals.join(', ') }}
                     </span>
                   </span>
-                  </button>
+                  <div v-if="area.tests.length" class="mt-3 space-y-2 border-t border-slate-200 pt-3 dark:border-slate-700">
+                    <p class="text-xs font-bold">Failed test cases · {{ area.tests.length }} · {{ areaOwnerSummary(area) }}</p>
+                    <div v-for="test in area.tests" :key="`${area.key}-${test.name}`" class="rounded-lg bg-white/70 p-3 text-xs dark:bg-slate-900/60">
+                      <p class="break-words font-semibold leading-snug">{{ test.name || 'Failed test' }}</p>
+                      <p class="mt-1 break-words text-slate-500 dark:text-slate-400">{{ test.suite || 'Unspecified suite' }}</p>
+                      <div class="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-slate-500 dark:text-slate-400">
+                        <span>{{ ownershipForTest(test) }}</span>
+                        <span v-if="test.component">Component: {{ test.component }}</span>
+                      </div>
+                    </div>
+                  </div>
                 </li>
               </ul>
+              <p v-if="hasFailure(selectedRun) && !selectedRun.tests?.failedCases?.length" class="mt-3 text-xs text-slate-500">Failing case and test owner were not reported.</p>
               <p v-if="unreportedFailureCount(selectedRun)" class="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 dark:bg-amber-900/30 dark:text-amber-200">{{ unreportedFailureCount(selectedRun) }} failure{{ unreportedFailureCount(selectedRun) === 1 ? ' has' : 's have' }} no case details, so component and owner could not be determined.</p>
-              <button type="button" class="mt-4 inline-flex items-center gap-1 text-xs font-bold text-blue-700 transition hover:underline dark:text-blue-300" @click="openRun(selectedRun)">Investigate build #{{ selectedRun.jenkins.buildNumber }}<ArrowUpRight class="h-3.5 w-3.5" aria-hidden="true" /></button>
+              <p v-if="testEvidenceCoverage(selectedRun)" class="mt-2 text-xs text-slate-500">{{ testEvidenceCoverage(selectedRun) }}</p>
             </template>
           </section>
         </div>
@@ -190,29 +217,29 @@
 
       <section v-else-if="activeView === 'trend'" role="tabpanel" class="space-y-4">
         <div class="flex flex-wrap items-end justify-between gap-4 rounded-xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-700 dark:bg-slate-800">
-          <div><p class="text-[11px] font-extrabold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">{{ windowDays }}-day trend</p><p class="mt-2 text-4xl font-black tracking-tight">{{ report.rolling.total ? formatRate(report.rolling.rate) : '—' }}</p><p class="mt-1 text-xs text-slate-500 dark:text-slate-400">{{ report.rolling.successful }} of {{ report.rolling.total }} builds passed</p></div>
-          <div class="text-xs text-slate-500 dark:text-slate-400">Latest: <strong :class="resultTextClass(report.latestRun?.run.result)">{{ resultLabel(report.latestRun?.run.result) }}</strong></div>
+          <div><p class="text-[11px] font-extrabold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">{{ WINDOW_DAYS }}-day trend</p><p class="mt-2 text-4xl font-black tracking-tight">{{ report.rolling.total ? formatRate(report.rolling.rate) : '—' }}</p><p class="mt-1 text-xs text-slate-500 dark:text-slate-400">{{ report.rolling.successful }} of {{ report.rolling.total }} builds passed</p></div>
+          <div class="text-xs text-slate-500 dark:text-slate-400">Latest: <strong :class="resultTextClass(latestKnownRun?.run.result)">{{ resultLabel(latestKnownRun?.run.result) }}</strong></div>
         </div>
 
         <section v-if="historyGroups(report).length" class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-800" aria-labelledby="build-history-heading">
           <div class="flex flex-wrap items-start justify-between gap-3">
-            <div class="flex items-center gap-1.5"><h3 id="build-history-heading" class="text-base font-bold">Daily history</h3><ReportInfoBubble label="About the daily history" text="Each square is a UTC date in the selected window. A star marks a partial edge date. Focus or tap a square to inspect its results." /></div>
+            <div class="flex items-center gap-1.5"><h3 id="build-history-heading" class="text-base font-bold">Daily history</h3><ReportInfoBubble label="About the daily history" text="Each square is a UTC date in the selected window. A star marks a partial edge date. Select a square to inspect its results." /></div>
             <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400" role="group" aria-label="History color legend"><span class="flex items-center gap-1"><i class="h-2.5 w-2.5 rounded-sm bg-emerald-500"></i>Passed</span><span class="flex items-center gap-1"><i class="h-2.5 w-2.5 rounded-sm bg-amber-400"></i>Unstable / aborted</span><span class="flex items-center gap-1"><i class="h-2.5 w-2.5 rounded-sm bg-red-500"></i>Failed</span><span class="flex items-center gap-1"><i class="h-2.5 w-2.5 rounded-sm bg-slate-200 dark:bg-slate-600"></i>No run</span></div>
           </div>
           <div v-for="group in historyGroups(report)" :key="group.id" class="mt-5">
-            <p class="mb-2 text-[11px] text-slate-400 dark:text-slate-500">{{ windowDays }}d · UTC · * partial edge day · scroll for more →</p>
+            <p class="mb-2 text-[11px] text-slate-400 dark:text-slate-500">{{ WINDOW_DAYS }}d · UTC · * partial edge day · scroll for more →</p>
             <div class="flex gap-2 overflow-x-auto pb-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500" role="group" tabindex="0" aria-keyshortcuts="ArrowLeft ArrowRight" :aria-label="`${group.title}. Scrollable daily history; use left and right arrow keys to explore dates.`" @keydown.arrow-right.prevent="scrollHistory($event, 1)" @keydown.arrow-left.prevent="scrollHistory($event, -1)">
-              <button v-for="day in group.days" :key="day.date" type="button" class="flex min-h-[58px] w-[50px] min-w-[50px] shrink-0 flex-col items-center justify-center gap-1 rounded-lg border px-1 py-1.5 transition-transform hover:-translate-y-0.5 focus-visible:z-10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600" :class="historyTileClass(day)" :aria-label="historyAriaLabel(day)" :aria-pressed="activeHistoryDay?.groupId === group.id && activeHistoryDay.day.date === day.date" :title="historyAriaLabel(day)" @focus="selectHistoryDay(group, day)" @click="selectHistoryDay(group, day)"><span class="text-[10px] font-semibold opacity-85">{{ formatTrendDate(day.date) }}{{ day.partial ? '*' : '' }}</span><span class="text-lg font-black leading-none">{{ day.total || '·' }}</span></button>
+              <button v-for="day in group.days" :key="day.date" type="button" class="flex min-h-[58px] w-[50px] min-w-[50px] shrink-0 flex-col items-center justify-center gap-1 rounded-lg border px-1 py-1.5 transition-transform hover:-translate-y-0.5 focus-visible:z-10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600" :class="historyTileClass(day)" :aria-label="historyAriaLabel(day)" :aria-pressed="selectedDay?.date === day.date" :title="historyAriaLabel(day)" @click="selectDay(day)"><span class="text-[10px] font-semibold opacity-85">{{ formatTrendDate(day.date) }}{{ day.partial ? '*' : '' }}</span><span class="text-lg font-black leading-none">{{ day.total || '·' }}</span></button>
             </div>
-            <section v-if="activeHistoryDay?.groupId === group.id" class="mt-4 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-800" :aria-label="`Runs on ${formatTrendDate(activeHistoryDay.day.date)}`">
+            <section v-if="selectedDay" class="mt-4 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-800" :aria-label="`Runs on ${formatTrendDate(selectedDay.date)}`">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h4 class="text-sm font-bold">Runs on {{ formatTrendDate(activeHistoryDay.day.date) }}</h4>
-                  <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">{{ historySummary(activeHistoryDay.day) }} · UTC</p>
+                  <h4 class="text-sm font-bold">Runs on {{ formatTrendDate(selectedDay.date) }}</h4>
+                  <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">{{ historySummary(selectedDay) }} · UTC</p>
                 </div>
               </div>
-              <div v-if="runsForHistoryDay(activeHistoryDay.day).length" class="mt-2 divide-y divide-slate-100 dark:divide-slate-700">
-                <BuildRunRow v-for="run in runsForHistoryDay(activeHistoryDay.day)" :key="run.runKey" :run="run" @open="openRun" />
+              <div v-if="runsForHistoryDay(selectedDay).length" class="mt-2 divide-y divide-slate-100 dark:divide-slate-700">
+                <BuildRunRow v-for="run in runsForHistoryDay(selectedDay)" :key="run.runKey" :run="run" @open="selectHistoryRun" />
               </div>
               <p v-else class="mt-3 text-sm text-slate-500 dark:text-slate-400">No runs were reported on this date.</p>
             </section>
@@ -258,163 +285,49 @@
       </div>
     </div>
 
-    <Teleport to="body">
-      <div v-if="activeRun" class="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/60 backdrop-blur-sm sm:items-center sm:p-6" @click.self="closeRun">
-        <div role="dialog" aria-modal="true" aria-labelledby="build-details-title" class="max-h-full w-full max-w-5xl overflow-y-auto rounded-t-2xl border border-slate-200 bg-white shadow-2xl focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 dark:border-slate-700 dark:bg-slate-800 sm:rounded-2xl" tabindex="-1" @keydown.esc="closeRun">
-          <header class="sticky top-0 flex items-start justify-between gap-4 border-b border-slate-200 bg-white/95 px-6 py-5 backdrop-blur dark:border-slate-700 dark:bg-slate-800/95">
-            <div class="flex min-w-0 items-center gap-3">
-              <span class="grid h-11 w-11 shrink-0 place-items-center rounded-full" :class="resultIconClass(activeRun.run.result)"><component :is="resultIcon(activeRun.run.result)" class="h-6 w-6" aria-hidden="true" /></span>
-              <div class="min-w-0">
-                <p class="text-[11px] font-extrabold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">Build details</p>
-                <h3 id="build-details-title" class="truncate text-xl font-bold text-slate-900 dark:text-white">Build #{{ activeRun.jenkins.buildNumber }}</h3>
-              </div>
-            </div>
-            <div class="flex shrink-0 items-center gap-2">
-              <a :href="activeRun.jenkins.buildUrl" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 rounded-lg px-2.5 py-2 text-xs font-bold text-blue-700 transition hover:bg-blue-50 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 dark:text-blue-300 dark:hover:bg-blue-950/50">Open in Jenkins <ArrowUpRight class="h-3.5 w-3.5" /></a>
-              <button ref="closeRunButton" type="button" class="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 dark:hover:bg-slate-700 dark:hover:text-white" aria-label="Close build details" @click="closeRun">✕</button>
-            </div>
-          </header>
-
-          <div class="space-y-5 px-6 py-5 text-sm text-slate-700 dark:text-slate-200">
-            <dl class="grid gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs dark:border-slate-700 dark:bg-slate-900/40 sm:grid-cols-2 lg:grid-cols-4">
-              <div><dt class="font-bold text-slate-500 dark:text-slate-400">Result</dt><dd class="mt-1"><StatusBadge :status="activeRun.run.result" /></dd></div>
-              <div><dt class="font-bold text-slate-500 dark:text-slate-400">Environment</dt><dd class="mt-1 font-semibold">{{ activeRun.environment?.name || 'Unknown environment' }}</dd></div>
-              <div><dt class="font-bold text-slate-500 dark:text-slate-400">Completed</dt><dd class="mt-1 font-semibold">{{ formatDate(activeRun.run.completedAt) }}</dd></div>
-              <div><dt class="font-bold text-slate-500 dark:text-slate-400">Duration</dt><dd class="mt-1 font-semibold">{{ activeRun.run.durationMs ? formatDuration(activeRun.run.durationMs) : 'Unknown' }}</dd></div>
-              <div class="sm:col-span-2 lg:col-span-4"><dt class="font-bold text-slate-500 dark:text-slate-400">Jenkins job</dt><dd class="mt-1 break-words font-semibold">{{ activeRun.jenkins.job }}</dd></div>
-            </dl>
-
-            <div class="flex gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-slate-50 p-1 dark:border-slate-700 dark:bg-slate-900/40" role="tablist" aria-label="Build details sections">
-              <button v-for="tab in buildDetailTabs" :key="tab.id" type="button" role="tab" :id="`build-details-tab-${tab.id}`" :aria-selected="activeRunTab === tab.id" :aria-controls="`build-details-panel-${tab.id}`" class="shrink-0 rounded-lg px-3 py-2 text-xs font-bold transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600" :class="activeRunTab === tab.id ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-white' : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'" @click="activeRunTab = tab.id">{{ tab.label }}</button>
-            </div>
-
-            <section v-if="activeRunTab === 'agent-analysis'" id="build-details-panel-agent-analysis" role="tabpanel" aria-labelledby="build-details-tab-agent-analysis" tabindex="0" class="rounded-xl border border-blue-200 bg-blue-50 p-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 dark:border-blue-800 dark:bg-blue-950/40">
-              <div class="flex flex-wrap items-center gap-2">
-                <h4 class="text-sm font-bold">Agent analysis</h4>
-                <span v-if="activeRun.agentAnalysis" class="rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-bold uppercase text-blue-800 dark:bg-blue-900/50 dark:text-blue-200">{{ activeRun.agentAnalysis.reviewStatus }}</span>
-              </div>
-              <template v-if="activeRun.agentAnalysis">
-                <div v-if="activeRunRootCause" class="mt-2 rounded-lg border border-amber-300 border-l-4 bg-amber-50 p-3 dark:border-amber-700 dark:bg-amber-950/40">
-                  <div class="flex items-center gap-1.5">
-                    <h5 class="text-xs font-bold uppercase tracking-wide text-amber-800 dark:text-amber-200">Root cause analysis</h5>
-                    <ReportInfoBubble label="About agent root cause" text="This section is extracted from the unverified agent analysis. Treat it as an investigation lead until a human confirms the diagnosis." />
-                  </div>
-                  <AgentMarkdownContent class="mt-2 max-h-[360px] overflow-y-auto" :content="activeRunRootCause" />
-                </div>
-                <details v-if="activeRunRootCause" class="mt-2 rounded-lg border border-slate-200 bg-white/70 p-3 text-xs dark:border-slate-700 dark:bg-slate-900/50">
-                  <summary class="cursor-pointer font-bold text-slate-700 hover:text-slate-900 dark:text-slate-200 dark:hover:text-white">Full TFA report</summary>
-                  <div class="mt-2 max-h-[420px] overflow-y-auto">
-                    <AgentMarkdownContent :content="activeRun.agentAnalysis.summary" />
-                  </div>
-                </details>
-                <div v-else class="mt-2 max-h-[360px] overflow-y-auto rounded-lg bg-white/70 p-3 dark:bg-slate-900/50">
-                  <AgentMarkdownContent :content="activeRun.agentAnalysis.summary" />
-                </div>
-                <ul v-if="activeRunFindings.length" class="mt-3 space-y-2">
-                  <li v-for="finding in activeRunFindings" :key="finding.id" class="rounded-lg bg-white/70 p-3 text-xs dark:bg-slate-900/50">
-                    <p class="font-bold">{{ findingTitle(finding) }}</p>
-                    <p v-if="findingCaseCount(finding)" class="mt-1 text-slate-500 dark:text-slate-400">{{ findingCaseCount(finding) }} linked failed test{{ findingCaseCount(finding) === 1 ? '' : 's' }}</p>
-                    <AgentMarkdownContent v-if="findingExplanation(activeRun.agentAnalysis.summary, finding.explanation)" class="mt-1 text-xs" :content="findingExplanation(activeRun.agentAnalysis.summary, finding.explanation)" />
-                    <p v-if="finding.jiraIssue" class="mt-1 font-semibold">Jira: {{ finding.jiraIssue }}</p>
-                  </li>
-                </ul>
-                <a v-if="activeRun.agentAnalysis.url" :href="activeRun.agentAnalysis.url" target="_blank" rel="noopener noreferrer" class="mt-3 inline-flex items-center gap-1 text-xs font-bold text-blue-700 hover:underline dark:text-blue-300">Open full TFA report <ArrowUpRight class="h-3.5 w-3.5" /></a>
-              </template>
-              <p v-else class="mt-2 text-xs font-semibold text-slate-600 dark:text-slate-300">Agent analysis was not reported for this build.</p>
-            </section>
-
-            <section v-if="activeRunTab === 'product-areas'" id="build-details-panel-product-areas" role="tabpanel" aria-labelledby="build-details-tab-product-areas" tabindex="0" class="focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600">
-              <div class="flex items-center gap-1.5">
-                <h4 class="text-sm font-bold">Product area results</h4>
-                <ReportInfoBubble label="How to interpret product areas" text="Green areas have no failed test cases in this build. Red areas have at least one failed test case. Owner mappings are investigation hints, not proof of responsibility." />
-              </div>
-              <p v-if="testResultsUnavailable(activeRun)" class="mt-2 text-xs font-semibold text-slate-600 dark:text-slate-300">Test results were not collected for this build.</p>
-              <p v-else class="mt-2 text-xs font-semibold text-slate-600 dark:text-slate-300">{{ hasFailure(activeRun) ? ownershipSummary(activeRun) : 'Build completed successfully.' }}</p>
-              <p v-if="activeRun.tests?.counts" class="mt-2 text-xs text-slate-500 dark:text-slate-400">{{ testCountsSummary(activeRun) }}</p>
-              <ul v-if="areaSummaries(activeRun).length" class="mt-3 space-y-3">
-                <li v-for="area in areaSummaries(activeRun)" :key="area.key">
-                  <div class="flex flex-wrap items-center justify-between gap-2">
-                    <p class="min-w-0 break-words text-sm font-bold text-slate-900 dark:text-white">{{ area.name }}</p>
-                    <span class="shrink-0 rounded-full px-2.5 py-1 text-xs font-bold" :class="areaStatusClass(area)">{{ areaCountLabel(area) }}</span>
-                  </div>
-                  <div class="mt-2 h-2 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700" role="progressbar" :aria-label="`${area.name}: ${areaCountLabel(area)}`" :aria-valuenow="area.failed" aria-valuemin="0" :aria-valuemax="area.total">
-                    <div class="flex h-full">
-                      <div class="h-full bg-emerald-500" :style="{ flexGrow: area.passed, flexBasis: 0 }"></div>
-                      <div class="h-full bg-red-500" :style="{ flexGrow: area.failed, flexBasis: 0 }"></div>
-                    </div>
-                  </div>
-                  <p class="mt-2 text-xs text-slate-500 dark:text-slate-400">{{ area.passed }} passed · {{ area.failed }} failed</p>
-                  <details v-if="area.tests.length" :open="activeRunAreaKey === area.key" class="mt-2 rounded-xl border border-slate-200 bg-white group dark:border-slate-700 dark:bg-slate-900/40">
-                    <summary class="flex cursor-pointer list-none items-start justify-between gap-3 rounded-xl px-3 py-3 transition hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 dark:hover:bg-slate-700/40 [&::-webkit-details-marker]:hidden">
-                    <span class="min-w-0 flex-1">
-                      <span class="block text-sm font-bold leading-snug">Failed test cases</span>
-                      <span class="mt-1 block text-xs text-slate-500 dark:text-slate-400">{{ area.tests.length }} failed test case{{ area.tests.length === 1 ? '' : 's' }} · {{ areaOwnerSummary(area) }}</span>
-                    </span>
-                    <ChevronDown class="mt-0.5 h-4 w-4 shrink-0 text-slate-400 transition-transform group-open:rotate-180 dark:text-slate-500" aria-hidden="true" />
-                  </summary>
-                  <div class="space-y-2 border-t border-slate-200 p-3 dark:border-slate-700">
-                      <div v-for="test in area.tests" :key="`${area.key}-${test.name}`" class="rounded-lg bg-slate-50 p-3 text-xs dark:bg-slate-900/60">
-                      <p class="font-semibold leading-snug">{{ test.name || 'Failed test' }}</p>
-                      <p class="mt-1 text-slate-500 dark:text-slate-400">{{ test.suite || 'Unspecified suite' }}</p>
-                      <div class="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-slate-500 dark:text-slate-400">
-                        <span>{{ ownershipForTest(test) }}</span>
-                        <span v-if="test.component">Component: {{ test.component }}</span>
-                      </div>
-                    </div>
-                  </div>
-                </details>
-                </li>
-              </ul>
-              <div v-if="testResultsUnavailable(activeRun)" class="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 dark:border-amber-800 dark:bg-amber-900/30">
-                <p class="text-xs font-bold text-amber-900 dark:text-amber-100">Test results unavailable</p>
-                <p class="mt-1 text-xs text-amber-800 dark:text-amber-200">This build did not publish passed or failed test cases. Check whether setup completed before the E2E tests started.</p>
-              </div>
-              <p v-else-if="!areaSummaries(activeRun).length" class="mt-3 text-xs text-slate-500 dark:text-slate-400">No test cases were reported for this build.</p>
-              <p v-if="hasFailure(activeRun) && !testResultsUnavailable(activeRun) && !activeRun.tests?.failedCases?.length" class="mt-3 text-xs">Failing case and test owner were not reported.</p>
-              <p v-if="testEvidenceCoverage(activeRun)" class="mt-2 text-xs text-slate-500">{{ testEvidenceCoverage(activeRun) }}</p>
-            </section>
-          </div>
-        </div>
-      </div>
-    </Teleport>
   </div>
 </template>
 
 <script setup>
-import { computed, defineComponent, h, nextTick, onMounted, ref, watch } from 'vue'
-import { ArrowUpRight, ChevronDown, CircleAlert, CircleCheck, CircleX, Clock3, Info } from 'lucide-vue-next'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { ArrowUpRight, CircleAlert, CircleCheck, CircleX, Clock3, Info } from 'lucide-vue-next'
 import AgentMarkdownContent from './AgentMarkdownContent.vue'
 import BuildRunRow from './BuildRunRow.vue'
+import BuildHealthStreamStatus from './BuildHealthStreamStatus.vue'
 import ReportInfoBubble from './ReportInfoBubble.vue'
 
 const API_BASE = '/api/modules/releases/build-health'
+const RUNS_PAGE_SIZE = 20
 const props = defineProps({ initialVersion: { type: String, default: null } })
 const versions = ref([])
 const selectedVersion = ref('')
-const windowDays = ref(14)
+const WINDOW_DAYS = 14
 const report = ref(null)
-const selectedRunKey = ref(null)
+const selectedRun = ref(null)
+const latestKnownRun = ref(null)
+const userSelectedRun = ref(false)
+const refreshedLatestKeys = new Set()
+const selectedDay = ref(null)
+const runsPage = ref(1)
+const allRuns = ref([])
+const allRunsTotal = ref(0)
+const runsLoading = ref(false)
+const runsError = ref('')
+let latestRunsQueryId = 0
 const loading = ref(true)
 const error = ref('')
-const activeHistoryDay = ref(null)
 const activeView = ref('overview')
-const activeRun = ref(null)
-const activeRunTab = ref('agent-analysis')
-const activeRunAreaKey = ref(null)
-const closeRunButton = ref(null)
-let lastFocusedElement = null
+const selectedBuildSection = ref(null)
+const runsHeading = ref(null)
 const views = [
   { id: 'overview', label: 'Overview' },
   { id: 'trend', label: 'Trend' }
 ]
-const buildDetailTabs = [
-  { id: 'agent-analysis', label: 'Agent analysis' },
-  { id: 'product-areas', label: 'Product areas' }
-]
 const odhVersion = computed(() => versions.value.find(item => item.version === 'stream:odh-nightly'))
 const downstreamVersions = computed(() => versions.value.filter(item => item.version !== 'stream:odh-nightly' && item.version !== 'unversioned'))
-const activeRunFindings = computed(() => {
-  const analysis = activeRun.value?.agentAnalysis
+const unknownVersion = computed(() => versions.value.find(item => item.version === 'unversioned'))
+const selectedFindings = computed(() => {
+  const analysis = selectedRun.value?.agentAnalysis
   if (!analysis) return []
   return (analysis.findings || []).filter(finding => (
     finding.suggestedTeam
@@ -423,14 +336,29 @@ const activeRunFindings = computed(() => {
     || findingExplanation(analysis.summary, finding.explanation)
   ))
 })
-const activeRunRootCause = computed(() => rootCauseSummary(activeRun.value?.agentAnalysis?.summary))
-const navigatorRuns = computed(() => {
-  const runs = report.value?.recentRuns || []
-  const latest = report.value?.latestRun
-  return latest && !runs.some(run => run.runKey === latest.runKey) ? [latest, ...runs] : runs
+const dayRuns = computed(() => selectedDay.value
+  ? (report.value?.recentRuns || []).filter(run => utcDateFor(run.run.completedAt) === selectedDay.value.date)
+  : [])
+const navigatorRuns = computed(() => selectedDay.value
+  ? dayRuns.value.slice((runsPage.value - 1) * RUNS_PAGE_SIZE, runsPage.value * RUNS_PAGE_SIZE)
+  : allRuns.value)
+const listTotal = computed(() => selectedDay.value ? dayRuns.value.length : allRunsTotal.value)
+const totalPages = computed(() => Math.max(1, Math.ceil(listTotal.value / RUNS_PAGE_SIZE)))
+const pageLinks = computed(() => {
+  const start = runsPage.value <= 4 ? 1 : runsPage.value >= totalPages.value - 3 ? Math.max(1, totalPages.value - 4) : runsPage.value - 1
+  const end = runsPage.value <= 4 ? Math.min(totalPages.value, 5) : runsPage.value >= totalPages.value - 3 ? totalPages.value : runsPage.value + 1
+  const numbers = [...new Set([1, ...Array.from({ length: end - start + 1 }, (_, index) => start + index), totalPages.value])]
+    .sort((first, second) => first - second)
+  const links = []
+  for (const page of numbers) {
+    const previous = links.at(-1)
+    if (typeof previous === 'number' && page - previous === 2) links.push(previous + 1)
+    else if (typeof previous === 'number' && page - previous > 2) links.push(`gap-${previous}`)
+    links.push(page)
+  }
+  return links
 })
-const selectedRun = computed(() => navigatorRuns.value.find(run => run.runKey === selectedRunKey.value) || report.value?.latestRun || null)
-const latestRootCause = computed(() => rootCauseSummary(selectedRun.value?.agentAnalysis?.summary))
+const selectedRootCause = computed(() => rootCauseSummary(selectedRun.value?.agentAnalysis?.summary))
 
 function resultLabel(result) {
   return ({ SUCCESS: 'Passed', UNSTABLE: 'Unstable', FAILURE: 'Failed', ABORTED: 'Aborted' })[result] || 'No build'
@@ -454,10 +382,10 @@ function resultTextClass(result) {
   return 'text-slate-500 dark:text-slate-400'
 }
 
-function latestCardClass(data) {
-  if (data.status === 'stale' || ['UNSTABLE', 'ABORTED'].includes(data.latestRun?.run.result)) return 'border-amber-200 border-t-amber-500 dark:border-amber-800 dark:border-t-amber-500'
-  if (data.latestRun?.run.result === 'FAILURE') return 'border-red-200 border-t-red-600 dark:border-red-800 dark:border-t-red-500'
-  if (data.latestRun?.run.result === 'SUCCESS') return 'border-slate-200 border-t-emerald-600 dark:border-slate-700 dark:border-t-emerald-500'
+function latestCardClass(data, run, latest) {
+  if ((data.status === 'stale' && run?.runKey === latest?.runKey && latest?.runKey === data.latestRun?.runKey) || ['UNSTABLE', 'ABORTED'].includes(run?.run.result)) return 'border-amber-200 border-t-amber-500 dark:border-amber-800 dark:border-t-amber-500'
+  if (run?.run.result === 'FAILURE') return 'border-red-200 border-t-red-600 dark:border-red-800 dark:border-t-red-500'
+  if (run?.run.result === 'SUCCESS') return 'border-slate-200 border-t-emerald-600 dark:border-slate-700 dark:border-t-emerald-500'
   return 'border-slate-200 border-t-slate-400 dark:border-slate-700 dark:border-t-slate-500'
 }
 
@@ -479,22 +407,6 @@ function latestEnvironmentUnknown(data) {
 function formatDuration(ms) {
   const minutes = Math.round(ms / 60000)
   return minutes < 1 ? '<1 min' : `${minutes} min`
-}
-
-const StatusBadge = defineComponent({
-  props: { status: { type: String, default: 'UNKNOWN' } },
-  setup(badgeProps) {
-    return () => h('span', {
-      class: `inline-flex rounded-full px-2.5 py-1 text-xs font-bold ${badgeClass(badgeProps.status)}`
-    }, badgeProps.status.replaceAll('-', ' '))
-  }
-})
-
-function badgeClass(status) {
-  if (['SUCCESS', 'healthy'].includes(status)) return 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200'
-  if (['UNSTABLE', 'ABORTED', 'needs-attention', 'unstable'].includes(status)) return 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200'
-  if (['FAILURE', 'failing'].includes(status)) return 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-200'
-  return 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200'
 }
 
 function historyGroups(data) {
@@ -627,10 +539,6 @@ function historyAriaLabel(day) {
   return `${formatTrendDate(day.date)}${partial}: ${day.total ? `${day.total} run${day.total === 1 ? '' : 's'}, ${historySummary(day)}` : 'no runs'}`
 }
 
-function selectHistoryDay(group, day) {
-  activeHistoryDay.value = { groupId: group.id, day }
-}
-
 function scrollHistory(event, direction) {
   const row = event.currentTarget
   row.scrollLeft += direction * Math.max(120, row.clientWidth * 0.7)
@@ -663,17 +571,6 @@ function statusInfo(data) {
   if (data.status === 'incomplete') return 'At least one reported environment has no run in the selected window, so health is not confirmed everywhere.'
   if (data.status === 'stale') return `No builds for ${reportLabel(data)} fall in the selected window. The latest known build is shown for context.`
   return `No build linked to ${reportLabel(data)} is available to confirm health.`
-}
-
-function environmentSummary(data) {
-  if (data.environments.every(item => item.name === 'Unknown environment')) return 'Environment unknown'
-  const failing = data.environments.filter(item => item.health === 'failing').length
-  const attention = data.environments.filter(item => item.rolling.total && ['unstable', 'aborted'].includes(item.health)).length
-  const stale = data.environments.filter(item => item.latestRun && !item.rolling.total).length
-  if (failing) return `${failing} failing`
-  if (attention) return `${attention} need attention`
-  if (stale) return `${stale} stale`
-  return `${data.environments.length} passing`
 }
 
 function answerTitle(data) {
@@ -772,8 +669,8 @@ function areaStatusClass(area) {
 }
 
 function areaRowClass(area) {
-  if (area.failed) return 'border-red-300 bg-red-100/80 hover:border-red-400 hover:bg-red-200/80 hover:shadow-md dark:border-red-800 dark:bg-red-950/50 dark:hover:border-red-700 dark:hover:bg-red-900/50'
-  return 'border-slate-200 bg-slate-50 hover:border-blue-300 hover:bg-blue-50 hover:shadow-md dark:border-slate-700 dark:bg-slate-900/40 dark:hover:border-blue-800 dark:hover:bg-slate-800'
+  if (area.failed) return 'border-red-300 bg-red-100/80 dark:border-red-800 dark:bg-red-950/50'
+  return 'border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-900/40'
 }
 
 function areaCountLabel(area) {
@@ -828,22 +725,6 @@ function ownerCoverageSummary(run) {
   }
   if (!owners.length) return `Owner not reported · 0/${total} mapped`
   return `${owners.join(', ')} mapped to ${mapped}/${total}`
-}
-
-function ownershipSummary(run) {
-  const cases = run.tests?.failedCases || []
-  const owners = ownerNames(run)
-  const mappedCount = cases.filter(test => test.ownership?.teamName).length
-  const failed = run.tests?.counts?.failed
-  const knownTotal = Number.isInteger(failed) ? failed : cases.length
-  const partial = run.tests?.failedCasesTruncated || mappedCount < knownTotal
-  if (!cases.length) return 'No failing test owner reported'
-  const scope = knownTotal === 1 && mappedCount === 1
-    ? 'for the failing test'
-    : `${partial ? `on ${mappedCount} of ${knownTotal}` : `on all ${mappedCount}`} failed test case${knownTotal === 1 ? '' : 's'}`
-  if (owners.length === 1) return `Mapped test owner ${scope}: ${owners[0]} (area to investigate)`
-  if (owners.length > 1) return `Mapped test owners ${scope}: ${owners.join(', ')} (areas to investigate)`
-  return 'No test owner mapped to the available failed cases'
 }
 
 function ownershipForTest(test) {
@@ -923,21 +804,159 @@ function testCountsSummary(run) {
   return ['passed', 'failed', 'skipped'].map(key => counts[key] == null ? `${key} count unavailable` : `${counts[key]} ${key}`).join(' · ')
 }
 
-async function openRun(run, area = null) {
-  lastFocusedElement = document.activeElement
-  activeRun.value = run
-  activeRunTab.value = area ? 'product-areas' : run.agentAnalysis ? 'agent-analysis' : 'product-areas'
-  activeRunAreaKey.value = area?.key || null
-  await nextTick()
-  closeRunButton.value?.focus()
+function mergeRun(current, run) {
+  if (!current || !run.runKey || current.runKey !== run.runKey) return run
+  const currentReceived = Date.parse(current.receivedAt)
+  const incomingReceived = Date.parse(run.receivedAt)
+  const base = Number.isFinite(currentReceived) && Number.isFinite(incomingReceived) && currentReceived > incomingReceived ? current : run
+  const currentAnalysis = current.agentAnalysis
+  const incomingAnalysis = run.agentAnalysis
+  return { ...base, agentAnalysis: newestAnalysis(currentAnalysis, incomingAnalysis) }
 }
 
-function closeRun() {
-  activeRun.value = null
-  activeRunTab.value = 'agent-analysis'
-  activeRunAreaKey.value = null
-  lastFocusedElement?.focus?.()
-  lastFocusedElement = null
+function newestAnalysis(current, incoming) {
+  if (!current) return incoming
+  if (!incoming) return current
+  const currentReceived = Date.parse(current.receivedAt)
+  const incomingReceived = Date.parse(incoming.receivedAt)
+  if (Number.isFinite(currentReceived) || Number.isFinite(incomingReceived)) {
+    if (!Number.isFinite(incomingReceived)) return current
+    if (!Number.isFinite(currentReceived)) return incoming
+    return currentReceived > incomingReceived ? current : incoming
+  }
+  // Older records may lack an upload timestamp; use production time as a fallback.
+  const currentProduced = Date.parse(current.producedAt)
+  const incomingProduced = Date.parse(incoming.producedAt)
+  return Number.isFinite(currentProduced) && (!Number.isFinite(incomingProduced) || currentProduced > incomingProduced)
+    ? current : incoming
+}
+
+function refreshSelectedRun(run) {
+  selectedRun.value = mergeRun(selectedRun.value, run)
+}
+
+function isNewerRun(candidate, current) {
+  if (!candidate) return false
+  if (!current) return true
+  const candidateTime = Date.parse(candidate.run?.completedAt)
+  const currentTime = Date.parse(current.run?.completedAt)
+  if (!Number.isFinite(candidateTime)) return false
+  if (!Number.isFinite(currentTime)) return true
+  if (candidateTime !== currentTime) return candidateTime > currentTime
+  return !!candidate.runKey && !!current.runKey && candidate.runKey < current.runKey
+}
+
+function noteLatestRun(version, run) {
+  if (!run || version !== selectedVersion.value) return
+  if (isNewerRun(run, latestKnownRun.value)) latestKnownRun.value = run
+  else if (run.runKey && run.runKey === latestKnownRun.value?.runKey) latestKnownRun.value = mergeRun(latestKnownRun.value, run)
+  if (latestKnownRun.value) updateStreamLatest(version, latestKnownRun.value)
+  if (!userSelectedRun.value && latestKnownRun.value) refreshSelectedRun(latestKnownRun.value)
+}
+
+function reconcileReport() {
+  const latest = latestKnownRun.value
+  if (!report.value || report.value.version !== selectedVersion.value || !latest?.runKey || !isNewerRun(latest, report.value.latestRun)) return
+  const key = `${latest.runKey}:${latest.run.completedAt}`
+  if (refreshedLatestKeys.has(key)) return
+  refreshedLatestKeys.add(key)
+  loadReport({ background: true })
+}
+
+function selectRun(run) {
+  userSelectedRun.value = true
+  refreshSelectedRun(run)
+  activeView.value = 'overview'
+}
+
+function selectStream(version) {
+  activeView.value = 'overview'
+  if (selectedVersion.value !== version) {
+    selectedVersion.value = version
+    return
+  }
+  userSelectedRun.value = false
+  if (latestKnownRun.value) refreshSelectedRun(latestKnownRun.value)
+  else selectedRun.value = null
+  if (selectedDay.value || runsPage.value !== 1) showAllRuns()
+}
+
+async function selectHistoryRun(run) {
+  selectRun(run)
+  await nextTick()
+  selectedBuildSection.value?.focus()
+}
+
+function selectDay(day) {
+  userSelectedRun.value = true
+  // Invalidate any in-flight all-runs request before showing the window snapshot.
+  latestRunsQueryId++
+  runsLoading.value = false
+  runsError.value = ''
+  runsPage.value = 1
+  selectedDay.value = day
+  const latest = runsForHistoryDay(day).reduce((current, run) => {
+    if (!current) return run
+    const difference = Date.parse(run.run.completedAt) - Date.parse(current.run.completedAt)
+    return difference > 0 || (difference === 0 && run.runKey < current.runKey) ? run : current
+  }, null)
+  if (latest) refreshSelectedRun(latest)
+  else selectedRun.value = null
+}
+
+function toggleDay(day) {
+  if (selectedDay.value?.date === day.date) {
+    showAllRuns()
+    return
+  }
+  selectDay(day)
+}
+
+async function showAllRuns(moveFocus = false) {
+  selectedDay.value = null
+  runsPage.value = 1
+  loadRuns()
+  if (moveFocus) {
+    await nextTick()
+    runsHeading.value?.focus()
+  }
+}
+
+function changeRunsPage(page) {
+  if (runsLoading.value || page < 1 || page > totalPages.value || page === runsPage.value) return
+  runsPage.value = page
+  if (!selectedDay.value) loadRuns()
+}
+
+async function loadRuns() {
+  if (!selectedVersion.value || selectedDay.value) return
+  const queryId = ++latestRunsQueryId
+  const requestVersion = selectedVersion.value
+  const requestPage = runsPage.value
+  const query = new URLSearchParams({ version: requestVersion, page: String(requestPage) })
+  runsLoading.value = true
+  runsError.value = ''
+  try {
+    const response = await fetch(`${API_BASE}/runs?${query}`)
+    if (!response.ok) throw new Error(`Could not load runs (${response.status})`)
+    const data = await response.json()
+    if (queryId !== latestRunsQueryId) return
+    allRuns.value = data.runs || []
+    allRunsTotal.value = data.total || 0
+    if (requestPage === 1 && allRuns.value.length) noteLatestRun(requestVersion, allRuns.value[0])
+    const refreshedRun = allRuns.value.find(run => run.runKey === selectedRun.value?.runKey)
+    if (refreshedRun) refreshSelectedRun(refreshedRun)
+    reconcileReport()
+    // A page may disappear if older retained runs are pruned during browsing.
+    if (!allRuns.value.length && allRunsTotal.value && runsPage.value > 1) {
+      runsPage.value = 1
+      await loadRuns()
+    }
+  } catch (err) {
+    if (queryId === latestRunsQueryId) runsError.value = err.message || 'Could not load runs'
+  } finally {
+    if (queryId === latestRunsQueryId) runsLoading.value = false
+  }
 }
 
 function formatRate(value) {
@@ -959,19 +978,36 @@ async function loadVersions() {
   versions.value = data.versions || []
 }
 
-async function loadReport() {
-  activeHistoryDay.value = null
-  activeRun.value = null
+function updateStreamLatest(version, run) {
+  if (!run?.runKey || !run.run || !run.jenkins) return
+  const timestamp = Date.parse(run.run.completedAt)
+  if (!Number.isFinite(timestamp)) return
+  const index = versions.value.findIndex(item => item.version === version)
+  if (index < 0) return
+  const current = versions.value[index].latestBuild
+  const currentTimestamp = Date.parse(current?.completedAt)
+  if (Number.isFinite(currentTimestamp) && (timestamp < currentTimestamp || (timestamp === currentTimestamp && current.runKey && run.runKey > current.runKey))) return
+  versions.value[index] = { ...versions.value[index], latestBuild: {
+    runKey: run.runKey,
+    buildNumber: run.jenkins.buildNumber,
+    completedAt: run.run.completedAt,
+    result: run.run.result
+  } }
+}
+
+async function loadReport({ background = false } = {}) {
+  const queryId = ++latestQueryId
   if (!selectedVersion.value) {
     report.value = null
     loading.value = false
     return
   }
   const requestVersion = selectedVersion.value
-  const requestDays = windowDays.value
-  const queryId = ++latestQueryId
-  loading.value = true
-  error.value = ''
+  const requestDays = WINDOW_DAYS
+  if (!background) {
+    loading.value = true
+    error.value = ''
+  }
   try {
     const query = new URLSearchParams({ version: requestVersion, days: String(requestDays) })
     const response = await fetch(`${API_BASE}/report?${query}`)
@@ -979,10 +1015,13 @@ async function loadReport() {
     const data = await response.json()
     if (queryId === latestQueryId) {
       report.value = data
-      selectedRunKey.value = data.latestRun?.runKey || null
+      if (data.version === requestVersion) noteLatestRun(requestVersion, data.latestRun)
+      const refreshedRun = [data.latestRun, ...(data.recentRuns || [])].find(run => run?.runKey === selectedRun.value?.runKey)
+      if (refreshedRun) refreshSelectedRun(refreshedRun)
+      reconcileReport()
     }
   } catch (err) {
-    if (queryId === latestQueryId) {
+    if (queryId === latestQueryId && !background) {
       error.value = err.message || 'Could not load build health'
       report.value = null
     }
@@ -996,14 +1035,12 @@ let latestQueryId = 0
 onMounted(async () => {
   try {
     await loadVersions()
-    if (props.initialVersion === 'stream:odh-nightly' && odhVersion.value) {
-      selectedVersion.value = props.initialVersion
-    } else if (props.initialVersion && downstreamVersions.value.some(item => item.version === props.initialVersion)) {
+    if (props.initialVersion && versions.value.some(item => item.version === props.initialVersion)) {
       selectedVersion.value = props.initialVersion
     } else if (odhVersion.value) {
       selectedVersion.value = odhVersion.value.version
     } else {
-      selectedVersion.value = downstreamVersions.value[0]?.version || ''
+      selectedVersion.value = downstreamVersions.value[0]?.version || unknownVersion.value?.version || ''
     }
     if (!selectedVersion.value) await loadReport()
   } catch (err) {
@@ -1012,5 +1049,19 @@ onMounted(async () => {
   }
 })
 
-watch([selectedVersion, windowDays], loadReport)
+watch(selectedVersion, () => {
+  selectedDay.value = null
+  selectedRun.value = null
+  latestKnownRun.value = null
+  userSelectedRun.value = false
+  refreshedLatestKeys.clear()
+  runsPage.value = 1
+  report.value = null
+  allRuns.value = []
+  allRunsTotal.value = 0
+  latestRunsQueryId++
+  loadReport()
+  loadRuns()
+}, { flush: 'sync' })
+
 </script>

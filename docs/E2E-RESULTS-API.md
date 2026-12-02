@@ -131,6 +131,26 @@ preserves its agent analysis.
 The full request schemas and responses are available in the Org Pulse OpenAPI
 documentation at `/api/docs`.
 
+## Browse retained builds
+
+`GET /api/modules/releases/build-health/versions` lists each selectable group
+and its `latestBuild` metadata: `runKey`, `buildNumber`, `completedAt`, and
+`result`. These fields describe the latest retained build at the time of the
+request, independent of the report's rolling window. The response contains no
+full build or analysis data. Equal completion times are ordered by run key.
+This read requires the `releases:read` scope.
+
+`GET /api/modules/releases/build-health/runs?version=stream%3Aodh-nightly&page=1`
+
+The read endpoint requires the `releases:read` scope. `version` is a group key
+from the versions endpoint; `page` is a positive, one-based integer and defaults
+to 1. Results are ordered by completion time, newest first, with the run key as
+a tie-breaker. Each response has `runs`, `total`, `page`, and `pageSize`; pages
+contain up to 20 complete build records. A page beyond the end has an empty
+`runs` array. The list includes all retained builds in the group, independently
+of the report's time window. Storage retains at most 2,000 builds across all
+groups.
+
 ## Try the publisher locally
 
 Start the API with `npm run dev:server` (or `npm run dev:full`), then create a

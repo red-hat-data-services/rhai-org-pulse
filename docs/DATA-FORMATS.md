@@ -28,7 +28,7 @@ suggestions are not human-confirmed ownership. Retrying the base run keeps
 the latest analysis. At most 2,000 runs, 50 failed cases, and 500 passed cases
 per run are kept.
 
-The Build Health report groups ODH nightly runs separately and groups RHOAI runs by release version. It reports rolling success rates and daily trends from stored completed runs, including unsuccessful runs. Missing environment names are shown as unknown.
+The Dashboard E2E Build Health report groups ODH nightly runs separately and groups RHOAI runs by release version. It reports rolling success rates and daily trends from stored completed runs, including unsuccessful runs. Missing environment names are shown as unknown.
 
 ## Jira Autofix — `data/ai-impact/autofix-data.json`
 

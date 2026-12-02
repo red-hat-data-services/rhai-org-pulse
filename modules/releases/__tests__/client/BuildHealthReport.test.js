@@ -90,6 +90,9 @@ describe('BuildHealthReport', () => {
           json: async () => ({ versions: [{ version: 'stream:odh-nightly', label: 'ODH nightly' }] })
         })
       }
+      if (url.startsWith('/api/modules/releases/build-health/runs?')) {
+        return Promise.resolve({ ok: true, json: async () => ({ runs: report.recentRuns, total: report.recentRuns.length, page: 1, pageSize: 20 }) })
+      }
       return Promise.resolve({ ok: true, json: async () => report })
     }))
   })
@@ -124,22 +127,16 @@ describe('BuildHealthReport', () => {
     await flushPromises()
     await flushPromises()
 
-    const latestBuild = wrapper.get('section[aria-label="Selected build"]')
-    expect(latestBuild.text()).toContain('Root cause analysis')
-    expect(latestBuild.text()).toContain('A missing service namespace caused the failures.')
-    expect(latestBuild.text()).toContain('Four MaaS tests failed.')
-    expect(latestBuild.text()).toContain('Feature Store tests timed out.')
-
-    await wrapper.get('[aria-label="Open details for build #3400"]').trigger('click')
-    const dialog = wrapper.get('[role="dialog"]')
-
-    expect(dialog.findAll('[role="tab"]').map(tab => tab.text())).toEqual(['Agent analysis', 'Product areas'])
-    expect(dialog.text()).toContain('Root cause analysis')
-    expect(dialog.text()).toContain('A missing service namespace caused the failures.')
-    expect(dialog.text()).toContain('Full TFA report')
-    expect(dialog.text()).toContain('The namespace was not recreated.')
-    expect(dialog.text()).not.toContain('agentic-tfa')
-    expect(dialog.text()).not.toContain('linked failed tests')
+    const analysis = wrapper.get('section[aria-label="Agent analysis"]')
+    expect(analysis.text()).toContain('Root cause analysis')
+    expect(analysis.text()).toContain('A missing service namespace caused the failures.')
+    expect(analysis.text()).toContain('Four MaaS tests failed.')
+    expect(analysis.text()).toContain('Feature Store tests timed out.')
+    expect(analysis.text()).toContain('Full TFA report')
+    expect(analysis.text()).toContain('The namespace was not recreated.')
+    expect(analysis.text()).not.toContain('agentic-tfa')
+    expect(analysis.text()).not.toContain('linked failed tests')
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
   })
 
   it('shows actionable agent analysis findings', async () => {
@@ -161,13 +158,12 @@ describe('BuildHealthReport', () => {
       await flushPromises()
       await flushPromises()
 
-      await wrapper.get('[aria-label="Open details for build #3400"]').trigger('click')
-      const dialog = wrapper.get('[role="dialog"]')
+      const analysis = wrapper.get('section[aria-label="Agent analysis"]')
 
-      expect(dialog.text()).toContain('Model Serving')
-      expect(dialog.text()).toContain('2 linked failed tests')
-      expect(dialog.text()).toContain('Three failed cases share the same deployment error.')
-      expect(dialog.text()).toContain('Jira: RHOAI-1234')
+      expect(analysis.text()).toContain('Model Serving')
+      expect(analysis.text()).toContain('2 linked failed tests')
+      expect(analysis.text()).toContain('Three failed cases share the same deployment error.')
+      expect(analysis.text()).toContain('Jira: RHOAI-1234')
     } finally {
       latestRun.agentAnalysis.findings = originalFindings
     }

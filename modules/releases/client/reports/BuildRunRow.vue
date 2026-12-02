@@ -43,7 +43,7 @@ function formatDate(value) {
     <button
       type="button"
       class="-mx-2 flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 rounded-lg px-2 py-1 text-left text-xs transition hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 dark:hover:bg-slate-700/50"
-      :aria-label="`Open details for build #${props.run.jenkins.buildNumber}`"
+      :aria-label="`View build #${props.run.jenkins.buildNumber}`"
       @click="$emit('open', props.run)"
     >
       <span class="grid h-7 w-7 shrink-0 place-items-center rounded-full" :class="resultIconClass(props.run.run.result)">
@@ -52,7 +52,7 @@ function formatDate(value) {
       <span class="font-bold text-slate-800 dark:text-slate-100">#{{ props.run.jenkins.buildNumber }}</span>
       <span class="font-semibold" :class="resultTextClass(props.run.run.result)">{{ resultLabel(props.run.run.result) }}</span>
       <span class="ml-auto text-slate-400 dark:text-slate-500">{{ formatDate(props.run.run.completedAt) }}</span>
-      <span class="font-bold text-blue-700 dark:text-blue-300">Details</span>
+      <span class="font-bold text-blue-700 dark:text-blue-300">View build</span>
     </button>
     <a
       :href="props.run.jenkins.buildUrl"

@@ -67,8 +67,8 @@ export const reports = [
   },
   {
     id: 'build-health',
-    label: 'Build Health',
-    description: 'Build health by release and environment, with recent success trends.',
+    label: 'Dashboard E2E Build Health',
+    description: 'Dashboard E2E build health by release and environment, with recent success trends.',
     icon: 'Activity',
     tags: ['Build', 'CI', 'Health'],
     component: defineAsyncComponent(() => import('./BuildHealthReport.vue'))

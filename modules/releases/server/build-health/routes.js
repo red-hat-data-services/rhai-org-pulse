@@ -295,9 +295,16 @@ function dailyTrendFor(runs, since, now = Date.now()) {
   return Array.from(buckets.values())
 }
 
+// The same order is used for summaries, reports and pages so tied builds agree.
+function compareRuns(first, second) {
+  const difference = Date.parse(second.run.completedAt) - Date.parse(first.run.completedAt)
+  if (difference) return difference
+  return first.runKey < second.runKey ? -1 : first.runKey > second.runKey ? 1 : 0
+}
+
 function makeReport(runs, version, days) {
   const selectedRuns = runs.filter(run => reportGroup(run) === version)
-  const latest = list => [...list].sort((a, b) => Date.parse(b.run.completedAt) - Date.parse(a.run.completedAt))[0] || null
+  const latest = list => [...list].sort(compareRuns)[0] || null
   const now = Date.now()
   const since = now - days * 24 * 60 * 60 * 1000
   const byEnvironment = new Map()
@@ -322,7 +329,7 @@ function makeReport(runs, version, days) {
       const completed = Date.parse(run.run.completedAt)
       return completed >= since && completed <= now
     })
-    .sort((a, b) => Date.parse(b.run.completedAt) - Date.parse(a.run.completedAt))
+    .sort(compareRuns)
   const unsuccessfulWindowRuns = windowRuns.filter(run => run.run.result !== 'SUCCESS')
   const status = environments.some(env => env.rolling.total && env.health === 'failing') ? 'failing'
     : environments.some(env => env.rolling.total && ['unstable', 'aborted'].includes(env.health)) ? 'needs-attention'
@@ -620,15 +627,38 @@ module.exports = function registerBuildHealthRoutes(router, context) {
    *     summary: List release versions and streams found in published builds
    *     tags: [Releases - Build Health]
    *     responses:
-   *       200: { description: Selectable report groups with labels and build counts }
+   *       200:
+   *         description: Selectable groups with counts and latest retained build metadata
+   *         content:
+   *           application/json:
+   *             schema:
+   *               type: object
+   *               properties:
+   *                 versions:
+   *                   type: array
+   *                   items:
+   *                     type: object
+   *                     properties:
+   *                       version: { type: string }
+   *                       label: { type: string }
+   *                       products: { type: array, items: { type: string } }
+   *                       runCount: { type: integer }
+   *                       latestBuild:
+   *                         type: object
+   *                         properties:
+   *                           runKey: { type: string }
+   *                           buildNumber: { type: integer }
+   *                           completedAt: { type: string, format: date-time }
+   *                           result: { type: string, enum: [SUCCESS, FAILURE, UNSTABLE, ABORTED] }
    */
   router.get('/build-health/versions', requireAuth, requireScope('releases:read'), async function (req, res) {
     const runs = await readRuns()
     const counts = new Map()
     for (const run of runs) {
       const group = reportGroup(run)
-      const entry = counts.get(group) || { version: group, label: reportLabel(group), products: new Set(), runCount: 0 }
+      const entry = counts.get(group) || { version: group, label: reportLabel(group), products: new Set(), runCount: 0, latestRun: null }
       if (run.release?.product) entry.products.add(run.release.product)
+      if (!entry.latestRun || compareRuns(run, entry.latestRun) < 0) entry.latestRun = run
       entry.runCount++
       counts.set(group, entry)
     }
@@ -636,7 +666,13 @@ module.exports = function registerBuildHealthRoutes(router, context) {
       version: entry.version,
       label: entry.label,
       products: Array.from(entry.products),
-      runCount: entry.runCount
+      runCount: entry.runCount,
+      latestBuild: {
+        runKey: entry.latestRun.runKey,
+        buildNumber: entry.latestRun.jenkins.buildNumber,
+        completedAt: entry.latestRun.run.completedAt,
+        result: entry.latestRun.run.result
+      }
     })).sort((a, b) => {
       if (a.version === ODH_NIGHTLY_GROUP) return -1
       if (b.version === ODH_NIGHTLY_GROUP) return 1
@@ -645,6 +681,43 @@ module.exports = function registerBuildHealthRoutes(router, context) {
       return b.version.localeCompare(a.version, undefined, { numeric: true })
     })
     return res.json({ versions })
+  })
+
+  /**
+   * @openapi
+   * /api/modules/releases/build-health/runs:
+   *   get:
+   *     summary: List retained builds for a release version or stream
+   *     tags: [Releases - Build Health]
+   *     parameters:
+   *       - in: query
+   *         name: version
+   *         required: true
+   *         description: Group key returned by the versions endpoint, such as 3.6 or stream:odh-nightly.
+   *         schema: { type: string }
+   *       - in: query
+   *         name: page
+   *         description: One-based page number, with 20 builds per page.
+   *         schema: { type: integer, minimum: 1, default: 1 }
+   *     responses:
+   *       200: { description: "Builds ordered by completion time, with pagination metadata" }
+   *       400: { description: Missing or invalid query parameters }
+   */
+  router.get('/build-health/runs', requireAuth, requireScope('releases:read'), async function (req, res) {
+    const version = typeof req.query.version === 'string' ? req.query.version.trim() : ''
+    const pageValue = req.query.page === undefined ? '1' : req.query.page
+    if (!version) return res.status(400).json({ error: 'version query parameter is required' })
+    if (typeof pageValue !== 'string' || !/^[1-9]\d*$/.test(pageValue) || !Number.isSafeInteger(Number(pageValue))) {
+      return res.status(400).json({ error: 'page must be a positive integer' })
+    }
+
+    const page = Number(pageValue)
+    const pageSize = 20
+    const runs = (await readRuns())
+      .filter(run => reportGroup(run) === version)
+      .sort(compareRuns)
+    const offset = (page - 1) * pageSize
+    return res.json({ runs: runs.slice(offset, offset + pageSize), total: runs.length, page, pageSize })
   })
 
   /**
