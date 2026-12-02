@@ -14,11 +14,11 @@ var FPDOR_CONFLUENCE_URL = 'https://redhat.atlassian.net/wiki/spaces/RHAI/pages/
 var MANDATORY_ITEMS = [
   'Target Version',
   'Feature Human Signoff',
-  'Components',
   'PM',
   'Assignee',
   'Release Type',
-  'Product Documentation Required'
+  'Product Documentation Required',
+  'Fix Version'
 ]
 
 var CRITERIA_ITEMS = [
@@ -152,6 +152,11 @@ function hasTargetVersion(feature) {
   return Array.isArray(tvs) && tvs.length > 0
 }
 
+function hasFixVersion(feature) {
+  var fvs = feature.fixVersions || []
+  return Array.isArray(fvs) && fvs.length > 0
+}
+
 function hasAssignee(feature) {
   return !!(feature.deliveryOwner || feature.assignee)
 }
@@ -253,18 +258,16 @@ function evalTargetVersion(feature) {
   return evalItem('Target Version', false, 'No target version set', 'mandatory')
 }
 
+function evalFixVersion(feature) {
+  if (hasFixVersion(feature)) return passViaField('Fix Version', 'Passed via Fix Version field', 'mandatory')
+  if (hasRpQg1Pass(feature)) return passViaLabel('Fix Version', 'rp-qg1-pass', 'mandatory')
+  return evalItem('Fix Version', false, 'No fix version set', 'mandatory')
+}
+
 function evalReleaseType(feature) {
   if (hasReleaseType(feature)) return passViaField('Release Type', 'Passed via Release Type field', 'mandatory')
   if (hasRpQg1Pass(feature)) return passViaLabel('Release Type', 'rp-qg1-pass', 'mandatory')
   return evalItem('Release Type', false, 'No release type set', 'mandatory')
-}
-
-function evalComponents(feature) {
-  if (countEngineeringComponents(feature) >= 1) {
-    return passViaField('Components', 'Passed via engineering component(s)', 'mandatory')
-  }
-  if (hasRpQg1Pass(feature)) return passViaLabel('Components', 'rp-qg1-pass', 'mandatory')
-  return evalItem('Components', false, 'Need ≥1 engineering component (excluding Documentation/UXD)', 'mandatory')
 }
 
 function evalPm(feature) {
@@ -503,11 +506,11 @@ function computeFPDoRReadiness(feature) {
   var evaluatorMap = {
     'Target Version': { fn: evalTargetVersion, returnedName: 'Target Version' },
     'Feature Human Signoff': { fn: evalFeatureHumanSignOff, returnedName: 'Feature human sign-off' },
-    'Components': { fn: evalComponents, returnedName: 'Components' },
     'PM': { fn: evalPm, returnedName: 'PM' },
     'Assignee': { fn: evalDeliveryOwner, returnedName: 'Delivery Owner' },
     'Release Type': { fn: evalReleaseType, returnedName: 'Release Type' },
-    'Product Documentation Required': { fn: evalDocsImpact, returnedName: 'Docs impact' }
+    'Product Documentation Required': { fn: evalDocsImpact, returnedName: 'Docs impact' },
+    'Fix Version': { fn: evalFixVersion, returnedName: 'Fix Version' }
   }
 
   var items = []
@@ -562,6 +565,7 @@ module.exports = {
   countEngineeringComponents: countEngineeringComponents,
   hasReleaseType: hasReleaseType,
   hasTargetVersion: hasTargetVersion,
+  hasFixVersion: hasFixVersion,
   hasAssignee: hasAssignee,
   hasPmAssigned: hasPmAssigned,
   hasPriority: hasPriority,

@@ -7,8 +7,8 @@ import { fpdorItemSeverity, SEVERITY_RANK } from './fpdor-severity.js'
 
 /** Descending importance within severity tiers (execution blockers first). */
 var FPDOR_IMPORTANCE_ORDER = [
-  'Components',
   'Target Version',
+  'Fix Version',
   'Assignee',
   'Release Type',
   'Product Documentation Required',
