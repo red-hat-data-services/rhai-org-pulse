@@ -42,12 +42,12 @@ describe('FPDoRPopover severity badge', function() {
 
   it('uses orange for high severity worst fail', function() {
     var wrapper = mountPopover({
-      passedCount: 16,
-      totalCount: 17,
+      passedCount: 6,
+      totalCount: 7,
       allApplicablePassed: false,
       items: [
-        { name: 'Docs impact', pass: false, group: 'mandatory' },
-        { name: 'UXD', pass: false, group: 'criteria' }
+        { name: 'Product Documentation Required', pass: false, group: 'mandatory' },
+        { name: 'PM', pass: false, group: 'mandatory' }
       ]
     }, 'not-ready')
 

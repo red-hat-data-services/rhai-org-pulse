@@ -9,33 +9,33 @@ import {
 describe('fpdor-display', function() {
   it('orders failed items by descending importance (critical before soft)', function() {
     var items = [
-      { name: 'UXD', pass: false },
-      { name: 'Child epics', pass: false },
-      { name: 'Docs impact', pass: false }
+      { name: 'PM', pass: false },
+      { name: 'Components', pass: false },
+      { name: 'Feature Human Signoff', pass: false }
     ]
     var failed = partitionFpdorItemsForDisplay(items).failed
     expect(failed.map(function(i) { return i.name })).toEqual([
-      'Child epics',
-      'Docs impact',
-      'UXD'
+      'Components',
+      'PM',
+      'Feature Human Signoff'
     ])
   })
 
   it('partitions failed, not-applicable, and passed', function() {
     var items = [
       { name: 'PM', pass: false },
-      { name: 'UXD', pass: true, state: 'not-applicable' },
+      { name: 'Feature Human Signoff', pass: true, state: 'not-applicable' },
       { name: 'Target Version', pass: true, state: 'passed' },
-      { name: 'Child epics', pass: false }
+      { name: 'Components', pass: false }
     ]
     var groups = partitionFpdorItemsForDisplay(items)
-    expect(groups.failed.map(function(i) { return i.name })).toEqual(['Child epics', 'PM'])
-    expect(groups.notApplicable.map(function(i) { return i.name })).toEqual(['UXD'])
+    expect(groups.failed.map(function(i) { return i.name })).toEqual(['Components', 'PM'])
+    expect(groups.notApplicable.map(function(i) { return i.name })).toEqual(['Feature Human Signoff'])
     expect(groups.passed.map(function(i) { return i.name })).toEqual(['Target Version'])
   })
 
-  it('covers all 17 checklist names in importance order', function() {
-    expect(FPDOR_IMPORTANCE_ORDER).toHaveLength(17)
+  it('covers all 7 checklist names in importance order', function() {
+    expect(FPDOR_IMPORTANCE_ORDER).toHaveLength(7)
   })
 
   it('classifies display groups', function() {
@@ -46,14 +46,14 @@ describe('fpdor-display', function() {
 
   it('sortFpdorItemsByImportance is stable within list', function() {
     var sorted = sortFpdorItemsByImportance([
-      { name: 'RICE' },
-      { name: 'Child epics' },
-      { name: 'Priority' }
+      { name: 'Feature Human Signoff' },
+      { name: 'Components' },
+      { name: 'PM' }
     ])
     expect(sorted.map(function(i) { return i.name })).toEqual([
-      'Child epics',
-      'Priority',
-      'RICE'
+      'Components',
+      'PM',
+      'Feature Human Signoff'
     ])
   })
 })

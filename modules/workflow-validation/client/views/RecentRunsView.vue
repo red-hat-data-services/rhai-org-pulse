@@ -104,6 +104,12 @@
                   <span class="inline-block whitespace-nowrap">{{ recordedTime(run.buildDate).split(', ')[0] }},</span>{{ ' ' }}<span class="inline-block whitespace-nowrap">{{ recordedTime(run.buildDate).split(', ')[1] }}</span>
                 </time>
                 <span v-else title="No verified RHOAI operator image build time is recorded for this run.">unavailable</span>
+                <div class="mt-1 text-xs">
+                  <button v-if="run.fbcFragment" type="button" aria-haspopup="dialog"
+                    class="rounded font-medium text-primary-700 underline hover:text-primary-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 dark:text-primary-300"
+                    @click.stop="openFbc(run.fbcFragment, $event.currentTarget)" @keydown.enter.stop>{{ run.fbcFragment.status === 'unavailable' ? 'FBC unavailable' : 'View FBC' }}</button>
+                  <span v-else class="text-gray-500 dark:text-gray-400">FBC not recorded</span>
+                </div>
               </td>
               <td class="whitespace-nowrap px-5 py-4 text-gray-600 dark:text-gray-300">
                 <time v-if="validTime(run.timestamp)" :datetime="run.timestamp">
@@ -145,6 +151,7 @@
       </nav>
       <p class="border-t border-gray-100 px-5 py-3 text-xs text-gray-500 dark:border-gray-700 dark:text-gray-400">— means a count is unavailable. For a suite run, Workflows shows planned workflows with a recorded result / planned workflows. Passed, Failed, and Skipped count tasks.</p>
     </div>
+    <RunFbcDialog v-if="selectedFbc" :fragment="selectedFbc" @close="closeFbc" />
   </div>
 </template>
 <script setup>
@@ -153,6 +160,7 @@ import { X } from 'lucide-vue-next'
 import { RECENT_RUNS_PAGE_SIZE, formatSuiteName, syncQueryParams, useWorkflowValidation } from '../composables/useWorkflowValidation'
 import RecentVersionSelect from '../components/RecentVersionSelect.vue'
 import RecentFilterSelect from '../components/RecentFilterSelect.vue'
+import RunFbcDialog from '../components/RunFbcDialog.vue'
 import VersionSummaryPanel from '../components/VersionSummaryPanel.vue'
 import * as versionRules from '../../lib/versions.js'
 import { safeExternalUrl } from '../utils/external-url'
@@ -240,6 +248,20 @@ const hasFilters = computed(() => appliedChips.value.length > 0)
 const emptySummary = () => ({ suiteRuns: null, workflows: null, tasks: null, passed: null, failed: null, skipped: null, bugs: null })
 const summary = ref(emptySummary()), bugFilterIncomplete = ref(false)
 const tableScroll = ref(null), chipList = ref(null), clearFiltersButton = ref(null)
+const selectedFbc = ref(null)
+let fbcTrigger
+function openFbc(fragment, trigger) {
+  fbcTrigger = trigger
+  selectedFbc.value = fragment
+}
+async function closeFbc() {
+  const trigger = fbcTrigger
+  fbcTrigger = null
+  selectedFbc.value = null
+  await nextTick()
+  const focusTarget = trigger?.isConnected ? trigger : clearFiltersButton.value
+  focusTarget?.focus()
+}
 const inputClass = 'mt-1 block w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900'
 const buttonClass = 'rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700'
 const formatter = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'medium', timeZone: 'UTC' })

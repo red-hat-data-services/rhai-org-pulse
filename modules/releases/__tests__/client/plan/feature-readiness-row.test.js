@@ -91,11 +91,11 @@ describe('FeatureReadinessRow fail chips', function() {
       title: 'Severity chips',
       confidence: 'committed',
       fpdor: {
-        passedCount: 15,
-        applicableCount: 17,
+        passedCount: 5,
+        applicableCount: 7,
         items: [
           { name: 'Target Version', pass: false },
-          { name: 'UXD', pass: false }
+          { name: 'Feature Human Signoff', pass: false }
         ]
       }
     })
@@ -104,8 +104,8 @@ describe('FeatureReadinessRow fail chips', function() {
     expect(chips.length).toBe(2)
     expect(chips[0].attributes('title')).toContain('Critical')
     expect(chips[0].classes().join(' ')).toContain('border-red-200')
-    expect(chips[1].attributes('title')).toContain('Soft')
-    expect(chips[1].classes().join(' ')).toContain('border-yellow-200')
+    expect(chips[1].attributes('title')).toContain('Medium')
+    expect(chips[1].classes().join(' ')).toContain('border-amber-200')
   })
 
   it('renders AI First / Legacy path chip', function() {

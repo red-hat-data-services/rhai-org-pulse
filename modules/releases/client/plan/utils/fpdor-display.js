@@ -1,29 +1,19 @@
 /**
  * FPDoR checklist display order — severity for attention, not for gating.
- * Ready remains: all 17 items; N/A counts as pass; only pass === false blocks.
+ * Ready remains: all 7 items; N/A counts as pass; only pass === false blocks.
  */
 
 import { fpdorItemSeverity, SEVERITY_RANK } from './fpdor-severity.js'
 
 /** Descending importance within severity tiers (execution blockers first). */
 var FPDOR_IMPORTANCE_ORDER = [
-  'Child epics',
   'Components',
   'Target Version',
-  'Delivery Owner',
+  'Assignee',
   'Release Type',
-  'Requirements clarity',
-  'Acceptance criteria',
-  'Priority',
-  'RICE',
-  'Docs impact',
-  'Cross-team deps',
+  'Product Documentation Required',
   'PM',
-  'Risks & assumptions',
-  'Architectural alignment',
-  'Feature human sign-off',
-  'Source RFE / AI SDLC',
-  'UXD'
+  'Feature Human Signoff'
 ]
 
 function fpdorItemImportanceIndex(name) {
