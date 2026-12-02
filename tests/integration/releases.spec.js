@@ -4718,7 +4718,7 @@ test.describe('Releases CVE Upstream Components @releases', () => {
     expect(response.ok()).toBe(true);
     const snapshot = await response.json();
     expect(snapshot.upstreamComponentDataVersion).toBe(2);
-    expect(snapshot.openIssueRecords).toHaveLength(8);
+    expect(snapshot.openIssueRecords).toHaveLength(10);
     expect(snapshot.openIssueRecords.every(record => Array.isArray(record.labels))).toBe(true);
     expect(snapshot.openIssueRecords.some(record => typeof record.upstreamComponent === 'string')).toBe(true);
     expect(snapshot.openIssueRecords.every(record => record.cvss === null || typeof record.cvss === 'string')).toBe(true);
