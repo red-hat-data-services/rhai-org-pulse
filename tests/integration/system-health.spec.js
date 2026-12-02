@@ -1326,7 +1326,7 @@ test.describe('Test Execution Dashboard @system-health', () => {
     });
 
     // RHOAI Releases: Nightly Build Stability matrix with only the nightly BVT day
-    await expect(releasesTabPanel(page).getByRole('heading', { name: 'Nightly Build Stability', exact: true })).toBeVisible();
+    await expect(releasesTabPanel(page).getByRole('heading', { name: 'RHOAI Nightly Build Stability - DSC Readiness', exact: true })).toBeVisible();
     const deployment = releasesTabPanel(page).locator('.rhoai-deployment-section');
     await expect(deployment.locator('.nightly-matrix')).toBeVisible();
     await expect(deployment.locator('.date-header-btn')).toHaveCount(1);
@@ -1384,21 +1384,32 @@ test.describe('Test Execution Dashboard @system-health', () => {
     // One column per day of the default 5-day window, newest first
     const matrix = releases.locator('.rhoai-deployment-section .nightly-matrix');
     await expect(matrix.locator('th.date-header')).toHaveCount(5);
-    await expect(matrix.locator('th.date-header').nth(0)).toContainText('No nightly run');
-    await expect(matrix.locator('th.date-header').nth(1)).toContainText('No 3.7 EA1 run');
+    await expect(matrix.locator('th.date-header').nth(0)).toContainText('No available nightly builds');
+    await expect(matrix.locator('th.date-header').nth(1)).toContainText('No available 3.7 EA1 nightly builds');
     // That date only had a 3.6 run: it does not open a panel of other versions' runs
     await expect(matrix.locator('th.date-header').nth(1).locator('.date-header-btn')).toHaveCount(0);
 
     // Cells do not open the day panel; the date header does
     await matrix.locator('td.data-cell .cell-btn').first().click();
     await expect(page.locator('.nightly-day-popup')).toHaveCount(0);
-    await matrix.locator(`.date-header-btn[title="Show all builds on ${twoDaysAgo.date}"]`).click();
+    // "More info" under the date opens that day's runs and Jira
+    const twoDaysAgoBtn = matrix.locator(`.date-header-btn[title="Show all builds on ${twoDaysAgo.date}"]`);
+    await expect(twoDaysAgoBtn.locator('.more-info-label')).toHaveText('More info');
+    await twoDaysAgoBtn.click();
     await expect(page.locator('.nightly-day-popup')).toContainText(`Runs on ${twoDaysAgo.date}`);
+    await expect(page.locator('.nightly-day-popup [data-testid="run-jira-line"]')).toBeVisible();
     await page.keyboard.press('Escape');
 
     // Older moves the whole window back by its length
+    const toBefore = await releases.locator('#te-filter-to').inputValue();
     await releases.getByRole('button', { name: /Older 5 days/ }).click();
-    await expect(matrix.locator(`.date-header-btn[title="Show all builds on ${twoDaysAgo.date}"]`)).toHaveCount(0);
+    await expect(releases.locator('#te-filter-to')).not.toHaveValue(toBefore);
+
+    // No data before Nov 26: an earlier From is clamped, and Older stops there
+    await releases.locator('#te-filter-from').fill('2026-11-20');
+    await releases.locator('#te-filter-from').dispatchEvent('change');
+    await expect(releases.locator('#te-filter-from')).toHaveValue('2026-11-26');
+    await expect(releases.getByRole('button', { name: /Older \d+ days/ })).toBeDisabled();
 
     expectNoBenignConsoleErrors(page);
   });
