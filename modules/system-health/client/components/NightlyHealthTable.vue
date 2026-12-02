@@ -135,8 +135,15 @@
                 <template v-if="cellFor(day, rowId)">
                   <div
                     class="cell"
-                    :class="`cell-${nightlyCellTone(cellFor(day, rowId))}`"
-                    :title="deploymentReasonTooltip(selectedRun(day), rowId)"
+                    :class="[
+                      `cell-${nightlyCellTone(cellFor(day, rowId))}`,
+                      { 'cell--has-reason': cellReason(day, rowId) }
+                    ]"
+                    v-bind="cellReason(day, rowId) ? { tabindex: 0, 'aria-describedby': reasonTipId } : {}"
+                    @mouseenter="showReasonTip(day, rowId, $event)"
+                    @mouseleave="hideReasonTip"
+                    @focus="showReasonTip(day, rowId, $event)"
+                    @blur="hideReasonTip"
                   >
                     <div
                       class="cell-pct"
@@ -169,6 +176,18 @@
       </table>
     </div>
 
+    <Teleport to="body">
+      <div
+        v-if="reasonTip"
+        :id="reasonTipId"
+        role="tooltip"
+        class="test-execution-theme nightly-day-popup nightly-reason-tip"
+        :style="reasonTipStyle"
+      >
+        <div class="nightly-reason-tip-label">Why the deployment failed</div>
+        <div class="nightly-reason-tip-text">{{ reasonTip.text }}</div>
+      </div>
+    </Teleport>
     <Teleport to="body">
       <div
         v-if="selectedDayEntry"
@@ -520,6 +539,43 @@ function dismissDayPanel() {
       restore.focus()
     }
   })
+}
+
+const reasonTipId = useId()
+const reasonTip = ref(null)
+const REASON_TIP_WIDTH = 320
+
+const reasonTipStyle = computed(() => ({
+  top: `${reasonTip.value?.top ?? 0}px`,
+  left: `${reasonTip.value?.left ?? 0}px`,
+  width: `${REASON_TIP_WIDTH}px`
+}))
+
+function cellReason(day, rowId) {
+  return deploymentReasonTooltip(selectedRun(day), rowId)
+}
+
+/** Small card under the RHOAI Deployment cell with the run's failure reason (hover or keyboard focus). */
+function showReasonTip(day, rowId, event) {
+  const text = cellReason(day, rowId)
+  const target = event?.currentTarget
+  if (!text || !target?.getBoundingClientRect) return
+  const rect = target.getBoundingClientRect()
+  const margin = 8
+  const gap = 6
+  const width = Math.min(REASON_TIP_WIDTH, Math.max(0, window.innerWidth - POPUP_VIEWPORT_GUTTER))
+  const left = Math.min(
+    Math.max(margin, rect.left + rect.width / 2 - width / 2),
+    window.innerWidth - width - margin
+  )
+  let top = rect.bottom + gap
+  // Estimated height; flip above the cell near the bottom of the viewport.
+  if (top + 90 > window.innerHeight - margin) top = Math.max(margin, rect.top - 90 - gap)
+  reasonTip.value = { text, top, left }
+}
+
+function hideReasonTip() {
+  reasonTip.value = null
 }
 
 function onMatrixDayClick(date, event) {
@@ -1068,6 +1124,41 @@ html.dark .cell-substatus.dsc-status-not-ready {
   border-radius: 8px;
   background: var(--te-panel-bg-strong, #ffffff);
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+}
+
+.cell--has-reason {
+  cursor: help;
+}
+
+.cell--has-reason:focus-visible {
+  outline: 2px solid var(--te-accent, #2563eb);
+  outline-offset: 1px;
+}
+
+.nightly-reason-tip {
+  position: fixed;
+  z-index: 2100;
+  max-width: calc(100vw - 24px);
+  padding: 10px 12px;
+  border-radius: 8px;
+  box-sizing: border-box;
+  pointer-events: none;
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: left;
+}
+
+.nightly-reason-tip-label {
+  margin-bottom: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  opacity: 0.7;
+}
+
+.nightly-reason-tip-text {
+  overflow-wrap: anywhere;
 }
 
 .day-panel--popup {
