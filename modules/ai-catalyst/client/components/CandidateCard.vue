@@ -33,7 +33,13 @@ const starsDisplay = computed(() => {
     <!-- Header -->
     <div class="flex items-start justify-between gap-2 mb-3">
       <div class="min-w-0 flex-1">
-        <h3 class="text-sm font-semibold text-gray-900 dark:text-gray-100 truncate">{{ candidate.title }}</h3>
+        <h3 class="text-sm font-semibold text-gray-900 dark:text-gray-100">
+          <button
+            type="button"
+            class="block max-w-full truncate text-left hover:underline"
+            @click.stop="emit('select', candidate)"
+          >{{ candidate.title }}</button>
+        </h3>
         <div class="flex items-center gap-2 mt-1">
           <CategoryBadge :category="candidate.category" :pillars="pillars" :pillar="candidate.pillar" />
           <span v-if="candidate.itemType === 'trend'" class="text-[10px] px-1.5 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-400">trend</span>

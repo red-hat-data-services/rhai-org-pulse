@@ -18,7 +18,7 @@ const BOARD_MONTH_RE = new RegExp(`^${BOARD_MONTH_PATTERN}$`);
 const BOARD_NAME_RE = new RegExp(`^board-${BOARD_MONTH_PATTERN}$`);
 
 function availableBoards(index) {
-  return (index?.boards || []).filter(board => BOARD_MONTH_RE.test(board.month));
+  return (index?.boards || []).filter(board => typeof board?.month === 'string' && BOARD_MONTH_RE.test(board.month));
 }
 const STORAGE_PREFIX = 'ai-catalyst';
 const INDEX_PATH = `${STORAGE_PREFIX}/index.json`;
@@ -1020,6 +1020,7 @@ module.exports = function registerRoutes(router, context) {
         syncRunning,
         configError,
         boardCount: boards.length,
+        rejectedBoardCount: (index.boards?.length ?? 0) - boards.length,
         boards,
         feed: {
           url: feedUrl,

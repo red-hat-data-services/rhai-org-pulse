@@ -56,6 +56,7 @@ async function loadCandidates() {
 }
 
 function onSelectCandidate(candidate) {
+  saveBoardMonth(nav, selectedMonth.value, { push: false })
   nav.navigateTo('candidate-detail', { id: candidate.uniqueId || candidate.link, month: selectedMonth.value })
 }
 

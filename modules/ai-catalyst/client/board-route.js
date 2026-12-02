@@ -7,7 +7,8 @@ export function isBoardRoute(view) {
   return module === 'ai-catalyst' && activeView === view
 }
 
-export function saveBoardMonth(nav, month) {
+export function saveBoardMonth(nav, month, { push = true } = {}) {
+  if (nav.params.value.month === month) return
   const [path, query] = window.location.hash.split('?')
   if (query) {
     // Core reads with URLSearchParams but its writer expects valid URI escapes.
@@ -15,5 +16,5 @@ export function saveBoardMonth(nav, month) {
       .map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`).join('&')
     if (normalized !== query) history.replaceState(history.state, '', `${path}?${normalized}`)
   }
-  nav.updateParams?.({ month }, { push: false })
+  nav.updateParams?.({ month }, { push })
 }

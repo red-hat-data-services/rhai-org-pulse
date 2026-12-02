@@ -55,7 +55,7 @@ const feasibilityMeta = computed(() => getFeasibilityMeta(candidate.value?.feasi
 const feasibilityReason = computed(() => String(candidate.value?.feasibilityReason || '').trim())
 const gateNote = computed(() => {
   const text = String(candidate.value?.boardGateReason || '').trim()
-  if (/^Repo feasibility -?\d+(?:\.\d+)? (?:meets|is below) the >= -?\d+ monthly board gate\.$/i.test(text)) return ''
+  if (text === feasibilityReason.value || /^Repo feasibility -?\d+(?:\.\d+)? (?:meets|is below) the >= -?\d+ monthly board gate\.$/i.test(text)) return ''
   return text
 })
 
@@ -139,11 +139,12 @@ function goBack() {
     <!-- Error -->
     <div v-else-if="error" class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4">
       <p class="text-sm text-red-700 dark:text-red-400">{{ error }}</p>
-      <a
+      <button
         v-if="!candidateId"
-        :href="`#/ai-catalyst/board${candidateMonth ? `?month=${encodeURIComponent(candidateMonth)}` : ''}`"
+        type="button"
+        @click="nav.navigateTo('board', { month: candidateMonth })"
         class="mt-2 inline-block text-sm underline"
-      >Open Monthly Board</a>
+      >Open Monthly Board</button>
     </div>
 
     <template v-else-if="candidate">

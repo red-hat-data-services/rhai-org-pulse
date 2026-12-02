@@ -142,7 +142,7 @@ describe('ai-catalyst server module', () => {
 
   it('excludes invalid cached months from the picker, detail lookup, totals, and counts', async () => {
     const storage = makeStorage({
-      'ai-catalyst/index.json': { boards: [{ month: '2026-13' }, { month: '2026-12' }] },
+      'ai-catalyst/index.json': { boards: [null, { month: '2026-13' }, { month: '2026-12' }] },
       'ai-catalyst/boards/2026-13.json': [{ uniqueId: 'org/shared', feasible: true, impactScore: 1 }],
       'ai-catalyst/boards/2026-12.json': [{ uniqueId: 'org/shared', feasible: false, impactScore: 9 }],
       'ai-catalyst/showcase/showcase-data.json': { entries: [], pillars: [] },
@@ -159,7 +159,7 @@ describe('ai-catalyst server module', () => {
       expect(response.json).toHaveBeenCalledWith(expect.objectContaining(body))
     }
     const diagnostics = context.registerDiagnostics.mock.calls[0][0]
-    expect(await diagnostics()).toMatchObject({ boardCount: 1, boards: [{ month: '2026-12' }] })
+    expect(await diagnostics()).toMatchObject({ boardCount: 1, rejectedBoardCount: 2, boards: [{ month: '2026-12' }] })
     const invalidStats = { json: vi.fn(), status: vi.fn().mockReturnThis() }
     await handlers['/stats']({ query: { month: '2026-13' } }, invalidStats)
     expect(invalidStats.status).toHaveBeenCalledWith(400)

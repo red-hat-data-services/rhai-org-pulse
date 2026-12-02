@@ -319,6 +319,6 @@ describe('Board', () => {
 
     await wrapper.find('select').setValue('2026-05')
     await flushPromises()
-    expect(updateParams).toHaveBeenCalledWith({ month: '2026-05' }, { push: false })
+    expect(updateParams).toHaveBeenCalledWith({ month: '2026-05' }, { push: true })
   })
 })

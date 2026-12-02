@@ -23,6 +23,21 @@ describe('CandidateDetail feed-field rendering', () => {
     vi.resetAllMocks()
   })
 
+  it('shows a reason shared with the gate only once', async () => {
+    const reason = 'The required hardware is unavailable.'
+    const wrapper = mountWith({
+      title: 'Candidate',
+      category: 'agentic-ai',
+      feasible: false,
+      feasibilityReason: reason,
+      boardPassesGate: false,
+      boardGateReason: ` ${reason} `,
+    })
+    await flushPromises()
+    expect(wrapper.text().split(reason)).toHaveLength(2)
+    expect(wrapper.text()).toContain('Gate: Fail')
+  })
+
   it('does not claim a GPU or Dockerfile stance when the feed says unknown or blank', async () => {
     const wrapper = mountWith({
       title: 'HN item',

@@ -70,7 +70,7 @@ test('@ai-catalyst Board filters preserve index loading and errors', async ({ pa
 test('@ai-catalyst incomplete candidate links lead to the requested board', async ({ page }) => {
   await page.goto('/#/ai-catalyst/candidate-detail?month=2026-06');
   await expect(page.getByText('This link is missing a candidate ID.')).toBeVisible();
-  await page.getByRole('link', { name: 'Open Monthly Board' }).click();
+  await page.getByRole('button', { name: 'Open Monthly Board' }).click();
   await expect(page.getByRole('heading', { name: 'Monthly Board' })).toBeVisible();
   await expect(page.locator('main select').first()).toHaveValue('2026-06');
 });
@@ -383,6 +383,10 @@ test.describe('AI Catalyst Report @ai-catalyst', () => {
     await expect(page.locator('[data-testid="feasibility-verdict"]')).toBeVisible();
     await page.getByRole('button', { name: 'Back', exact: true }).click();
     await expect(heading).toBeVisible();
+    await expect(monthSelect).toHaveValue('2026-06');
+    await page.goBack();
+    await expect(monthSelect).toHaveValue('2026-09');
+    await page.goForward();
     await expect(monthSelect).toHaveValue('2026-06');
 
     const appErrors = page.errors.filter(e => !/status of (429|404)/.test(e.message));

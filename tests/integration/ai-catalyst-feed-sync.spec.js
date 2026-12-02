@@ -606,7 +606,10 @@ test.describe('AI Catalyst feed sync (local stub) @ai-catalyst', () => {
     await expect(cardFor('Low Impact High Legacy')).toContainText('Gate: Pass');
 
     // Open the producer-ID candidate, then go back.
-    await cardTitles.first().click();
+    const candidateButton = page.getByRole('button', { name: 'Top Impact Candidate', exact: true });
+    await candidateButton.focus();
+    await expect(candidateButton).toBeFocused();
+    await page.keyboard.press('Enter');
     await expect(page.locator('main h1')).toHaveText('Top Impact Candidate');
     await expect(page.locator('[data-testid="feasibility-verdict"]')).toHaveText('Not feasible');
     await expect(page.locator('[data-testid="feasibility-reason"]')).toContainText('Requires proprietary weights');
@@ -614,6 +617,7 @@ test.describe('AI Catalyst feed sync (local stub) @ai-catalyst', () => {
     await expect(page.locator('main')).not.toContainText('Container Readiness');
 
     await page.getByRole('button', { name: 'Back', exact: true }).click();
+    await expect(page).toHaveURL(/\/board\?month=2026-07$/);
     await expect(page.locator('h1').filter({ hasText: 'Monthly Board' })).toBeVisible();
     await expect(page.locator('select').first()).toHaveValue('2026-07');
 
