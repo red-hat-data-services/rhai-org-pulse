@@ -1,6 +1,6 @@
 <template>
   <span v-if="badge" data-testid="run-status"
-    class="inline-block whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold"
+    class="inline-block max-w-full whitespace-normal rounded-full px-2.5 py-0.5 text-center text-xs font-semibold"
     :class="badge.classes">
     {{ badge.label }}
   </span>

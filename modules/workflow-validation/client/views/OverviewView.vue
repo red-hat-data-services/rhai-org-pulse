@@ -12,7 +12,7 @@
       <a :href="recentRunsHref" class="font-medium text-primary-700 underline dark:text-primary-300">Recent Runs</a>
       <div class="mt-2 flex flex-wrap items-center gap-2">
         <p class="break-all">{{ formatSuiteName(nav.params.value.testSuite) }} · {{ nav.params.value.invocationId }}</p>
-        <RunStatusBadge :status="selectedSuiteExecution?.runStatus?.state" />
+        <RunStatusBadge :status="selectedRunStatus" />
         <button v-if="hasLoaded" type="button" :disabled="loading" class="font-medium text-primary-700 underline dark:text-primary-300" @click="loadAll">Refresh</button>
       </div>
     </div>
@@ -181,6 +181,12 @@ const hasLoaded = ref(false)
 let requestId = 0
 const unreachable = ref('')
 const selectedSuiteExecution = ref(null)
+const selectedRunStatus = computed(() => {
+  const run = selectedSuiteExecution.value
+  const params = nav?.params?.value
+  if (unreachable.value || !run || run.suite !== params?.testSuite || run.invocationId !== params?.invocationId) return undefined
+  return run.runStatus?.state
+})
 const plannedWorkflows = computed(() => {
   const run = selectedSuiteExecution.value
   return exactRun.value && run?.suiteRun && Number.isInteger(run.workflowsExpected) ? run.workflowsExpected : null

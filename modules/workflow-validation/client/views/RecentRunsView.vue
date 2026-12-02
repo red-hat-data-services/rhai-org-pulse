@@ -66,7 +66,7 @@
     <div v-if="hasLoaded" :aria-busy="loading" class="overflow-hidden rounded-xl border border-gray-100 bg-white dark:border-gray-700 dark:bg-gray-800">
       <div ref="tableScroll" role="region" aria-label="Recent runs table" tabindex="0" @focusin="revealFocusedRow($event.target)"
         class="table-scroll relative overflow-auto focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-500">
-        <table class="compact-summary w-full min-w-[74rem] table-fixed text-left text-sm">
+        <table class="compact-summary w-full min-w-[69rem] table-fixed text-left text-sm">
           <caption class="sr-only">Recent Workflow Validation runs. Select a run to open its details.</caption>
           <colgroup>
             <col v-for="(width, index) in columnWidths" :key="index" :style="{ width: `${width}%` }">

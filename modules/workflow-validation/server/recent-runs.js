@@ -136,7 +136,11 @@ module.exports = function createRecentRuns({ parseVersion, normalizeVersion, nor
     // Bind version-sorted cursors to all run versions, including runs outside the current page.
     const versionsHash = sortField === 'version' ? hash(available.map(row =>
       JSON.stringify([row.suite, row.invocationId, normalizeVersion(row.rhoaiVersion)])).sort().join('\n')) : null;
-    const statusesHash = sortField === 'status' ? hash(available.map(row =>
+    const matching = selectRuns(available, filters);
+    const bugsIncomplete = matching.some(row => row._bugKeysIncomplete || !Array.isArray(row._bugKeys));
+    const rows = matching.filter(row => !filters.bugsOnly || row.hasBugs === true || row.bugs > 0)
+      .sort((a, b) => compareRows(a, b, sortField, direction));
+    const statusesHash = sortField === 'status' ? hash(rows.map(row =>
       JSON.stringify([row.suite, row.invocationId, row.runStatus?.state ?? null])).sort().join('\n')) : null;
     if (cursor && ((versionsHash && cursor.versionsHash !== versionsHash) || (statusesHash && cursor.statusesHash !== statusesHash))) {
       const error = new Error(`Run ${sortField === 'version' ? 'versions' : 'statuses'} changed. Return to the first page to continue.`);
@@ -144,10 +148,6 @@ module.exports = function createRecentRuns({ parseVersion, normalizeVersion, nor
       throw error;
     }
     const options = { versions: normalizeVersions(available.map(row => row.rhoaiVersion)), suites: [...new Set(available.map(row => row.suite))].sort() };
-    const matching = selectRuns(available, filters);
-    const bugsIncomplete = matching.some(row => row._bugKeysIncomplete || !Array.isArray(row._bugKeys));
-    const rows = matching.filter(row => !filters.bugsOnly || row.hasBugs === true || row.bugs > 0)
-      .sort((a, b) => compareRows(a, b, sortField, direction));
     let origin;
     if (cursor) origin = available.find(row => cursor.v === 1
       ? row.suite === cursor.anchor[1] && row.invocationId === cursor.anchor[2]

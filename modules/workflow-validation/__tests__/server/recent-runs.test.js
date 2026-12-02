@@ -221,6 +221,20 @@ describe('Recent Runs multi-version and column sorting', () => {
     expect(pageRecentRuns(sample, request({ ...query, versions: [...versions].reverse(), cursor: first.nextCursor })).start).toBe(2)
   })
 
+  it('keeps a status cursor valid when only filtered-out runs change status', () => {
+    const updatedAt = new Date().toISOString()
+    const sample = Array.from({ length: 4 }, (_, index) => ({
+      suite: index === 2 ? 'other_suite' : 'release_gate', invocationId: `run-${index}`,
+      hasBugs: index !== 3, _bugKeys: [], runStatus: { state: 'waiting', updatedAt }
+    }))
+    const query = { pageSize: '1', suite: 'release_gate', bugsOnly: 'true', sortField: 'status' }
+    const first = pageRecentRuns(sample, request(query))
+    const next = request({ ...query, cursor: first.nextCursor })
+    sample[2].runStatus.state = 'running'
+    sample[3].runStatus.state = 'running'
+    expect(pageRecentRuns(sample, next).rows.map(row => row.invocationId)).toEqual(['run-1'])
+  })
+
   it('uses release order for versions and visible suite names for alphabetic sorting', () => {
     const version = pageRecentRuns(input, request({ sortField: 'version' }))
     expect(version.rows[0].rhoaiVersion).toBe('3.10.0')
