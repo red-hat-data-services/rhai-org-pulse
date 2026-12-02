@@ -32,8 +32,8 @@ describe('Recent Runs', () => {
     expect(request(0).getAll('suites')).toEqual(['aramco', 'release_gate'])
     expect(Object.fromEntries(request(0))).toMatchObject({ pageSize: '20', includeBugs: 'false', includeBugTickets: 'true', includeSummary: 'true', sortField: 'timestamp', sortDir: 'desc' })
     expect(wrapper.findAll('tbody tr')).toHaveLength(3)
-    expect(wrapper.findAll('thead th').map(cell => cell.attributes('aria-label'))).toEqual(['Test suite', 'Version', 'RHOAI build (UTC)', 'Executed at (UTC)', 'Issues found', 'Workflows', 'Tasks', 'Passed', 'Failed', 'Skipped', 'Bugs'])
-    expect(wrapper.findAll('th button')).toHaveLength(4)
+    expect(wrapper.findAll('thead th').map(cell => cell.attributes('aria-label'))).toEqual(['Test suite', 'Version', 'RHOAI build (UTC)', 'Executed at (UTC)', 'Status', 'Issues found', 'Workflows', 'Tasks', 'Passed', 'Failed', 'Skipped', 'Bugs'])
+    expect(wrapper.findAll('th button')).toHaveLength(5)
     expect(wrapper.findAll('th select')).toHaveLength(0)
     expect(wrapper.get('button[aria-label="Sort execution time"]').text()).toContain('↓')
     expect(wrapper.get('nav[aria-label="Recent run pages"]').text()).toContain('Showing 1–3 of 3 runs')
@@ -54,7 +54,7 @@ describe('Recent Runs', () => {
     await flushPromises()
     expect(wrapper.get('[data-testid="summary-suiteRuns"] dd').text()).toBe('47')
     expect(wrapper.get('[data-testid="summary-bugs"] dd').text()).toBe('7')
-    expect(wrapper.get('tbody tr').findAll('td').slice(5).map(cell => cell.text())).toEqual(['3', '12', '9', '1', '2', '2'])
+    expect(wrapper.get('tbody tr').findAll('td').slice(6).map(cell => cell.text())).toEqual(['3', '12', '9', '1', '2', '2'])
     await button('Next').trigger('click')
     await flushPromises()
     expect(request(-1).get('cursor')).toBe('next-page')
@@ -536,7 +536,7 @@ describe('Recent Runs', () => {
     const nav = { params, updateParams: vi.fn(values => { params.value = { ...params.value, ...values } }) }
     wrapper = mount(RecentRunsView, { global: { provide: { moduleNav: nav } } })
     await flushPromises()
-    for (const [index, field, first] of [[0, 'suite', 'asc'], [1, 'version', 'desc'], [2, 'buildDate', 'desc'], [3, 'timestamp', 'desc']]) {
+    for (const [index, field, first] of [[0, 'suite', 'asc'], [1, 'version', 'desc'], [2, 'buildDate', 'desc'], [3, 'timestamp', 'desc'], [4, 'status', 'asc']]) {
       await wrapper.findAll('th button')[index].trigger('click')
       await flushPromises()
       expect(request(-1).get('sortField')).toBe(field)
@@ -546,7 +546,7 @@ describe('Recent Runs', () => {
       await flushPromises()
       expect(request(-1).get('sortDir')).not.toBe(first)
     }
-    for (const [index, first] of [[0, 'asc'], [1, 'desc'], [2, 'desc'], [3, 'desc']]) {
+    for (const [index, first] of [[0, 'asc'], [1, 'desc'], [2, 'desc'], [3, 'desc'], [4, 'asc']]) {
       await wrapper.findAll('th button')[index].trigger('click')
       await flushPromises()
       expect(request(-1).get('sortDir')).toBe(first)
@@ -554,7 +554,7 @@ describe('Recent Runs', () => {
       expect(request(-1).has('cursor')).toBe(false)
     }
     expect(JSON.parse(params.value.recentVersions)).toEqual(['3.6.0-ea.2', '3.5.0'])
-    expect(params.value.recentSortField).toBe('timestamp')
+    expect(params.value.recentSortField).toBe('status')
   })
 
   it('reverses a pending sort on a second click and ignores the earlier response', async () => {
@@ -615,11 +615,11 @@ describe('Recent Runs', () => {
     wrapper = mount(RecentRunsView)
     await flushPromises()
     const [suiteRun, withoutIds, adHoc] = wrapper.findAll('tbody tr')
-    const workflows = row => row.findAll('td')[5]
+    const workflows = row => row.findAll('td')[6]
     expect(suiteRun.get('[data-testid="run-kind"]').text()).toBe('Suite run')
     expect(workflows(suiteRun).get('span').text()).toBe('2 / 3')
     expect(workflows(suiteRun).get('[data-testid="run-workflows-missing"]').text()).toBe('1 without a result')
-    expect(suiteRun.findAll('td')[9].text()).toBe(String(suiteRuns.rows[0].skipped))
+    expect(suiteRun.findAll('td')[10].text()).toBe(String(suiteRuns.rows[0].skipped))
     expect(workflows(suiteRun).attributes('title')).toBe('No result recorded for Fraud Detection Workflow Validation Spec')
     expect(withoutIds.get('[data-testid="run-kind"]').text()).toBe('Suite run')
     expect(workflows(withoutIds).get('span').text()).toBe('— / 3')
@@ -627,7 +627,7 @@ describe('Recent Runs', () => {
     expect(workflows(withoutIds).attributes('title')).toBe('Suite coverage is unavailable for this run.')
     // An ad hoc run keeps every result; it only has no expected count.
     expect(adHoc.get('[data-testid="run-kind"]').text()).toBe('Ad hoc')
-    expect(adHoc.findAll('td').slice(5).map(cell => cell.text())).toEqual(['1', '4', '4', '0', '0', '0'])
+    expect(adHoc.findAll('td').slice(6).map(cell => cell.text())).toEqual(['1', '4', '4', '0', '0', '0'])
     expect(workflows(adHoc).attributes('title')).toBeUndefined()
     apiRequest.mockResolvedValue(page([{ ...suiteRuns.rows[0], workflowsRan: 3, workflowsMissing: [] }]))
     await button('Refresh').trigger('click')

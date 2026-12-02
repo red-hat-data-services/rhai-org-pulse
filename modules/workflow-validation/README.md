@@ -67,6 +67,17 @@ read in batches of at most 200 runs. Jira label decisions retain their
 existing one-minute cache. Refresh bypasses these caches. All database
 operations are searches.
 
+## Run status
+
+The **Status** column in Recent Runs and the run details show the status from
+`workflow-run-status` for the matching `telemetry_suite` and `invocation_id`.
+Director reports **Waiting** after discovery and **Running** from the first
+test. It refreshes the status every 30 seconds. After two minutes without an
+update, Org Pulse shows **Status unknown** on refresh. A dash marks a run whose
+status was never recorded. **Completed** means the test runner ended. Suite
+coverage shows how many planned workflows have a result. The Status column is
+sortable. Org Pulse needs search access to the status index.
+
 ## Suite runs and ad hoc runs
 
 A **suite run** was scheduled by name in CI (`SUITE=<name>`) for a test suite

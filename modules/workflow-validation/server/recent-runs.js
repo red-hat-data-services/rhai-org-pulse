@@ -1,9 +1,12 @@
 /** Lightweight filtering and pagination of complete suite/invocation run groups. */
 const { createHash } = require('node:crypto');
 const { summarizeRuns } = require('./run-summary');
+const { currentRunStatus } = require('./run-status');
+const statusOrder = new Map(['waiting', 'running', 'finished', 'interrupted', 'unknown'].map((state, index) => [state, index]));
+const numericSorts = new Set(['timestamp', 'buildDate', 'status']);
 /** Create paging helpers with the same release rules used by the client. */
 module.exports = function createRecentRuns({ parseVersion, normalizeVersion, normalizeVersions, compareVersions, suiteLabel }) {
-  const SORT_FIELDS = ['timestamp', 'version', 'suite', 'buildDate'];
+  const SORT_FIELDS = ['timestamp', 'version', 'suite', 'buildDate', 'status'];
   /** Reject an invalid paged request with a client-facing BAD_REQUEST error. */
   function invalid(message) { const error = new Error(message); error.code = 'BAD_REQUEST'; throw error; }
   /** Read a bounded optional query string and reject non-string values. */
@@ -70,11 +73,12 @@ module.exports = function createRecentRuns({ parseVersion, normalizeVersion, nor
       const legacy = [1, 2].includes(cursor?.v) && sortField === 'timestamp' && selected.length <= 1 && !filters.bugsOnly && !filters.suiteRunsOnly && !filters.suites;
       const validScope = cursor?.scope === scope || (legacy && cursor.scope === legacyScope);
       const value = cursor?.anchor?.[0];
-      const validValue = ['timestamp', 'buildDate'].includes(sortField) ? value === null || (Number.isSafeInteger(value) && Number.isFinite(new Date(value).getTime()))
+      const validValue = numericSorts.has(sortField) ? value === null || (Number.isSafeInteger(value) && Number.isFinite(new Date(value).getTime()))
         : sortField === 'suite' ? value === null : value === null || (typeof value === 'string' && value.length <= 256);
       if ((!legacy && cursor?.v !== 3) || !validScope || !['after', 'before'].includes(cursor.direction)
         || !Array.isArray(cursor.anchor) || cursor.anchor.length !== 3 || !validValue
         || (cursor.versionsHash !== undefined && (typeof cursor.versionsHash !== 'string' || !/^[a-f0-9]{64}$/.test(cursor.versionsHash)))
+        || (cursor.statusesHash !== undefined && (typeof cursor.statusesHash !== 'string' || !/^[a-f0-9]{64}$/.test(cursor.statusesHash)))
         || !cursor.anchor.slice(1).every(value => typeof value === 'string' && value.length > 0
           && (cursor.v === 1 || /^[a-f0-9]{64}$/.test(value)))) invalid('Cursor does not match the current filters and sorting');
     } else if (query.cursor !== undefined && typeof query.cursor !== 'string') invalid('Invalid recent-run cursor');
@@ -84,15 +88,17 @@ module.exports = function createRecentRuns({ parseVersion, normalizeVersion, nor
   function time(value) { const parsed = typeof value === 'string' && value ? Date.parse(value) : NaN; return Number.isFinite(parsed) ? parsed : null; }
   /** Return a comparable release label; missing and unparseable versions sort last. */
   function versionValue(row) { const value = normalizeVersion(row.rhoaiVersion); return parseVersion(value) ? value : null; }
+  function runTime(row) { return time(row.timestamp ?? row.announcedAt ?? row.runStatus?.startedAt); }
   /** Select the normalized value used to order the requested column. */
   function sortValue(row, field) {
     if (field === 'buildDate') return time(row.buildDate);
-    return field === 'timestamp' ? time(row.timestamp ?? row.announcedAt) : field === 'version' ? versionValue(row) : suiteLabel(row.suite);
+    if (field === 'status') return statusOrder.get(row.runStatus?.state) ?? null;
+    return field === 'timestamp' ? runTime(row) : field === 'version' ? versionValue(row) : suiteLabel(row.suite);
   }
   /** Compare valid values in the selected direction while keeping null values last. */
   function compareValues(a, b, field, direction) {
     if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1;
-    const value = ['timestamp', 'buildDate'].includes(field) ? a - b : field === 'version' ? compareVersions(a, b)
+    const value = numericSorts.has(field) ? a - b : field === 'version' ? compareVersions(a, b)
       : a.localeCompare(b, 'en', { numeric: true, sensitivity: 'base' });
     return value * (direction === 'asc' ? 1 : -1);
   }
@@ -113,7 +119,7 @@ module.exports = function createRecentRuns({ parseVersion, normalizeVersion, nor
     const until = filters.dateTo ? Date.parse(`${filters.dateTo}T00:00:00Z`) + 86400000 : null;
     return rows.filter(row => {
       if (!hasRunIdentity(row)) return false;
-      const recorded = time(row.timestamp ?? row.announcedAt);
+      const recorded = runTime(row);
       return (!filters.versions.length || filters.versions.includes(normalizeVersion(row.rhoaiVersion)))
         && (!filters.suite || row.suite === filters.suite) && (!filters.suites || filters.suites.includes(row.suite))
         && (!filters.runQuery || row.invocationId.toLowerCase().includes(filters.runQuery))
@@ -124,12 +130,16 @@ module.exports = function createRecentRuns({ parseVersion, normalizeVersion, nor
   /** Filter complete groups, sort globally, and return a stable anchored page. */
   function pageRecentRuns(allRows, request, jiraHost) {
     const { filters, direction, sortField, pageSize, scope, cursor } = request;
-    const available = allRows.filter(hasRunIdentity);
+    const now = Date.now();
+    const available = allRows.filter(hasRunIdentity).map(row => row.runStatus
+      ? { ...row, runStatus: currentRunStatus(row.runStatus, now) } : row);
     // Bind version-sorted cursors to all run versions, including runs outside the current page.
     const versionsHash = sortField === 'version' ? hash(available.map(row =>
       JSON.stringify([row.suite, row.invocationId, normalizeVersion(row.rhoaiVersion)])).sort().join('\n')) : null;
-    if (cursor && sortField === 'version' && cursor.versionsHash !== versionsHash) {
-      const error = new Error('Run versions changed. Return to the first page to continue.');
+    const statusesHash = sortField === 'status' ? hash(available.map(row =>
+      JSON.stringify([row.suite, row.invocationId, row.runStatus?.state ?? null])).sort().join('\n')) : null;
+    if (cursor && ((versionsHash && cursor.versionsHash !== versionsHash) || (statusesHash && cursor.statusesHash !== statusesHash))) {
+      const error = new Error(`Run ${sortField === 'version' ? 'versions' : 'statuses'} changed. Return to the first page to continue.`);
       error.code = 'STALE_CURSOR';
       throw error;
     }
@@ -150,6 +160,7 @@ module.exports = function createRecentRuns({ parseVersion, normalizeVersion, nor
         if (sortField === 'timestamp') {
           anchored.timestamp = cursor.anchor[0] === null ? null : new Date(cursor.anchor[0]).toISOString();
           delete anchored.announcedAt;
+          delete anchored.runStatus;
         }
         if (sortField === 'version') anchored.rhoaiVersion = cursor.anchor[0];
         if (sortField === 'buildDate') anchored.buildDate = cursor.anchor[0] === null ? null : new Date(cursor.anchor[0]).toISOString();
@@ -161,11 +172,13 @@ module.exports = function createRecentRuns({ parseVersion, normalizeVersion, nor
     const start = page.length ? rows.indexOf(page[0]) : -1, end = start + page.length;
     const encode = (row, way) => Buffer.from(JSON.stringify({ v: 3, scope, direction: way,
       ...(versionsHash ? { versionsHash } : {}),
+      ...(statusesHash ? { statusesHash } : {}),
       anchor: [sortField === 'suite' ? null : sortValue(row, sortField), hash(row.suite), hash(row.invocationId)] })).toString('base64url');
     return { rows: page.map(row => {
       const { suite, invocationId, timestamp, rhoaiVersion, buildDate = null, buildDateStatus = null, fbcFragment = null } = row;
       return { suite, invocationId, timestamp, rhoaiVersion, buildDate, buildDateStatus, fbcFragment,
         ...(row.hasExecutions === false ? { hasExecutions: false, announcedAt: row.announcedAt } : {}),
+        ...(row.runStatus ? { runStatus: row.runStatus } : {}),
         ...(request.includeSummary ? Object.fromEntries(['workflows', 'tasks', 'passed', 'failed', 'skipped', 'bugs'].map(key => [key, row[key] ?? null])) : {}),
         ...(request.includeSummary ? { hasBugs: row.hasBugs ?? (row.bugs == null ? null : row.bugs > 0) } : {}),
         // Absent when announcements could not be read: unknown is neither a suite run nor ad hoc.

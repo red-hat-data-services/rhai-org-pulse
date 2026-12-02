@@ -23,6 +23,7 @@ const { FBC_RUN_KEY, fbcRunKey, exactKeyword, normalizeImageTimestamp, readFbcFr
 const { taskAggregations, workflowVerdictAggregation, recoverSkipped, groupCounts, emptyExecutionCounts } = require('./run-summary');
 const { readOpenPriorityBugs } = require('./open-priority-bugs');
 const { markSuiteRuns, addCoverage, suiteRunDetail } = require('./suite-runs');
+const { mergeRunStatuses, readRunStatus } = require('./run-status');
 const recentRunTools = import('../lib/versions.js').then(rules => require('./recent-runs')(rules));
 
 /** Wrap an async handler so OpenSearch connectivity errors become clean HTTP responses. */
@@ -662,7 +663,7 @@ module.exports = function registerRoutes(router, context) {
    *       - { in: query, name: suites, schema: { type: array, maxItems: 50, items: { type: string } }, style: form, explode: true, description: Match any selected test suite; paged mode only; cannot combine with suite }
    *       - { in: query, name: version, schema: { type: string } }
    *       - { in: query, name: versions, schema: { type: array, maxItems: 50, items: { type: string } }, style: form, explode: true, description: Match any selected version; paged mode only; cannot combine with version }
-   *       - { in: query, name: sortField, schema: { type: string, enum: [timestamp, version, suite, buildDate], default: timestamp }, description: Global sort column in paged mode }
+   *       - { in: query, name: sortField, schema: { type: string, enum: [timestamp, version, suite, buildDate, status], default: timestamp }, description: Global sort column in paged mode }
    *       - { in: query, name: latest, schema: { type: boolean } }
    *       - { in: query, name: limit, schema: { type: integer, minimum: 1, maximum: 200 }, description: Limit run groups after ordering newest first }
    *       - { in: query, name: includeBugs, schema: { type: boolean, default: true }, description: Set false for lightweight run metadata without RCA retrieval }
@@ -722,7 +723,9 @@ module.exports = function registerRoutes(router, context) {
             metadataOnly: true, includeCounts: recent.includeSummary, isClosed: () => closed
           });
           if (rows === null || closed) return;
-          rows = await markSuiteRuns(rows, (index, body) => client.search(index, body), () => closed);
+          const search = (index, body) => client.search(index, body);
+          rows = await mergeRunStatuses(rows, search, () => closed);
+          rows = await markSuiteRuns(rows, search, () => closed);
           if (closed) return;
           if (recent.includeSummary) rows = rows.map(row => row.hasExecutions === false ? { ...row, ...emptyExecutionCounts() } : row);
           if (rows.length) {
@@ -827,7 +830,7 @@ module.exports = function registerRoutes(router, context) {
    *       - { in: path, name: suite, required: true, schema: { type: string } }
    *       - { in: path, name: invocationId, required: true, schema: { type: string } }
    *     responses:
-   *       200: { description: "Test run detail. Fields for suite coverage have the same meaning as in the paged run list. Announced runs without executions return hasExecutions false and an empty tests list." }
+   *       200: { description: "Test run detail. Fields for suite coverage have the same meaning as in the paged run list. A known run without executions returns hasExecutions false and an empty tests list. Director status is available as runStatus when recorded." }
    *       404: { description: Test run not found }
    */
   router.get('/test-suites/:suite/:invocationId', requireAuth, safe(async function (req, res) {
@@ -845,8 +848,10 @@ module.exports = function registerRoutes(router, context) {
       ]
     });
     const tests = hits.map((hit) => ({ id: hit._id, ...hit._source }));
-    const suiteRun = await suiteRunDetail(suite, invocationId, osSearch, tests.length > 0);
-    if (!tests.length && suiteRun.suiteRun !== true) return res.status(404).json({ error: 'Test run not found' });
+    const [suiteRun, runStatus] = await Promise.all([
+      suiteRunDetail(suite, invocationId, osSearch, tests.length > 0), readRunStatus(suite, invocationId, osSearch)
+    ]);
+    if (!tests.length && suiteRun.suiteRun !== true && !runStatus) return res.status(404).json({ error: 'Test run not found' });
     // Naming mismatch: RCA run_id is the execution invocation_id.
     // Execution run_id is obsolete legacy ETL data and is never this join key.
     const findings = await productBugFindings({}, { invocationIds: [invocationId] });
@@ -858,6 +863,7 @@ module.exports = function registerRoutes(router, context) {
       suite,
       invocationId,
       ...suiteRun,
+      ...(runStatus ? { runStatus, hasExecutions: tests.length > 0 } : {}),
       timestamp: latest.timestamp || null,
       rhoaiVersion: latest.rhoai_version || null,
       rhodsOperatorDigest: latest.rhods_operator_digest || null,

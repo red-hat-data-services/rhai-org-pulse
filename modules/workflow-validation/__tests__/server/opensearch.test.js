@@ -8,6 +8,7 @@ const {
   BUGS_INDEX,
   IMAGES_INDEX,
   SUITE_RUNS_INDEX,
+  RUN_STATUS_INDEX,
   getOpenSearchConfig,
   createOpenSearchClient,
   readAll,
@@ -31,9 +32,9 @@ function isImagesQuery(url, body) {
   return url.endsWith(`/${IMAGES_INDEX}/_search`) && Boolean(body?.query?.terms?.['invocation_id.keyword'] || body?.query?.terms?.invocation_id)
 }
 
-/** Stub fetch for a server whose suite-run announcement index does not exist; every other request reaches the handler. */
+/** Stub fetch for a server without either run metadata index. */
 function stubFetchWithoutAnnouncements(handler) {
-  vi.stubGlobal('fetch', (url, options) => url.includes(`/${SUITE_RUNS_INDEX}/`)
+  vi.stubGlobal('fetch', (url, options) => [SUITE_RUNS_INDEX, RUN_STATUS_INDEX].some(index => url.includes(`/${index}/`))
     ? Promise.resolve(jsonResponse({ error: { type: 'index_not_found_exception' } }, 404)) : handler(url, options))
 }
 
@@ -940,19 +941,19 @@ describe('workflow-validation live schema routes', () => {
     const read = query => route({ query: { pageSize: '20', ...query } }, makeResponse())
     await read({})
     await read({ version: '3.6' })
-    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(fetch).toHaveBeenCalledTimes(3)
     await read({ refresh: 'true' })
-    expect(fetch).toHaveBeenCalledTimes(4)
+    expect(fetch).toHaveBeenCalledTimes(6)
     now += 10_001
     await read({})
-    expect(fetch).toHaveBeenCalledTimes(6)
+    expect(fetch).toHaveBeenCalledTimes(9)
     process.env.WORKFLOW_VALIDATION_OPENSEARCH_URL = 'https://changed.example'
     await read({})
-    expect(fetch).toHaveBeenCalledTimes(8)
+    expect(fetch).toHaveBeenCalledTimes(12)
     expect(fetch.mock.lastCall[0]).toMatch(/^https:\/\/changed.example\//)
     await route({ query: { includeBugs: 'false' } }, makeResponse())
     await route({ query: { includeBugs: 'false' } }, makeResponse())
-    expect(fetch).toHaveBeenCalledTimes(10) // Legacy callers remain uncached.
+    expect(fetch).toHaveBeenCalledTimes(14) // Legacy callers remain uncached.
   })
 
   it('keeps newer refresh results cached when an older scan finishes later', async () => {
@@ -995,7 +996,7 @@ describe('workflow-validation live schema routes', () => {
     expect(response.listenerCount('close')).toBe(0)
     const connected = makeResponse()
     await route({ query: { pageSize: '20' } }, connected)
-    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(fetch).toHaveBeenCalledTimes(4)
     expect(connected.body.total).toBe(0)
   })
 
@@ -1014,7 +1015,7 @@ describe('workflow-validation live schema routes', () => {
     expect(failed.statusCode).toBe(503)
     const retry = makeResponse()
     await route({ query: { pageSize: '20' } }, retry)
-    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(fetch).toHaveBeenCalledTimes(4)
     expect(retry.body.total).toBe(0)
   })
 

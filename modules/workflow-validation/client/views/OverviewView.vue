@@ -10,7 +10,11 @@
 
     <div v-if="exactRun" class="mb-4 text-sm text-gray-600 dark:text-gray-300">
       <a :href="recentRunsHref" class="font-medium text-primary-700 underline dark:text-primary-300">Recent Runs</a>
-      <p class="mt-2 break-all">{{ formatSuiteName(nav.params.value.testSuite) }} · {{ nav.params.value.invocationId }}</p>
+      <div class="mt-2 flex flex-wrap items-center gap-2">
+        <p class="break-all">{{ formatSuiteName(nav.params.value.testSuite) }} · {{ nav.params.value.invocationId }}</p>
+        <RunStatusBadge :status="selectedSuiteExecution?.runStatus?.state" />
+        <button v-if="hasLoaded" type="button" :disabled="loading" class="font-medium text-primary-700 underline dark:text-primary-300" @click="loadAll">Refresh</button>
+      </div>
     </div>
     <FilterBar
       v-else
@@ -152,6 +156,7 @@ import { ServerCrash as ServerCrashIcon } from 'lucide-vue-next'
 import FilterBar from '../components/FilterBar.vue'
 import OutcomeDonut from '../components/OutcomeDonut.vue'
 import DashboardTestTable from '../components/DashboardTestTable.vue'
+import RunStatusBadge from '../components/RunStatusBadge.vue'
 import BugRow from '../components/BugRow.vue'
 import { isVisibleJiraIssue } from '../utils/product-bugs'
 import { useCostVisibility } from '../composables/useCostVisibility'

@@ -66,7 +66,7 @@
     <div v-if="hasLoaded" :aria-busy="loading" class="overflow-hidden rounded-xl border border-gray-100 bg-white dark:border-gray-700 dark:bg-gray-800">
       <div ref="tableScroll" role="region" aria-label="Recent runs table" tabindex="0" @focusin="revealFocusedRow($event.target)"
         class="table-scroll relative overflow-auto focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-500">
-        <table class="compact-summary w-full min-w-[66rem] table-fixed text-left text-sm">
+        <table class="compact-summary w-full min-w-[74rem] table-fixed text-left text-sm">
           <caption class="sr-only">Recent Workflow Validation runs. Select a run to open its details.</caption>
           <colgroup>
             <col v-for="(width, index) in columnWidths" :key="index" :style="{ width: `${width}%` }">
@@ -120,8 +120,17 @@
                   <time v-if="validTime(run.announcedAt)" :datetime="run.announcedAt" class="mt-1 block text-xs text-gray-500 dark:text-gray-400">
                     Announced {{ recordedTime(run.announcedAt) }}
                   </time>
+                  <time v-else-if="validTime(run.runStatus?.startedAt)" :datetime="run.runStatus.startedAt" class="mt-1 block text-xs text-gray-500 dark:text-gray-400">
+                    Started {{ recordedTime(run.runStatus.startedAt) }}
+                  </time>
                 </template>
                 <span v-else>Unavailable</span>
+              </td>
+              <td class="px-3 py-4" data-testid="run-status-cell">
+                <RunStatusBadge v-if="run.runStatus" :status="run.runStatus.state" />
+                <span v-else class="text-gray-500 dark:text-gray-400" title="Run status unavailable">
+                  <span aria-hidden="true">—</span><span class="sr-only">Run status unavailable</span>
+                </span>
               </td>
               <td class="px-5 py-4">
                 <a v-if="run.bugTickets?.status === 'ready' && safeExternalUrl(run.bugTickets.url)"
@@ -141,7 +150,7 @@
                 </span>
               </td>
             </tr>
-            <tr v-if="!runs.length"><td colspan="11" class="px-5 py-12 text-center text-gray-500 dark:text-gray-400">{{ page.total ? 'This page has changed. Use Previous to return to the first page.' : hasFilters ? 'No runs match these filters.' : 'No runs are available.' }}</td></tr>
+            <tr v-if="!runs.length"><td :colspan="columnWidths.length" class="px-5 py-12 text-center text-gray-500 dark:text-gray-400">{{ page.total ? 'This page has changed. Use Previous to return to the first page.' : hasFilters ? 'No runs match these filters.' : 'No runs are available.' }}</td></tr>
           </tbody>
         </table>
       </div>
@@ -161,6 +170,7 @@ import { RECENT_RUNS_PAGE_SIZE, formatSuiteName, syncQueryParams, useWorkflowVal
 import RecentVersionSelect from '../components/RecentVersionSelect.vue'
 import RecentFilterSelect from '../components/RecentFilterSelect.vue'
 import RunFbcDialog from '../components/RunFbcDialog.vue'
+import RunStatusBadge from '../components/RunStatusBadge.vue'
 import VersionSummaryPanel from '../components/VersionSummaryPanel.vue'
 import * as versionRules from '../../lib/versions.js'
 import { safeExternalUrl } from '../utils/external-url'
@@ -172,7 +182,8 @@ const columns = [
   { field: 'suite', label: 'Test suite', sortLabel: 'Sort test suite', firstDirection: 'asc' },
   { field: 'version', label: 'Version', sortLabel: 'Sort version', firstDirection: 'desc' },
   { field: 'buildDate', label: 'RHOAI build (UTC)', sortLabel: 'Sort RHOAI build time', firstDirection: 'desc' },
-  { field: 'timestamp', label: 'Executed at (UTC)', sortLabel: 'Sort execution time', firstDirection: 'desc' }
+  { field: 'timestamp', label: 'Executed at (UTC)', sortLabel: 'Sort execution time', firstDirection: 'desc' },
+  { field: 'status', label: 'Status', sortLabel: 'Sort run status', firstDirection: 'asc' }
 ]
 const countColumns = [
   { key: 'workflows', label: 'Workflows' },
@@ -182,7 +193,7 @@ const countColumns = [
   { key: 'skipped', label: 'Skipped', tone: 'text-amber-600 dark:text-amber-400' },
   { key: 'bugs', label: 'Bugs' }
 ]
-const columnWidths = [20, 8, 13, 13, 11, 8, 5, 6, 5, 6, 5]
+const columnWidths = [18, 8, 12, 12, 11, 10, 7, 4, 5, 4, 5, 4]
 const fields = { runQuery: 'recentRun', datePreset: 'recentDatePreset', dateFrom: 'recentFrom', dateTo: 'recentTo', sortField: 'recentSortField', sortDir: 'recentSort', cursor: 'recentCursor', bugsOnly: 'recentBugsOnly', suiteRunsOnly: 'recentSuiteRunsOnly' }
 const legacyFilters = ['recentVersion', 'recentVersions', ...Object.values(fields)]
 const unfiltered = () => ({ versions: [], suites: [], runQuery: '', datePreset: 'all', dateFrom: '', dateTo: '', sortField: 'timestamp', sortDir: 'desc', cursor: '', bugsOnly: false, suiteRunsOnly: false })

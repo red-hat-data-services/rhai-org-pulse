@@ -199,6 +199,20 @@ describe('Recent Runs multi-version and column sorting', () => {
       expect(pageRecentRuns(sample, request({ ...query, cursor: pages[index].previousCursor })).rows).toEqual(pages[index - 1].rows)
   })
 
+  it('sorts by run status, keeps missing status last, and rejects a changed status cursor', () => {
+    const updatedAt = new Date().toISOString()
+    const sample = [null, 'finished', 'running', 'waiting'].map((state, index) => ({ ...rows[index],
+      ...(state ? { runStatus: { state, updatedAt } } : {}) }))
+    const query = { pageSize: '2', sortField: 'status', sortDir: 'asc' }
+    const first = pageRecentRuns(sample, request(query))
+    expect(first.rows.map(row => row.runStatus?.state)).toEqual(['waiting', 'running'])
+    const next = request({ ...query, cursor: first.nextCursor })
+    expect(pageRecentRuns(sample, next).rows.map(row => row.runStatus?.state)).toEqual(['finished', undefined])
+    expect(pageRecentRuns(sample, request({ ...query, sortDir: 'desc' })).rows.map(row => row.runStatus?.state)).toEqual(['finished', 'running'])
+    sample[3].runStatus.state = 'running'
+    expect(() => pageRecentRuns(sample, next)).toThrow(/Run statuses changed/)
+  })
+
   it('keeps cursor scope stable when unknown labels differ only in case or numeric spelling', () => {
     const sample = ['Custom', 'custom', 'build2', 'build02'].map((rhoaiVersion, index) => ({ ...rows[index], rhoaiVersion }))
     const versions = sample.map(row => row.rhoaiVersion)

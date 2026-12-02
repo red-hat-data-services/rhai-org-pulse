@@ -8,6 +8,7 @@ const TASKS_INDEX = 'workflow-task-executions';
 const BUGS_INDEX = 'workflow-root-causes';
 const IMAGES_INDEX = 'workflow-execution-images';
 const SUITE_RUNS_INDEX = 'workflow-suite-runs';
+const RUN_STATUS_INDEX = 'workflow-run-status';
 
 /** Read all hits in a stable sort order, rejecting incomplete results. */
 async function readAll(search, index, body, isClosed) {
@@ -192,7 +193,7 @@ function taskFilters(q = {}) {
 }
 
 module.exports = {
-  RUNS_INDEX, TASKS_INDEX, BUGS_INDEX, IMAGES_INDEX, SUITE_RUNS_INDEX,
+  RUNS_INDEX, TASKS_INDEX, BUGS_INDEX, IMAGES_INDEX, SUITE_RUNS_INDEX, RUN_STATUS_INDEX,
   getOpenSearchConfig, createOpenSearchClient, readAll,
   runFilters, taskFilters, bugFilters, timestampRange
 };
