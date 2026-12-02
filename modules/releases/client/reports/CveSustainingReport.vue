@@ -92,7 +92,7 @@
             </a>
           </div>
           <div>
-            <p class="text-xs font-semibold uppercase tracking-widest text-red-200">Open CVES for which a release is pending{{ filters.hasActiveFilters.value ? ' (filtered)' : '' }}</p>
+            <p class="text-xs font-semibold uppercase tracking-widest text-red-200">Open CVEs for which a release is pending{{ filters.hasActiveFilters.value ? ' (filtered)' : '' }}</p>
             <a :href="agg.releasePending_jql.value" target="_blank" rel="noopener noreferrer"
               class="text-3xl font-extrabold hover:underline decoration-dotted cursor-pointer inline-flex items-center gap-1.5"
               title="View release pending CVEs in Jira">
@@ -967,7 +967,7 @@ function drillDownByComponentStatus(componentName, releasePending) {
   openDrillDown(
     `${securityComponentDisplayLabel(componentName)} — ${releasePending ? 'Release Pending' : 'Open (not Release Pending)'}`,
     issues,
-    item?.jql
+    item ? (releasePending ? item.releasePendingJql : item.openNotReleasePendingJql) : ''
   )
 }
 

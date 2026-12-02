@@ -3271,7 +3271,7 @@ test.describe('Releases CVE Sustaining Report @releases', () => {
 
     // Open CVEs banner
     await expect(page.locator('text=Open CVEs').first()).toBeVisible();
-    await expect(page.locator('text=Open CVES for which a release is pending').first()).toBeVisible();
+    await expect(page.locator('text=Open CVEs for which a release is pending').first()).toBeVisible();
 
     // Due date section
     await expect(page.locator('text=CVEs by Due Date').first()).toBeVisible();
@@ -3651,7 +3651,7 @@ test.describe('Releases CVE Sustaining Report @releases', () => {
     await expect(dueDateLegend).toContainText('Past due');
     await expect(dueDateLegend).toContainText('Due within 7 days');
     await expect(page.getByText('SLA breached', { exact: true })).toBeVisible();
-    await expect(page.getByText('Open CVES for which a release is pending', { exact: true })).toBeVisible();
+    await expect(page.getByText('Open CVEs for which a release is pending', { exact: true })).toBeVisible();
     expect(report.summary.releasePending).toMatchObject({ count: expect.any(Number) });
     expect(decodeURIComponent(report.summary.releasePending.jql)).toContain('status = "Release Pending"');
     await expect(page.getByText('All open vulnerabilities', { exact: true }).locator('..')).toHaveClass(/bg-white/);
@@ -3819,7 +3819,7 @@ test.describe('Releases CVE Sustaining Report @releases', () => {
     await expect(page.locator('text=Showing all open CVEs').first()).not.toBeVisible();
 
     // Release Pending banner count follows the active filters
-    await expect(page.locator('text=Open CVES for which a release is pending (filtered)').first()).toBeVisible();
+    await expect(page.locator('text=Open CVEs for which a release is pending (filtered)').first()).toBeVisible();
 
     expect(page.errors).toHaveLength(0);
   });

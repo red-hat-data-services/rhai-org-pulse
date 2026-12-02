@@ -107,7 +107,9 @@ function buildComponentCounts(issues, searchBase, filterJql) {
       count,
       releasePendingCount: releasePendingCounts[component] || 0,
       pct: parseFloat(((count / total) * 100).toFixed(2)),
-      jql: jqlUrl(searchBase, BASE_JQL + filterJql + quoteComponent(component))
+      jql: jqlUrl(searchBase, BASE_JQL + filterJql + quoteComponent(component)),
+      releasePendingJql: jqlUrl(searchBase, RELEASE_PENDING_JQL + filterJql + quoteComponent(component)),
+      openNotReleasePendingJql: jqlUrl(searchBase, `${BASE_JQL} AND status != "Release Pending"` + filterJql + quoteComponent(component))
     }))
     .sort((a, b) => b.count - a.count)
 }

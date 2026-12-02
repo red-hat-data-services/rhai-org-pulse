@@ -45,6 +45,11 @@ describe('useCveAggregation Jira links', () => {
       expect.objectContaining({ component: 'Model Serving', count: 2, releasePendingCount: 1 }),
       expect.objectContaining({ component: 'Pipelines', count: 1, releasePendingCount: 1 })
     ])
+    const modelServingRow = aggregation.openCvesByComponent.value[0]
+    expect(decodeURIComponent(modelServingRow.releasePendingJql)).toContain('status = "Release Pending"')
+    expect(decodeURIComponent(modelServingRow.releasePendingJql)).toContain('component = "Model Serving"')
+    expect(decodeURIComponent(modelServingRow.openNotReleasePendingJql)).toContain('status != "Release Pending"')
+    expect(decodeURIComponent(modelServingRow.openNotReleasePendingJql)).toContain('component = "Model Serving"')
 
     // Mirror the component wiring: filters.filterItems() narrows the records
     // before they reach the composable; activeFilterDisplay only drives JQL.

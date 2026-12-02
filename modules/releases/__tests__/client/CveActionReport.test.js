@@ -75,7 +75,7 @@ describe('CveActionReport', () => {
     ])
     expect(charts[1].props('data').datasets.map(dataset => dataset.data[0])).toEqual([2, 0, 1, 0, 1])
     expect(wrapper.text()).toContain('All open vulnerabilities')
-    expect(wrapper.text()).toContain('Open CVES for which a release is pending')
+    expect(wrapper.text()).toContain('Open CVEs for which a release is pending')
     expect(wrapper.text()).toContain('SLA breached')
     expect(wrapper.text()).toContain('No SLA date')
     expect(summaryCard(wrapper, 'All open vulnerabilities').classes()).toContain('bg-white')

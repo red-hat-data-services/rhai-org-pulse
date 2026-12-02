@@ -38,7 +38,7 @@
 
       <section class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <SummaryCard label="All open vulnerabilities" :item="data.summary?.openVulnerabilities" />
-        <SummaryCard label="Open CVES for which a release is pending" :item="data.summary?.releasePending" />
+        <SummaryCard label="Open CVEs for which a release is pending" :item="data.summary?.releasePending" />
         <SummaryCard label="SLA breached" :item="data.summary?.slaBreached" :emphasis="true" />
         <SummaryCard label="Obsolete issues" :item="data.summary?.obsoleteIssues" />
         <SummaryCard label="No SLA date" :item="data.summary?.noSlaDate" />
