@@ -229,6 +229,7 @@ Each refresh handler declares its own cadence. Handlers that ran within their wi
 | GitLab contributions | 12h | GitLab GraphQL API |
 | Execution pipeline | 12h | Releases feature data |
 | Hygiene refresh | 12h | Hygiene rules evaluation |
+| Build health lifecycle | 24h | Product Pages lifecycle phases for E2E stream visibility |
 | Backup | 24h | S3 backup of data directory |
 
 Most CronJob ticks complete in seconds (only handlers past their cadence run).

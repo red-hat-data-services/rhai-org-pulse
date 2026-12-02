@@ -77,7 +77,7 @@ const counts = computed(() => ({
     </div>
     <div class="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
       <button v-for="item in versions" :key="item.version" type="button" :aria-pressed="selectedVersion === item.version" class="min-w-0 rounded-lg border p-3 text-left transition hover:border-blue-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600" :class="[selectedVersion === item.version ? 'border-blue-500 ring-1 ring-blue-500' : borderClass(item), cardClass(item)]" @click="emit('select', item.version)">
-        <span class="flex items-center gap-2"><span class="h-2.5 w-2.5 shrink-0 rounded-full" :class="dotClass(item)" aria-hidden="true"></span><span class="min-w-0 break-words text-xs font-bold">{{ label(item) }}</span></span>
+        <span class="flex flex-wrap items-center gap-2"><span class="h-2.5 w-2.5 shrink-0 rounded-full" :class="dotClass(item)" aria-hidden="true"></span><span class="min-w-0 break-words text-xs font-bold">{{ label(item) }}</span><span v-if="item.unsupported && item.version !== 'stream:odh-nightly' && item.version !== 'unversioned'" class="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 dark:bg-slate-700 dark:text-slate-200">Unsupported</span></span>
         <span class="mt-2 block text-sm font-bold" :class="statusClass(item)">{{ status(item) }}<span v-if="item.latestBuild?.buildNumber != null" class="ml-1 text-xs font-semibold text-slate-500 dark:text-slate-400">#{{ item.latestBuild.buildNumber }}</span></span>
         <span class="mt-1 block text-[10px] text-slate-500 dark:text-slate-400">{{ completed(item) }}</span>
       </button>

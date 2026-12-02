@@ -5,7 +5,7 @@
         <p class="mb-2 text-[10px] font-bold uppercase tracking-[0.18em] text-blue-600 dark:text-blue-400">Releases / Reports</p>
         <div class="flex items-center gap-2">
           <h2 class="text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">Dashboard E2E Build Health</h2>
-          <ReportInfoBubble label="About Dashboard E2E Build Health" text="This report tracks published Jenkins Dashboard E2E builds across ODH nightly and downstream releases. Stream cards show the latest build; history and health use the last 14 days. Failed, unstable, and aborted builds count as unsuccessful." />
+          <ReportInfoBubble label="About Dashboard E2E Build Health" text="This report tracks published Jenkins Dashboard E2E builds across ODH nightly and downstream releases. Unsupported downstream releases are hidden by default when Product Pages identifies them. Stream cards show the latest build; history and health use the last 14 days. Failed, unstable, and aborted builds count as unsuccessful." />
         </div>
       </div>
     </header>
@@ -16,8 +16,9 @@
           <h3 class="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">Streams</h3>
           <button v-if="odhVersion" type="button" :aria-pressed="selectedVersion === odhVersion.version" class="block w-full rounded-md px-3 py-2 text-left text-sm font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600" :class="selectedVersion === odhVersion.version ? 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-white' : 'hover:bg-slate-100 dark:hover:bg-slate-700'" @click="selectedVersion = odhVersion.version">ODH nightly</button>
           <p v-if="downstreamVersions.length" class="mt-3 px-3 text-xs font-semibold text-slate-500">Downstream product</p>
-          <button v-for="item in downstreamVersions" :key="item.version" type="button" :aria-pressed="selectedVersion === item.version" class="block w-full rounded-md px-3 py-2 text-left text-sm font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600" :class="selectedVersion === item.version ? 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-white' : 'hover:bg-slate-100 dark:hover:bg-slate-700'" @click="selectedVersion = item.version">{{ item.label || item.version }}</button>
+          <button v-for="item in downstreamVersions" :key="item.version" type="button" :aria-pressed="selectedVersion === item.version" class="block w-full rounded-md px-3 py-2 text-left text-sm font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600" :class="selectedVersion === item.version ? 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-white' : 'hover:bg-slate-100 dark:hover:bg-slate-700'" @click="selectedVersion = item.version">{{ item.label || item.version }} <span v-if="item.unsupported" class="ml-1 text-xs font-normal text-slate-500 dark:text-slate-400">Unsupported</span></button>
           <button v-if="unknownVersion" type="button" :aria-pressed="selectedVersion === unknownVersion.version" class="mt-3 block w-full rounded-md px-3 py-2 text-left text-sm font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600" :class="selectedVersion === unknownVersion.version ? 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-white' : 'hover:bg-slate-100 dark:hover:bg-slate-700'" @click="selectedVersion = unknownVersion.version">{{ unknownVersion.label || 'Unknown release' }}</button>
+          <button v-if="hasUnsupported" type="button" :aria-pressed="showUnsupported" class="mt-3 px-3 text-left text-xs font-bold text-blue-700 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 dark:text-blue-300" @click="toggleUnsupported">{{ showUnsupported ? 'Hide unsupported streams' : 'Show unsupported streams' }}</button>
         </div>
         <section v-if="!loading && !error && report" aria-label="Run list">
           <h3 ref="runsHeading" tabindex="-1" class="text-xs font-bold uppercase tracking-wide text-slate-500">Runs</h3>
@@ -47,12 +48,16 @@
         </section>
       </nav>
       <div class="min-w-0 space-y-4">
-      <BuildHealthStreamStatus v-if="versions.length" :versions="versions" :selected-version="selectedVersion" @select="selectStream" />
+      <BuildHealthStreamStatus v-if="visibleVersions.length" :versions="visibleVersions" :selected-version="selectedVersion" @select="selectStream" />
     <div v-if="loading" role="status" class="rounded-xl border border-slate-200 bg-white p-12 text-center text-sm text-slate-500 dark:border-slate-700 dark:bg-slate-800">Loading build health…</div>
     <div v-else-if="error" role="alert" class="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800 dark:border-red-800 dark:bg-red-950 dark:text-red-200">{{ error }}</div>
     <div v-else-if="versions.length === 0" class="rounded-xl border border-slate-200 bg-white p-10 text-center dark:border-slate-700 dark:bg-slate-800">
       <h3 class="text-lg font-bold">No build history reported yet</h3>
       <p class="mt-2 text-sm text-slate-500 dark:text-slate-400">Builds will appear here after Jenkins publishes their results.</p>
+    </div>
+    <div v-else-if="visibleVersions.length === 0" class="rounded-xl border border-slate-200 bg-white p-10 text-center dark:border-slate-700 dark:bg-slate-800">
+      <h3 class="text-lg font-bold">No supported streams with build history</h3>
+      <p class="mt-2 text-sm text-slate-500 dark:text-slate-400">Show unsupported streams to view their builds.</p>
     </div>
 
     <template v-else-if="report">
@@ -300,6 +305,7 @@ const API_BASE = '/api/modules/releases/build-health'
 const RUNS_PAGE_SIZE = 20
 const props = defineProps({ initialVersion: { type: String, default: null } })
 const versions = ref([])
+const showUnsupported = ref(false)
 const selectedVersion = ref('')
 const WINDOW_DAYS = 14
 const report = ref(null)
@@ -323,9 +329,50 @@ const views = [
   { id: 'overview', label: 'Overview' },
   { id: 'trend', label: 'Trend' }
 ]
-const odhVersion = computed(() => versions.value.find(item => item.version === 'stream:odh-nightly'))
-const downstreamVersions = computed(() => versions.value.filter(item => item.version !== 'stream:odh-nightly' && item.version !== 'unversioned'))
-const unknownVersion = computed(() => versions.value.find(item => item.version === 'unversioned'))
+const isUnsupported = item => item.version !== 'stream:odh-nightly' && item.version !== 'unversioned' && item.unsupported === true
+const hasUnsupported = computed(() => versions.value.some(isUnsupported))
+const visibleVersions = computed(() => versions.value.filter(item => showUnsupported.value || !isUnsupported(item)))
+const odhVersion = computed(() => visibleVersions.value.find(item => item.version === 'stream:odh-nightly'))
+const downstreamVersions = computed(() => visibleVersions.value.filter(item => item.version !== 'stream:odh-nightly' && item.version !== 'unversioned'))
+const unknownVersion = computed(() => visibleVersions.value.find(item => item.version === 'unversioned'))
+
+function compareVersions(a, b) {
+  const parse = item => {
+    const match = item.version.match(/^(\d+(?:\.\d+)*)(?:[-.]?([a-z][a-z0-9.-]*))?$/i)
+    if (!match) return null
+    const suffix = match[2]?.toLowerCase()
+    return { numbers: match[1].split('.').map(Number), prerelease: !suffix || suffix === 'ga' ? null : suffix.match(/[a-z]+|\d+/g) }
+  }
+  const left = parse(a)
+  const right = parse(b)
+  if (!left || !right) return left ? -1 : right ? 1 : a.version.localeCompare(b.version)
+  for (let i = 0; i < Math.max(left.numbers.length, right.numbers.length); i++) {
+    const difference = (right.numbers[i] || 0) - (left.numbers[i] || 0)
+    if (difference) return difference
+  }
+  if (!left.prerelease || !right.prerelease) return left.prerelease ? 1 : right.prerelease ? -1 : a.version.localeCompare(b.version)
+  for (let i = 0; i < Math.max(left.prerelease.length, right.prerelease.length); i++) {
+    const l = left.prerelease[i]
+    const r = right.prerelease[i]
+    if (l === undefined || r === undefined) return l === undefined ? 1 : -1
+    if (l === r) continue
+    const lNumeric = /^\d+$/.test(l)
+    const rNumeric = /^\d+$/.test(r)
+    if (lNumeric && rNumeric) return Number(r) - Number(l)
+    if (lNumeric !== rNumeric) return lNumeric ? 1 : -1
+    return r.localeCompare(l)
+  }
+  return a.version.localeCompare(b.version)
+}
+
+function fallbackVersion() {
+  return [...downstreamVersions.value].sort(compareVersions)[0]?.version || odhVersion.value?.version || unknownVersion.value?.version || ''
+}
+
+function toggleUnsupported() {
+  showUnsupported.value = !showUnsupported.value
+  if (!visibleVersions.value.some(item => item.version === selectedVersion.value)) selectedVersion.value = fallbackVersion()
+}
 const selectedFindings = computed(() => {
   const analysis = selectedRun.value?.agentAnalysis
   if (!analysis) return []
@@ -1035,12 +1082,14 @@ let latestQueryId = 0
 onMounted(async () => {
   try {
     await loadVersions()
-    if (props.initialVersion && versions.value.some(item => item.version === props.initialVersion)) {
+    const initial = versions.value.find(item => item.version === props.initialVersion)
+    if (initial) {
+      if (isUnsupported(initial)) showUnsupported.value = true
       selectedVersion.value = props.initialVersion
     } else if (odhVersion.value) {
       selectedVersion.value = odhVersion.value.version
     } else {
-      selectedVersion.value = downstreamVersions.value[0]?.version || unknownVersion.value?.version || ''
+      selectedVersion.value = fallbackVersion()
     }
     if (!selectedVersion.value) await loadReport()
   } catch (err) {

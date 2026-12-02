@@ -1,6 +1,7 @@
 'use strict'
 
 const express = require('express')
+const { isUnsupported, LIFECYCLE_STORAGE_KEY } = require('./lifecycle')
 
 const STORAGE_KEY = 'releases/build-health/runs.json'
 const jsonBody = express.json({ limit: '2mb' })
@@ -643,6 +644,9 @@ module.exports = function registerBuildHealthRoutes(router, context) {
    *                       label: { type: string }
    *                       products: { type: array, items: { type: string } }
    *                       runCount: { type: integer }
+   *                       unsupported:
+   *                         type: boolean
+   *                         description: True only when fresh Product Pages lifecycle data confirms the RHOAI release is unsupported.
    *                       latestBuild:
    *                         type: object
    *                         properties:
@@ -656,17 +660,28 @@ module.exports = function registerBuildHealthRoutes(router, context) {
     const counts = new Map()
     for (const run of runs) {
       const group = reportGroup(run)
-      const entry = counts.get(group) || { version: group, label: reportLabel(group), products: new Set(), runCount: 0, latestRun: null }
-      if (run.release?.product) entry.products.add(run.release.product)
+      const entry = counts.get(group) || { version: group, label: reportLabel(group), products: new Set(), hasUnknownProduct: false, runCount: 0, latestRun: null }
+      if (typeof run.release?.product === 'string' && run.release.product.trim()) entry.products.add(run.release.product)
+      else entry.hasUnknownProduct = true
       if (!entry.latestRun || compareRuns(run, entry.latestRun) < 0) entry.latestRun = run
       entry.runCount++
       counts.set(group, entry)
+    }
+    let lifecycle = null
+    // Unknown product groups cannot be classified, so no extra read is needed.
+    if (Array.from(counts.values()).some(entry => !entry.hasUnknownProduct && entry.products.size > 0)) {
+      try {
+        lifecycle = await storage.readFromStorage(LIFECYCLE_STORAGE_KEY)
+      } catch (err) {
+        console.warn('[releases/build-health] Could not read lifecycle data:', err.message)
+      }
     }
     const versions = Array.from(counts.values()).map(entry => ({
       version: entry.version,
       label: entry.label,
       products: Array.from(entry.products),
       runCount: entry.runCount,
+      unsupported: isUnsupported(entry.version, Array.from(entry.products), entry.hasUnknownProduct, lifecycle),
       latestBuild: {
         runKey: entry.latestRun.runKey,
         buildNumber: entry.latestRun.jenkins.buildNumber,

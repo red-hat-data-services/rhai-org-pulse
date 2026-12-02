@@ -94,6 +94,53 @@ test.describe('Releases Build Health @releases', () => {
     });
   }
 
+  test('propagates Product Pages lifecycle changes to build stream visibility metadata', async () => {
+    const productPages = require('../../modules/releases/server/delivery/product-pages');
+    const { syncLifecycle } = require('../../modules/releases/server/build-health/lifecycle-sync');
+    const originalToken = productPages.getProductPagesToken;
+    const originalFetch = global.fetch;
+    let phase = 1000;
+    const data = new Map();
+    data.set('releases/build-health/runs.json', { runs: ['3.4', '3.4.7', '3.4-EA1'].map((version, index) => ({
+      runKey: `job#${index}`, reporting: { stream: 'release' }, release: { product: 'RHOAI', version },
+      jenkins: { buildNumber: index + 1 }, run: { result: 'SUCCESS', completedAt: new Date().toISOString() }
+    })) });
+    const storage = {
+      async readFromStorage(key) { return data.get(key) || null; },
+      async writeToStorage(key, value) { data.set(key, value); }
+    };
+    productPages.getProductPagesToken = async () => 'test-token';
+    global.fetch = (url, options) => {
+      if (String(url).startsWith('https://productpages.example/')) {
+        return Promise.resolve({ ok: true, json: async () => [{ shortname: 'rhai-3.4', phase, major_milestones: [{ name: '3.4 GA RHOAI RELEASE' }] }] });
+      }
+      return originalFetch(url, options);
+    };
+    const app = express();
+    const router = express.Router();
+    const pass = (req, res, next) => next();
+    registerBuildHealthRoutes(router, { storage, requireAuth: pass, requireScope: () => pass });
+    app.use('/api/modules/releases', router);
+    const server = await new Promise(resolve => {
+      const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
+    });
+    try {
+      const url = `http://127.0.0.1:${server.address().port}/api/modules/releases/build-health/versions`;
+      const config = { productPagesBaseUrl: 'https://productpages.example', productPagesProductShortnames: ['rhai'] };
+      expect((await syncLifecycle(storage, config)).status).toBe('ok');
+      const first = await (await fetch(url)).json();
+      expect(Object.fromEntries(first.versions.map(item => [item.version, item.unsupported]))).toEqual({ '3.4': true, '3.4.7': true, '3.4-EA1': false });
+      phase = 600;
+      expect((await syncLifecycle(storage, config)).status).toBe('ok');
+      const refreshed = await (await fetch(url)).json();
+      expect(refreshed.versions.every(item => !item.unsupported)).toBe(true);
+    } finally {
+      productPages.getProductPagesToken = originalToken;
+      global.fetch = originalFetch;
+      await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    }
+  });
+
   test('lists retained runs by group with stable, scoped pagination', async () => {
     const releaseRuns = Array.from({ length: 23 }, (_, index) => ({
       runKey: `release/job#${String(index).padStart(2, '0')}`,
@@ -220,6 +267,109 @@ test.describe('Releases Build Health @releases', () => {
     await expect(page.getByRole('heading', { name: 'No build history reported yet' })).toBeVisible();
     await expect(page.getByText('Builds will appear here after Jenkins publishes their results.')).toBeVisible();
     await expect(page.getByText('Loading build health…')).toHaveCount(0);
+  });
+
+  async function mockLifecycleStreams(page, versions) {
+    await mockRunPages(page);
+    await page.route(url => url.pathname.endsWith('/build-health/versions'), route => route.fulfill({ json: { versions } }));
+    await page.route(url => url.pathname.endsWith('/build-health/report'), route => {
+      const version = new URL(route.request().url()).searchParams.get('version');
+      return route.fulfill({ json: { version, label: version, latestRun: null, recentRuns: [], dailyTrend: [], rolling: { successful: 0, total: 0, rate: null } } });
+    });
+  }
+
+  for (const gaVersion of ['3.10-GA', '3.10.GA']) test(`hides unsupported streams and falls back to ${gaVersion} ahead of EA`, async ({ page }) => {
+    await mockLifecycleStreams(page, [
+      { version: '3.9', latestBuild: { result: 'SUCCESS' } },
+      { version: '3.10-EA1', latestBuild: { result: 'SUCCESS' } },
+      { version: gaVersion, latestBuild: { result: 'FAILURE' } },
+      { version: '3.4', unsupported: true, latestBuild: { result: 'FAILURE' } }
+    ]);
+    await page.goto('/#/releases/reports?report=build-health');
+    const nav = page.getByRole('navigation', { name: 'Build health navigator' });
+    const strip = page.getByRole('region', { name: 'Latest builds across streams' });
+    await expect(nav.getByRole('button', { name: gaVersion, exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(nav.getByRole('button', { name: /3\.4/ })).toHaveCount(0);
+    await expect(strip.getByRole('button', { name: /RHOAI 3\.4/ })).toHaveCount(0);
+    await expect(strip).toContainText('1 failed');
+    await nav.getByRole('button', { name: 'Show unsupported streams' }).click();
+    await expect(strip).toContainText('2 failed');
+    await expect(strip.getByRole('button', { name: /RHOAI 3\.4.*Unsupported/ })).toBeVisible();
+    await nav.getByRole('button', { name: '3.4 Unsupported' }).click();
+    await expect(nav.getByRole('button', { name: '3.4 Unsupported' })).toHaveAttribute('aria-pressed', 'true');
+    await nav.getByRole('button', { name: 'Hide unsupported streams' }).click();
+    await expect(nav.getByRole('button', { name: gaVersion, exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(strip).toContainText('1 failed');
+  });
+
+  test('reveals a directly linked unsupported stream and falls back to ODH when hidden', async ({ page }) => {
+    await mockLifecycleStreams(page, [
+      { version: 'stream:odh-nightly', unsupported: true },
+      { version: '3.4', unsupported: true }
+    ]);
+    await page.goto('/#/releases/reports?report=build-health&version=3.4');
+    const nav = page.getByRole('navigation', { name: 'Build health navigator' });
+    await expect(nav.getByRole('button', { name: '3.4 Unsupported' })).toHaveAttribute('aria-pressed', 'true');
+    await nav.getByRole('button', { name: 'Hide unsupported streams' }).click();
+    await expect(nav.getByRole('button', { name: 'ODH nightly' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('region', { name: 'Latest builds across streams' }).getByRole('button', { name: /ODH nightly/ })).toBeVisible();
+  });
+
+  test('orders prerelease numbers when choosing the newest supported stream', async ({ page }) => {
+    await mockLifecycleStreams(page, [
+      { version: '3.10-GA' }, { version: '3.11-rc.2' }, { version: '3.11-EA1' },
+      { version: '3.11-rc.10' }, { version: '3.4', unsupported: true }
+    ]);
+    await page.goto('/#/releases/reports?report=build-health');
+    const nav = page.getByRole('navigation', { name: 'Build health navigator' });
+    await expect(nav.getByRole('button', { name: '3.11-rc.10' })).toHaveAttribute('aria-pressed', 'true');
+    await nav.getByRole('button', { name: 'Show unsupported streams' }).click();
+    await nav.getByRole('button', { name: '3.4 Unsupported' }).click();
+    await nav.getByRole('button', { name: 'Hide unsupported streams' }).click();
+    await expect(nav.getByRole('button', { name: '3.11-rc.10' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('offers the toggle when every downstream stream is unsupported', async ({ page }) => {
+    await mockLifecycleStreams(page, [{ version: '3.4', unsupported: true }]);
+    await page.goto('/#/releases/reports?report=build-health');
+    await expect(page.getByRole('heading', { name: 'No supported streams with build history' })).toBeVisible();
+    const nav = page.getByRole('navigation', { name: 'Build health navigator' });
+    await nav.getByRole('button', { name: 'Show unsupported streams' }).click();
+    await expect(nav.getByRole('button', { name: '3.4 Unsupported' })).toHaveAttribute('aria-pressed', 'true');
+    await nav.getByRole('button', { name: 'Hide unsupported streams' }).click();
+    await expect(page.getByRole('heading', { name: 'No supported streams with build history' })).toBeVisible();
+  });
+
+  test('ignores pending stream requests after hiding the only selected stream', async ({ page }) => {
+    await page.route(url => url.pathname.endsWith('/build-health/versions'), route => route.fulfill({ json: { versions: [{ version: '3.4', unsupported: true }] } }));
+    const pending = [];
+    let holdRequests = true;
+    await page.route(url => url.pathname.endsWith('/build-health/report') || url.pathname.endsWith('/build-health/runs'), async route => {
+      if (holdRequests) await new Promise(resolve => pending.push(resolve));
+      const body = new URL(route.request().url()).pathname.endsWith('/report')
+        ? { version: '3.4', label: '3.4', latestRun: null, recentRuns: [], dailyTrend: [], rolling: { successful: 0, total: 0, rate: null } }
+        : { runs: [], total: 0, page: 1, pageSize: 20 };
+      await route.fulfill({ json: body });
+    });
+    await page.goto('/#/releases/reports?report=build-health');
+    const nav = page.getByRole('navigation', { name: 'Build health navigator' });
+    await nav.getByRole('button', { name: 'Show unsupported streams' }).click();
+    await expect.poll(() => pending.length).toBe(2);
+    await nav.getByRole('button', { name: 'Hide unsupported streams' }).click();
+    await expect(page.getByRole('heading', { name: 'No supported streams with build history' })).toBeVisible();
+    const responses = Promise.all([
+      page.waitForResponse(response => response.url().includes('/build-health/report?')),
+      page.waitForResponse(response => response.url().includes('/build-health/runs?'))
+    ]);
+    holdRequests = false;
+    pending.forEach(resolve => resolve());
+    await responses;
+    await expect(page.getByRole('tablist', { name: 'Build health views' })).toHaveCount(0);
+    await expect(page.getByText('Loading build health…')).toHaveCount(0);
+    await nav.getByRole('button', { name: 'Show unsupported streams' }).click();
+    await expect(nav.getByRole('button', { name: '3.4 Unsupported' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('tablist', { name: 'Build health views' })).toBeVisible();
+    await expect(nav.getByText('No runs recorded for this stream.')).toBeVisible();
   });
 
   test('shows the latest build across streams and opens the selected stream', async ({ page }) => {

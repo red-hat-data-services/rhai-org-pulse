@@ -138,7 +138,12 @@ and its `latestBuild` metadata: `runKey`, `buildNumber`, `completedAt`, and
 `result`. These fields describe the latest retained build at the time of the
 request, independent of the report's rolling window. The response contains no
 full build or analysis data. Equal completion times are ordered by run key.
-This read requires the `releases:read` scope.
+Each group also has an `unsupported` boolean. It is true only when current,
+unambiguous Product Pages lifecycle data marks the RHOAI release unsupported;
+an umbrella Red Hat AI release may establish this through an explicit,
+matching RHOAI GA milestone. The group remains available through the API.
+Unknown, failed, conflicting, or stale lifecycle data leaves this false. This
+read requires the `releases:read` scope.
 
 `GET /api/modules/releases/build-health/runs?version=stream%3Aodh-nightly&page=1`
 

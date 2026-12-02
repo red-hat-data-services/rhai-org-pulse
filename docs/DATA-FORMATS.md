@@ -30,6 +30,27 @@ per run are kept.
 
 The Dashboard E2E Build Health report groups ODH nightly runs separately and groups RHOAI runs by release version. It reports rolling success rates and daily trends from stored completed runs, including unsuccessful runs. Missing environment names are shown as unknown.
 
+## Build Health Lifecycle — `data/releases/build-health/lifecycle.json`
+
+The Product Pages lifecycle refresh stores a separate snapshot from the release
+registry. `sources` contains one entry per queried product shortname, with
+`shortname`, `status` (`ok` or `failed`), `fetchedAt` (the last successful
+fetch or null), and `releases`. Each release has the Product Pages `name`,
+numeric lifecycle `phase` or null, and `canceled` boolean or null. Failed
+sources retain their last successful data and timestamp, but are not used to
+hide streams. See the matching
+[`fixtures/releases/build-health/lifecycle.json`](../fixtures/releases/build-health/lifecycle.json).
+Each release also retains its `milestones` as name and draft pairs, or null
+when Product Pages did not provide usable milestone data. An umbrella Red Hat
+AI release can identify a RHOAI GA release through a matching, explicit
+RHOAI GA release milestone; its lifecycle phase then applies to that release.
+
+The report hides RHOAI streams only when an unambiguous matching lifecycle
+phase is 1000 (unsupported). A patch without its own entry can inherit its
+major/minor release's status; early-access entries remain separate from GA.
+Unknown, conflicting, failed, or more than seven-day-old data leaves streams
+visible. This snapshot is refreshed daily and does not alter registry states.
+
 ## Jira Autofix — `data/ai-impact/autofix-data.json`
 
 The Autofix snapshot keeps the existing `issues` pipeline-labeled cohort and
