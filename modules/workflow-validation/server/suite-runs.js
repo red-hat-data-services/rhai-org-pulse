@@ -24,9 +24,14 @@ async function readAnnouncedRuns(search, isClosed) {
 async function markSuiteRuns(rows, search, isClosed = () => false) {
   const announced = await readAnnouncedRuns(search, isClosed);
   if (!announced) return rows;
-  const recorded = rows.map(row => ({
-    ...row, suiteRun: announced.delete(runKey(row.suite, row.invocationId))
-  }));
+  const recorded = rows.map(row => {
+    const key = runKey(row.suite, row.invocationId), plan = announced.get(key);
+    announced.delete(key);
+    return {
+      ...row, suiteRun: Boolean(plan),
+      ...(plan && row.hasExecutions === false ? { announcedAt: timestamp(plan.announced_at) } : {}),
+    };
+  });
   for (const { telemetry_suite, invocation_id, announced_at } of announced.values()) {
     recorded.push({ suite: telemetry_suite, invocationId: invocation_id, timestamp: null,
       announcedAt: timestamp(announced_at), rhoaiVersion: null, suiteRun: true, hasExecutions: false });

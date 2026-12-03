@@ -57,6 +57,20 @@ describe('Suite runs: marking announced runs', () => {
     expect(await markSuiteRuns([row('run-a')], search)).toEqual([{ ...row('run-a'), suiteRun: false }])
   })
 
+  it('uses the announcement date when a status row has no executions', async () => {
+    const announcedAt = '2026-11-25T23:59:00Z'
+    const startedAt = '2026-11-26T00:01:00Z'
+    const { search } = searchWith({ announcements: [announcement('live', { announced_at: announcedAt })] })
+    const rows = await markSuiteRuns([{
+      ...row('live'), timestamp: null, rhoaiVersion: null, hasExecutions: false,
+      runStatus: { state: 'finished', startedAt, updatedAt: startedAt }
+    }], search)
+    expect(rows[0]).toMatchObject({ announcedAt, suiteRun: true, hasExecutions: false })
+    const parseDate = date => parseRecentRuns({ pageSize: '20', dateFrom: date, dateTo: date })
+    expect(pageRecentRuns(rows, parseDate('2026-11-25')).rows.map(item => item.invocationId)).toEqual(['live'])
+    expect(pageRecentRuns(rows, parseDate('2026-11-26')).rows).toEqual([])
+  })
+
   it('returns the rows unchanged when announcements cannot be read', async () => {
     const rows = [row('run-a')]
     for (const announcementError of [new Error('unreachable'), Object.assign(new Error('forbidden'), { status: 403 })]) {
