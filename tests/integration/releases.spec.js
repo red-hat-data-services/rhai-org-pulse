@@ -1981,11 +1981,11 @@ test.describe('Releases FPDoR Readiness @releases', () => {
     var itemNames = sample.fpdor.items.map(function(i) { return i.name });
     expect(itemNames).toContain('Target Version');
     expect(itemNames).toContain('Feature Human Signoff');
-    expect(itemNames).toContain('Components');
     expect(itemNames).toContain('PM');
     expect(itemNames).toContain('Assignee');
     expect(itemNames).toContain('Release Type');
     expect(itemNames).toContain('Product Documentation Required');
+    expect(itemNames).toContain('Fix Version');
 
     var item = sample.fpdor.items[0];
     expect(item).toHaveProperty('name');
