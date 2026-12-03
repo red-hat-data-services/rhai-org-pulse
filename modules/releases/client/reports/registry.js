@@ -66,6 +66,14 @@ export const reports = [
     component: defineAsyncComponent(() => import('./RhoaiComponentArchitecturesReport.vue'))
   },
   {
+    id: 'build-health',
+    label: 'Dashboard E2E Build Health',
+    description: 'Dashboard E2E build health by release and environment, with recent success trends.',
+    icon: 'Activity',
+    tags: ['Build', 'CI', 'Health'],
+    component: defineAsyncComponent(() => import('./BuildHealthReport.vue'))
+  },
+  {
     id: 'pre-release-cve',
     label: 'Pre-Release CVE Report',
     description: 'Pre-release CVE blockers grouped by package and component, sourced from the Google Sheets validation tracker.',

@@ -1,6 +1,7 @@
 'use strict'
 
 const express = require('express')
+const { isUnsupported, LIFECYCLE_STORAGE_KEY } = require('./lifecycle')
 
 const STORAGE_KEY = 'releases/build-health/runs.json'
 const jsonBody = express.json({ limit: '2mb' })
@@ -13,6 +14,11 @@ const TEST_CASE_TAGS_MAX_ITEMS = 20
 const TEST_CASE_TAG_MAX_LENGTH = 80
 const FAILED_CASES_MAX_ITEMS = 50
 const PASSED_CASES_MAX_ITEMS = 500
+
+const ODH_NIGHTLY_GROUP = 'stream:odh-nightly'
+const UNVERSIONED_GROUP = 'unversioned'
+const AGENT_ANALYSIS_SUMMARY_MAX_LENGTH = 128 * 1024
+
 
 function isIsoDate(value) {
   return typeof value === 'string' && Number.isFinite(Date.parse(value))
@@ -49,6 +55,17 @@ function releaseVersion(release) {
   }
   if (afterSeparator) return null
   return version.replace(/\.(?=ea\.|rc\.)/gi, '-')
+}
+
+function reportGroup(run) {
+  if (run.reporting?.stream === 'odh-nightly') return ODH_NIGHTLY_GROUP
+  return run.release?.version || UNVERSIONED_GROUP
+}
+
+function reportLabel(group) {
+  if (group === ODH_NIGHTLY_GROUP) return 'ODH nightly'
+  if (group === UNVERSIONED_GROUP) return 'Unknown release'
+  return group
 }
 
 function validatePayload(body) {
@@ -93,7 +110,7 @@ function validateAnalysisPayload(body) {
   if (!Number.isInteger(body.jenkins?.buildNumber) || body.jenkins.buildNumber < 1) errors.push('jenkins.buildNumber must be a positive integer')
   if (!body.analysis || typeof body.analysis !== 'object' || Array.isArray(body.analysis)) return { errors: [...errors, 'analysis must be an object'] }
   if (!isIsoDate(body.analysis.producedAt)) errors.push('analysis.producedAt must be an ISO timestamp')
-  if (typeof body.analysis.summary !== 'string' || !body.analysis.summary.trim() || body.analysis.summary.length > 4000) errors.push('analysis.summary must be 1–4000 characters')
+  if (typeof body.analysis.summary !== 'string' || !body.analysis.summary.trim() || body.analysis.summary.length > AGENT_ANALYSIS_SUMMARY_MAX_LENGTH) errors.push(`analysis.summary must be 1–${AGENT_ANALYSIS_SUMMARY_MAX_LENGTH} characters`)
   if (body.analysis.url != null && (typeof body.analysis.url !== 'string' || !/^https:\/\//i.test(body.analysis.url))) errors.push('analysis.url must be an https URL or null')
   if (!Array.isArray(body.analysis.findings) || body.analysis.findings.length > 100) errors.push('analysis.findings must be an array of at most 100 findings')
   else {
@@ -240,6 +257,102 @@ function normalizeTestCase(test, defaultStatus) {
 function normalizeTestCaseTags(tags) {
   if (!Array.isArray(tags)) return null
   return [...new Set(tags.map(tag => tag.trim()).filter(Boolean))].slice(0, TEST_CASE_TAGS_MAX_ITEMS)
+}
+
+function rateFor(runs, since) {
+  const eligible = runs.filter(run => {
+    const completed = Date.parse(run.run.completedAt)
+    return completed >= since && ['SUCCESS', 'UNSTABLE', 'FAILURE', 'ABORTED'].includes(run.run.result)
+  })
+  const successes = eligible.filter(run => run.run.result === 'SUCCESS').length
+  return {
+    successful: successes,
+    total: eligible.length,
+    rate: eligible.length ? Math.round((successes / eligible.length) * 1000) / 10 : null
+  }
+}
+
+function dailyTrendFor(runs, since, now = Date.now()) {
+  const start = new Date(since)
+  start.setUTCHours(0, 0, 0, 0)
+  const end = new Date(now)
+  end.setUTCHours(0, 0, 0, 0)
+  const buckets = new Map()
+  for (let day = start.getTime(); day <= end.getTime(); day += 24 * 60 * 60 * 1000) {
+    const date = new Date(day).toISOString().slice(0, 10)
+    buckets.set(date, { date, partial: day < since || day + 24 * 60 * 60 * 1000 > now, successful: 0, unstable: 0, failing: 0, aborted: 0, total: 0 })
+  }
+  for (const run of runs) {
+    const completed = Date.parse(run.run.completedAt)
+    if (completed < since || completed > now) continue
+    const bucket = buckets.get(new Date(completed).toISOString().slice(0, 10))
+    if (!bucket) continue
+    bucket.total++
+    if (run.run.result === 'SUCCESS') bucket.successful++
+    else if (run.run.result === 'UNSTABLE') bucket.unstable++
+    else if (run.run.result === 'FAILURE') bucket.failing++
+    else if (run.run.result === 'ABORTED') bucket.aborted++
+  }
+  return Array.from(buckets.values())
+}
+
+// The same order is used for summaries, reports and pages so tied builds agree.
+function compareRuns(first, second) {
+  const difference = Date.parse(second.run.completedAt) - Date.parse(first.run.completedAt)
+  if (difference) return difference
+  return first.runKey < second.runKey ? -1 : first.runKey > second.runKey ? 1 : 0
+}
+
+function makeReport(runs, version, days) {
+  const selectedRuns = runs.filter(run => reportGroup(run) === version)
+  const latest = list => [...list].sort(compareRuns)[0] || null
+  const now = Date.now()
+  const since = now - days * 24 * 60 * 60 * 1000
+  const byEnvironment = new Map()
+  for (const run of selectedRuns) {
+    const name = run.environment.name || 'Unknown environment'
+    if (!byEnvironment.has(name)) byEnvironment.set(name, [])
+    byEnvironment.get(name).push(run)
+  }
+  const environments = Array.from(byEnvironment, ([name, items]) => {
+    const last = latest(items)
+    return {
+      name,
+      latestRun: last,
+      rolling: rateFor(items, since),
+      health: !last ? 'no-data' : last.run.result === 'SUCCESS' ? 'healthy' : last.run.result === 'UNSTABLE' ? 'unstable' : last.run.result === 'FAILURE' ? 'failing' : 'aborted'
+    }
+  }).sort((a, b) => a.name.localeCompare(b.name))
+  const last = latest(selectedRuns)
+  const rolling = rateFor(selectedRuns, since)
+  const windowRuns = selectedRuns
+    .filter(run => {
+      const completed = Date.parse(run.run.completedAt)
+      return completed >= since && completed <= now
+    })
+    .sort(compareRuns)
+  const unsuccessfulWindowRuns = windowRuns.filter(run => run.run.result !== 'SUCCESS')
+  const status = environments.some(env => env.rolling.total && env.health === 'failing') ? 'failing'
+    : environments.some(env => env.rolling.total && ['unstable', 'aborted'].includes(env.health)) ? 'needs-attention'
+      : !rolling.total ? (last ? 'stale' : 'no-data')
+        : environments.some(env => env.latestRun && !env.rolling.total) || environments.some(env => env.name === 'Unknown environment') ? 'incomplete'
+          : environments.length ? 'healthy' : 'no-data'
+  return {
+    version,
+    label: reportLabel(version),
+    days,
+    status,
+    latestRun: last,
+    latestCompletedAt: last?.run.completedAt || null,
+    rolling,
+    recentRuns: windowRuns,
+    recentRunCount: windowRuns.length,
+    unsuccessfulRuns: unsuccessfulWindowRuns,
+    unsuccessfulRunCount: unsuccessfulWindowRuns.length,
+    dailyTrend: dailyTrendFor(selectedRuns, since, now),
+    environments,
+    runCount: selectedRuns.length
+  }
 }
 
 module.exports = function registerBuildHealthRoutes(router, context) {
@@ -469,7 +582,7 @@ module.exports = function registerBuildHealthRoutes(router, context) {
    *                 required: [producedAt, summary, findings]
    *                 properties:
    *                   producedAt: { type: string, format: date-time }
-   *                   summary: { type: string, minLength: 1, maxLength: 4000 }
+   *                   summary: { type: string, minLength: 1, maxLength: 131072, description: Full TFA Markdown report or concise analysis }
    *                   url: { type: string, format: uri, nullable: true }
    *                   findings:
    *                     type: array
@@ -508,6 +621,147 @@ module.exports = function registerBuildHealthRoutes(router, context) {
     return res.json({ status: 'updated', runKey, reviewStatus: 'unverified' })
   })
 
+  /**
+   * @openapi
+   * /api/modules/releases/build-health/versions:
+   *   get:
+   *     summary: List release versions and streams found in published builds
+   *     tags: [Releases - Build Health]
+   *     responses:
+   *       200:
+   *         description: Selectable groups with counts and latest retained build metadata
+   *         content:
+   *           application/json:
+   *             schema:
+   *               type: object
+   *               properties:
+   *                 versions:
+   *                   type: array
+   *                   items:
+   *                     type: object
+   *                     properties:
+   *                       version: { type: string }
+   *                       label: { type: string }
+   *                       products: { type: array, items: { type: string } }
+   *                       runCount: { type: integer }
+   *                       unsupported:
+   *                         type: boolean
+   *                         description: True only when fresh Product Pages lifecycle data confirms the RHOAI release is unsupported.
+   *                       latestBuild:
+   *                         type: object
+   *                         properties:
+   *                           runKey: { type: string }
+   *                           buildNumber: { type: integer }
+   *                           completedAt: { type: string, format: date-time }
+   *                           result: { type: string, enum: [SUCCESS, FAILURE, UNSTABLE, ABORTED] }
+   */
+  router.get('/build-health/versions', requireAuth, requireScope('releases:read'), async function (req, res) {
+    const runs = await readRuns()
+    const counts = new Map()
+    for (const run of runs) {
+      const group = reportGroup(run)
+      const entry = counts.get(group) || { version: group, label: reportLabel(group), products: new Set(), hasUnknownProduct: false, runCount: 0, latestRun: null }
+      if (typeof run.release?.product === 'string' && run.release.product.trim()) entry.products.add(run.release.product)
+      else entry.hasUnknownProduct = true
+      if (!entry.latestRun || compareRuns(run, entry.latestRun) < 0) entry.latestRun = run
+      entry.runCount++
+      counts.set(group, entry)
+    }
+    let lifecycle = null
+    // Unknown product groups cannot be classified, so no extra read is needed.
+    if (Array.from(counts.values()).some(entry => !entry.hasUnknownProduct && entry.products.size > 0)) {
+      try {
+        lifecycle = await storage.readFromStorage(LIFECYCLE_STORAGE_KEY)
+      } catch (err) {
+        console.warn('[releases/build-health] Could not read lifecycle data:', err.message)
+      }
+    }
+    const versions = Array.from(counts.values()).map(entry => ({
+      version: entry.version,
+      label: entry.label,
+      products: Array.from(entry.products),
+      runCount: entry.runCount,
+      unsupported: isUnsupported(entry.version, Array.from(entry.products), entry.hasUnknownProduct, lifecycle),
+      latestBuild: {
+        runKey: entry.latestRun.runKey,
+        buildNumber: entry.latestRun.jenkins.buildNumber,
+        completedAt: entry.latestRun.run.completedAt,
+        result: entry.latestRun.run.result
+      }
+    })).sort((a, b) => {
+      if (a.version === ODH_NIGHTLY_GROUP) return -1
+      if (b.version === ODH_NIGHTLY_GROUP) return 1
+      if (a.version === UNVERSIONED_GROUP) return 1
+      if (b.version === UNVERSIONED_GROUP) return -1
+      return b.version.localeCompare(a.version, undefined, { numeric: true })
+    })
+    return res.json({ versions })
+  })
+
+  /**
+   * @openapi
+   * /api/modules/releases/build-health/runs:
+   *   get:
+   *     summary: List retained builds for a release version or stream
+   *     tags: [Releases - Build Health]
+   *     parameters:
+   *       - in: query
+   *         name: version
+   *         required: true
+   *         description: Group key returned by the versions endpoint, such as 3.6 or stream:odh-nightly.
+   *         schema: { type: string }
+   *       - in: query
+   *         name: page
+   *         description: One-based page number, with 20 builds per page.
+   *         schema: { type: integer, minimum: 1, default: 1 }
+   *     responses:
+   *       200: { description: "Builds ordered by completion time, with pagination metadata" }
+   *       400: { description: Missing or invalid query parameters }
+   */
+  router.get('/build-health/runs', requireAuth, requireScope('releases:read'), async function (req, res) {
+    const version = typeof req.query.version === 'string' ? req.query.version.trim() : ''
+    const pageValue = req.query.page === undefined ? '1' : req.query.page
+    if (!version) return res.status(400).json({ error: 'version query parameter is required' })
+    if (typeof pageValue !== 'string' || !/^[1-9]\d*$/.test(pageValue) || !Number.isSafeInteger(Number(pageValue))) {
+      return res.status(400).json({ error: 'page must be a positive integer' })
+    }
+
+    const page = Number(pageValue)
+    const pageSize = 20
+    const runs = (await readRuns())
+      .filter(run => reportGroup(run) === version)
+      .sort(compareRuns)
+    const offset = (page - 1) * pageSize
+    return res.json({ runs: runs.slice(offset, offset + pageSize), total: runs.length, page, pageSize })
+  })
+
+  /**
+   * @openapi
+   * /api/modules/releases/build-health/report:
+   *   get:
+   *     summary: Get build health for a release version or stream
+   *     tags: [Releases - Build Health]
+   *     parameters:
+   *       - in: query
+   *         name: version
+   *         required: true
+   *         description: Group key returned by the versions endpoint, such as 3.6 or stream:odh-nightly.
+   *         schema: { type: string }
+   *       - in: query
+   *         name: days
+   *         schema: { type: integer, minimum: 1, maximum: 365, default: 14 }
+   *     responses:
+   *       200: { description: "Latest build, rolling success rate, and daily history" }
+   *       400: { description: Missing or invalid query parameters }
+   */
+  router.get('/build-health/report', requireAuth, requireScope('releases:read'), async function (req, res) {
+    const version = String(req.query.version || '').trim()
+    const days = Number.parseInt(req.query.days || '14', 10)
+    if (!version) return res.status(400).json({ error: 'version query parameter is required' })
+    if (!Number.isInteger(days) || days < 1 || days > 365) return res.status(400).json({ error: 'days must be between 1 and 365' })
+    const report = makeReport(await readRuns(), version, days)
+    return res.json(report)
+  })
 }
 
-module.exports._private = { normalizedRun, releaseVersion, runKeyFor, validateAnalysisPayload, validatePayload }
+module.exports._private = { dailyTrendFor, makeReport, normalizedRun, rateFor, releaseVersion, reportGroup, runKeyFor, validateAnalysisPayload, validatePayload }

@@ -23,8 +23,8 @@ const { registerCveSustainingRoutes, registerFixAvailabilityRoutes } = require('
 const registerAiAdoptionRoutes = require('./ai-adoption/routes');
 const registerRhoaiComponentArchitecturesRoutes = require('./rhoai-component-architectures/routes');
 const registerPreReleaseCveRoutes = require('./pre-release-cve/routes');
-const registerAipccMilestonesRoutes = require('./aipcc-milestones');
 const registerBuildHealthRoutes = require('./build-health/routes');
+const registerAipccMilestonesRoutes = require('./aipcc-milestones');
 const { registerChiHierarchyRoutes } = require('./chi-hierarchy/routes');
 const { getAuditLog } = require('./planning/audit-log');
 
@@ -252,6 +252,26 @@ module.exports = async function registerRoutes(router, context) {
     isRefreshRunning: context.isRefreshRunning || null
   });
   router.use('/delivery', deliveryRouter);
+
+  if (context.registerRefresh) {
+    context.registerRefresh('build-health-lifecycle', {
+      order: 67,
+      cadence: '24h',
+      timeout: 300000,
+      description: 'Fetches Product Pages lifecycle phases for Dashboard E2E build health.',
+      handler: async function() {
+        if (process.env.DEMO_MODE === 'true') return { status: 'skipped', message: 'Refresh disabled in demo mode' };
+        const { getConfig } = require('./delivery/config');
+        const { syncLifecycle } = require('./build-health/lifecycle-sync');
+        const config = await getConfig(storage.readFromStorage);
+        const result = await syncLifecycle(storage, config);
+        if (result.status === 'failed' || result.status === 'partial') {
+          throw new Error('Product Pages lifecycle refresh incomplete');
+        }
+        return result;
+      }
+    });
+  }
 
   // Hygiene sub-router (mounted at /api/modules/releases/hygiene/)
   var hygieneRouter = express.Router();

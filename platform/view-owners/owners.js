@@ -147,6 +147,7 @@ export const viewOwners = {
 
   // releases > reports
   'releases/reports/ai-adoption':                  'Saiesh Prabhu',
+  'releases/reports/build-health':                 'Alex Corvin',
   'releases/reports/container-health-index':       'Sanket Jagtap',
   'releases/reports/cve-action-report':            'Doug Hellmann',
   'releases/reports/cve-sustaining':               'Saiesh Prabhu',
