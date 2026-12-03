@@ -1,7 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import ReportView from '../../client/views/ReportView.vue'
-import ImpactFeasibilityChart from '../../client/components/ImpactFeasibilityChart.vue'
 import ReportHighlightCards from '../../client/components/ReportHighlightCards.vue'
 import CategoryDonutChart from '../../client/components/CategoryDonutChart.vue'
 import SourceBarChart from '../../client/components/SourceBarChart.vue'
@@ -54,14 +53,16 @@ describe('ReportView', () => {
     vi.resetAllMocks()
   })
 
-  it('renders header and loading state', () => {
+  it('renders header and loading state without a scatter chart skeleton', () => {
     apiRequest.mockReturnValue(new Promise(() => {}))
     const wrapper = mountReport()
     expect(wrapper.text()).toContain('Monthly Report')
     expect(wrapper.find('.animate-pulse').exists()).toBe(true)
+    expect(wrapper.find('.h-96').exists()).toBe(false)
+    expect(wrapper.findAll('.animate-pulse')).toHaveLength(3)
   })
 
-  it('renders month selector and loads data', async () => {
+  it('renders month selector and loads data without the scatter chart', async () => {
     apiRequest
       .mockResolvedValueOnce(MOCK_BOARDS)
       .mockResolvedValueOnce({ candidates: MOCK_CANDIDATES })
@@ -71,6 +72,8 @@ describe('ReportView', () => {
 
     expect(wrapper.find('select').exists()).toBe(true)
     expect(wrapper.text()).toContain('2026-06')
+    expect(wrapper.find('[data-testid="scatter-chart"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-testid="highlight-card"]')).toHaveLength(3)
     expect(apiRequest).toHaveBeenCalledTimes(2)
   })
 
@@ -119,64 +122,14 @@ describe('ReportView', () => {
   })
 })
 
-describe('ImpactFeasibilityChart', () => {
-  it('renders chart container', () => {
-    const wrapper = mount(ImpactFeasibilityChart, {
-      props: { candidates: MOCK_CANDIDATES }
-    })
-    expect(wrapper.find('[data-testid="scatter-chart"]').exists()).toBe(true)
-  })
-
-  it('filters out candidates with missing scores', () => {
-    const withMissing = [
-      ...MOCK_CANDIDATES,
-      { uniqueId: 'e', title: 'NoScores', impactScore: null, feasibilityScore: null, category: 'agentic-ai', source: 'github', language: '', stars: 0, itemType: 'repo' }
-    ]
-    const wrapper = mount(ImpactFeasibilityChart, {
-      props: { candidates: withMissing }
-    })
-    expect(wrapper.text()).toContain('1 candidate excluded')
-  })
-
-  it('renders category legend items', () => {
-    const wrapper = mount(ImpactFeasibilityChart, {
-      props: { candidates: MOCK_CANDIDATES }
-    })
-    expect(wrapper.text()).toContain('Agentic')
-    expect(wrapper.text()).toContain('Inference')
-  })
-
-  it('renders runtime pillar metadata beyond the default categories', () => {
-    const candidates = [...MOCK_CANDIDATES, {
-      uniqueId: 'e', title: 'DataScienceProject', impactScore: 8, feasibilityScore: 8,
-      category: 'data-science-engineering', source: 'github', language: 'Python', stars: 10
-    }]
-    const wrapper = mount(ImpactFeasibilityChart, {
-      props: { candidates, pillars: MOCK_PILLARS }
-    })
-    expect(wrapper.text()).toContain('Data Science')
-    expect(wrapper.vm.chartData.datasets.map(dataset => dataset.label)).toContain('Data Science')
-  })
-
-  it('keeps chart legend text neutral while using pillar color for the tint', () => {
-    const wrapper = mount(ImpactFeasibilityChart, {
-      props: { candidates: MOCK_CANDIDATES, pillars: MOCK_PILLARS }
-    })
-    const legendButton = wrapper.findAll('button').find(button => button.text() === 'Data Science')
-
-    expect(legendButton.classes()).toContain('text-gray-700')
-    expect(legendButton.attributes('style')).toContain('background-color: rgba(6, 182, 212, 0.12)')
-    expect(legendButton.attributes('style')).not.toMatch(/(?:^|;)\s*color:/)
-  })
-})
-
 describe('ReportHighlightCards', () => {
-  it('renders four stat cards', () => {
+  it('renders three stat cards without Sweet Spot', () => {
     const wrapper = mount(ReportHighlightCards, {
       props: { candidates: MOCK_CANDIDATES }
     })
     const cards = wrapper.findAll('[data-testid="highlight-card"]')
-    expect(cards).toHaveLength(4)
+    expect(cards).toHaveLength(3)
+    expect(wrapper.text()).not.toContain('Sweet Spot')
   })
 
   it('computes correct total count', () => {
@@ -187,19 +140,17 @@ describe('ReportHighlightCards', () => {
     expect(wrapper.text()).toContain('projects discovered')
   })
 
-  it('computes sweet spot count (impact >= 7 and feasibility >= 7)', () => {
-    const wrapper = mount(ReportHighlightCards, {
-      props: { candidates: MOCK_CANDIDATES }
-    })
-    // ProjectA (8.5/7.0) and ProjectC (9.0/9.0) are in sweet spot
-    expect(wrapper.text()).toContain('Sweet Spot')
-  })
-
-  it('shows highest impact candidate', () => {
+  it('shows highest impact candidate without feasibility score and emits select on click', async () => {
     const wrapper = mount(ReportHighlightCards, {
       props: { candidates: MOCK_CANDIDATES }
     })
     expect(wrapper.text()).toContain('ProjectC')
+    expect(wrapper.text()).toContain('Impact: 9')
+    expect(wrapper.text()).not.toContain('Feasibility:')
+
+    const highestCard = wrapper.findAll('[data-testid="highlight-card"]')[1]
+    await highestCard.trigger('click')
+    expect(wrapper.emitted('select')).toEqual([[MOCK_CANDIDATES[2]]])
   })
 
   it('shows dominant category', () => {

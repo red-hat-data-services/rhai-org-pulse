@@ -8,6 +8,7 @@ import {
   EMPTY_DAY_REASON,
   calendarDatesDesc,
   collectNightlyVersionReleases,
+  deploymentReasonTooltip,
   emptyNightlyDayMessage,
   filterNightlyDayByVersionRelease,
   shiftDateWindow,
@@ -113,9 +114,12 @@ describe('nightly version and date window helpers', () => {
 
   it('explains empty columns', () => {
     const filter = { version: '3.7', release: 'EA1' }
-    expect(emptyNightlyDayMessage({ empty_reason: EMPTY_DAY_REASON.NO_RUNS }, filter)).toBe('No nightly run')
+    expect(emptyNightlyDayMessage({ empty_reason: EMPTY_DAY_REASON.NO_RUNS }, filter))
+      .toBe('No available nightly builds')
     expect(emptyNightlyDayMessage({ empty_reason: EMPTY_DAY_REASON.NO_MATCHING_RUNS }, filter))
-      .toBe('No 3.7 EA1 run')
+      .toBe('No available 3.7 EA1 nightly builds')
+    expect(emptyNightlyDayMessage({ empty_reason: EMPTY_DAY_REASON.NO_MATCHING_RUNS }, null))
+      .toBe('No available nightly builds')
     expect(emptyNightlyDayMessage(payload.days[0], filter)).toBe('')
   })
 
@@ -126,6 +130,28 @@ describe('nightly version and date window helpers', () => {
     expect(shiftDateWindow(window, 1, '2026-11-23')).toEqual({ from: '2026-11-19', to: '2026-11-23' })
     expect(shiftDateWindow({ from: '2026-11-30', to: '2026-12-01' }, 1)).toEqual({ from: '2026-12-02', to: '2026-12-03' })
     expect(shiftDateWindow({ from: 'bad', to: '2026-11-20' }, 1)).toEqual({ from: 'bad', to: '2026-11-20' })
+  })
+
+  it('stops older at the min date, keeping the window length', () => {
+    const window = { from: '2026-11-28', to: '2026-12-02' }
+    expect(shiftDateWindow(window, -1, '2026-12-02', '2026-11-26')).toEqual({ from: '2026-11-26', to: '2026-11-30' })
+    expect(shiftDateWindow({ from: '2026-12-08', to: '2026-12-12' }, -1, null, '2026-11-26'))
+      .toEqual({ from: '2026-12-03', to: '2026-12-07' })
+  })
+
+  it('picks the deployment failure reason for the RHOAI Deployment cell', () => {
+    const failed = {
+      deployment: { state: 'failed', reason: '  Deploy RHOAI operator failed: Can Install RHODS Operator  ' }
+    }
+    expect(deploymentReasonTooltip(failed, 'operator-health'))
+      .toBe('Deploy RHOAI operator failed: Can Install RHODS Operator')
+    expect(deploymentReasonTooltip(failed, 'cluster-health')).toBeUndefined()
+    expect(deploymentReasonTooltip(failed, 'dashboard')).toBeUndefined()
+    expect(deploymentReasonTooltip({ deployment: { state: 'ready', reason: 'stale' } }, 'operator-health'))
+      .toBeUndefined()
+    expect(deploymentReasonTooltip({ deployment: { state: 'failed' } }, 'operator-health')).toBeUndefined()
+    expect(deploymentReasonTooltip({}, 'operator-health')).toBeUndefined()
+    expect(deploymentReasonTooltip(null, 'operator-health')).toBeUndefined()
   })
 
   it('builds one column per date in the window, with placeholders', () => {
@@ -186,14 +212,62 @@ describe('NightlyHealthTable in Nightly Build Stability mode', () => {
     await nextTick()
     const headers = wrapper.findAll('th.date-header')
     expect(headers).toHaveLength(4)
-    expect(headers[1].text()).toContain('No 3.7 EA1 run')
+    expect(headers[1].text()).toContain('No available 3.7 EA1 nightly builds')
     // Only a 3.6 run that day: the date does not open a panel of other versions' runs
     expect(headers[1].find('button').exists()).toBe(false)
-    expect(headers[3].text()).toContain('No nightly run')
+    expect(headers[3].text()).toContain('No available nightly builds')
     // Window pager only: no snapshot pager notice, hint or stream selector
     expect(wrapper.findAll('.pager-toolbar')).toHaveLength(1)
     expect(wrapper.find('.pager-job-select').exists()).toBe(false)
     expect(wrapper.find('.day-snapshot-hint').exists()).toBe(false)
+  })
+
+  it('shows the deployment failure reason in a card on hover or focus of the RHOAI Deployment cell', async () => {
+    const reason = 'Cluster Health Check was aborted before it finished (the Jenkins agent went offline)'
+    const withReason = structuredClone(payload)
+    withReason.days[0].runs[1].deployment = { state: 'failed', reason_code: 'build_aborted', reason }
+    mountTable({ payload: withReason, showDeploymentReason: true })
+    await nextTick()
+    const deploymentRow = wrapper.findAll('tbody tr').find((tr) => tr.text().includes('RHOAI Deployment'))
+    const cells = deploymentRow.findAll('.cell')
+    // Nov 24 (3.7 EA1, bvt:12) has the reason; Nov 22 (bvt:9) has none
+    expect(cells[0].classes()).toContain('cell--has-reason')
+    expect(cells[0].attributes('tabindex')).toBe('0')
+    expect(cells[1].classes()).not.toContain('cell--has-reason')
+    expect(wrapper.findAll('.cell--has-reason')).toHaveLength(1)
+    expect(document.body.querySelector('.nightly-reason-tip')).toBeNull()
+
+    await cells[1].trigger('mouseenter')
+    expect(document.body.querySelector('.nightly-reason-tip')).toBeNull()
+
+    await cells[0].trigger('mouseenter')
+    const tip = document.body.querySelector('.nightly-reason-tip')
+    expect(tip?.getAttribute('role')).toBe('tooltip')
+    expect(tip.textContent).toContain(reason)
+    expect(cells[0].attributes('aria-describedby')).toBe(tip.id)
+
+    await cells[0].trigger('mouseleave')
+    expect(document.body.querySelector('.nightly-reason-tip')).toBeNull()
+
+    await cells[0].trigger('focus')
+    expect(document.body.querySelector('.nightly-reason-tip')).not.toBeNull()
+    await cells[0].trigger('blur')
+    expect(document.body.querySelector('.nightly-reason-tip')).toBeNull()
+  })
+
+  it('shows no deployment reason card unless enabled, nor on tables whose cells are buttons', async () => {
+    const withReason = structuredClone(payload)
+    withReason.days[0].runs[1].deployment = { state: 'failed', reason: 'Deploy RHOAI operator failed' }
+    for (const props of [{}, { showDeploymentReason: true, cellsOpenDayPanel: true }]) {
+      mountTable({ payload: withReason, ...props })
+      await nextTick()
+      expect(wrapper.findAll('.cell--has-reason')).toHaveLength(0)
+      expect(wrapper.findAll('.cell[tabindex]')).toHaveLength(0)
+      for (const cell of wrapper.findAll('.cell')) await cell.trigger('mouseenter')
+      expect(document.body.querySelector('.nightly-reason-tip')).toBeNull()
+      wrapper.unmount()
+      wrapper = null
+    }
   })
 
   it('opens the day panel from the date header only', async () => {
@@ -221,6 +295,35 @@ describe('NightlyHealthTable in Nightly Build Stability mode', () => {
     expect(newer.attributes('disabled')).toBeDefined()
     await older.trigger('click')
     expect(wrapper.emitted('step-window')).toEqual([[-1]])
+  })
+
+  it('disables Older once the window starts on the min date', async () => {
+    mountTable({ windowMinDate: '2026-11-21' })
+    await nextTick()
+    const older = wrapper.find('.pager-toolbar').findAll('.pager-btn')[1]
+    expect(older.attributes('disabled')).toBeDefined()
+    expect(older.attributes('title')).toBe('No nightly data before Nov 21')
+    await older.trigger('click')
+    expect(wrapper.emitted('step-window')).toBeUndefined()
+  })
+
+  it('shows More info under dates with runs only, opening the day panel with Jira', async () => {
+    mountTable({ showMoreInfo: true })
+    await nextTick()
+    const headers = wrapper.findAll('th.date-header')
+    expect(headers[0].find('.more-info-label').text()).toBe('More info')
+    expect(headers[1].find('.more-info-label').exists()).toBe(false)
+    expect(headers[3].find('.more-info-label').exists()).toBe(false)
+    await headers[0].find('.date-header-btn').trigger('click')
+    await nextTick()
+    const popup = document.body.querySelector('.nightly-day-popup')
+    expect(popup?.querySelector('[data-testid="run-jira-line"]')).not.toBeNull()
+  })
+
+  it('hides More info by default (Promotion Gate tab)', async () => {
+    mountTable()
+    await nextTick()
+    expect(wrapper.find('.more-info-label').exists()).toBe(false)
   })
 
   it('highlights only the date header of the open day, not the column cells', async () => {
@@ -279,6 +382,12 @@ describe('FilterBar in Nightly Build Stability mode', () => {
     expect(bar.find('.date-toggle-input').exists()).toBe(false)
     expect(bar.find('#te-filter-from').exists()).toBe(true)
     expect(bar.find('#te-filter-to').exists()).toBe(true)
+  })
+
+  it('limits From and To to the min date', () => {
+    const bar = mountBar({ minDate: '2026-11-10', filters: { ...filters, fromDate: null } })
+    expect(bar.find('#te-filter-from').attributes('min')).toBe('2026-11-10')
+    expect(mountBar({ minDate: '2026-11-10' }).find('#te-filter-to').attributes('min')).toBe('2026-11-16')
   })
 
   it('does not fall back to "All" for an empty release when "All" is not allowed', () => {

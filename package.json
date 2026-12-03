@@ -1,7 +1,7 @@
 {
   "name": "org-pulse-ai-eng",
   "private": true,
-  "version": "1.0.687",
+  "version": "1.0.692",
   "engines": {
     "node": ">=22"
   },
@@ -84,6 +84,7 @@
     "katex": "^0.18.11",
     "mongoose": "9.11.4",
     "cross-spawn": "7.1.2",
-    "fast-xml-parser": "5.12.1"
+    "fast-xml-parser": "5.12.1",
+    "tar": "8.0.5"
   }
 }

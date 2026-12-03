@@ -10,12 +10,12 @@ describe('fpdor-display', function() {
   it('orders failed items by descending importance (critical before soft)', function() {
     var items = [
       { name: 'PM', pass: false },
-      { name: 'Components', pass: false },
+      { name: 'Fix Version', pass: false },
       { name: 'Feature Human Signoff', pass: false }
     ]
     var failed = partitionFpdorItemsForDisplay(items).failed
     expect(failed.map(function(i) { return i.name })).toEqual([
-      'Components',
+      'Fix Version',
       'PM',
       'Feature Human Signoff'
     ])
@@ -26,10 +26,10 @@ describe('fpdor-display', function() {
       { name: 'PM', pass: false },
       { name: 'Feature Human Signoff', pass: true, state: 'not-applicable' },
       { name: 'Target Version', pass: true, state: 'passed' },
-      { name: 'Components', pass: false }
+      { name: 'Fix Version', pass: false }
     ]
     var groups = partitionFpdorItemsForDisplay(items)
-    expect(groups.failed.map(function(i) { return i.name })).toEqual(['Components', 'PM'])
+    expect(groups.failed.map(function(i) { return i.name })).toEqual(['Fix Version', 'PM'])
     expect(groups.notApplicable.map(function(i) { return i.name })).toEqual(['Feature Human Signoff'])
     expect(groups.passed.map(function(i) { return i.name })).toEqual(['Target Version'])
   })
@@ -47,11 +47,11 @@ describe('fpdor-display', function() {
   it('sortFpdorItemsByImportance is stable within list', function() {
     var sorted = sortFpdorItemsByImportance([
       { name: 'Feature Human Signoff' },
-      { name: 'Components' },
+      { name: 'Fix Version' },
       { name: 'PM' }
     ])
     expect(sorted.map(function(i) { return i.name })).toEqual([
-      'Components',
+      'Fix Version',
       'PM',
       'Feature Human Signoff'
     ])

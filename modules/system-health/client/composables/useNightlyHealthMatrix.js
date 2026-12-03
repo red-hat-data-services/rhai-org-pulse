@@ -81,15 +81,16 @@ export function calendarDatesDesc(from, to) {
 }
 
 /**
- * Move a From/To window by its own length: +1 newer, -1 older. Newer stops at `maxDate` (the window keeps its
- * length and ends on `maxDate`).
+ * Move a From/To window by its own length: +1 newer, -1 older. Newer stops at `maxDate` and older stops at `minDate`
+ * (the window keeps its length and ends on `maxDate`, or starts on `minDate`).
  *
  * @param {{ from: string, to: string }} dateWindow YYYY-MM-DD, from <= to
  * @param {number} direction +1 or -1
  * @param {string|null} [maxDate] YYYY-MM-DD
+ * @param {string|null} [minDate] YYYY-MM-DD
  * @returns {{ from: string, to: string }} unchanged when the window is invalid
  */
-export function shiftDateWindow(dateWindow, direction, maxDate = null) {
+export function shiftDateWindow(dateWindow, direction, maxDate = null, minDate = null) {
   const days = calendarDatesDesc(dateWindow?.from, dateWindow?.to)
   if (days.length === 0) return dateWindow
   const span = days.length
@@ -97,6 +98,8 @@ export function shiftDateWindow(dateWindow, direction, maxDate = null) {
   let to = Date.parse(`${dateWindow.to}T00:00:00Z`) + direction * span * dayMs
   const max = maxDate ? Date.parse(`${maxDate}T00:00:00Z`) : NaN
   if (!Number.isNaN(max) && to > max) to = max
+  const min = minDate ? Date.parse(`${minDate}T00:00:00Z`) : NaN
+  if (!Number.isNaN(min) && to - (span - 1) * dayMs < min) to = min + (span - 1) * dayMs
   const iso = (ms) => new Date(ms).toISOString().slice(0, 10)
   return { from: iso(to - (span - 1) * dayMs), to: iso(to) }
 }
@@ -117,6 +120,9 @@ export function emptyNightlyDay(date, reason) {
   return { date, runs: [], latest_run_id: null, empty_reason: reason }
 }
 
+/** Column message for a date without any nightly run (RHAI-137042). */
+export const NO_NIGHTLY_BUILDS_MESSAGE = 'No available nightly builds'
+
 /**
  * Column message for a placeholder day.
  *
@@ -125,10 +131,10 @@ export function emptyNightlyDay(date, reason) {
  * @returns {string} empty when the day has a run to show
  */
 export function emptyNightlyDayMessage(day, filter = null) {
-  if (day?.empty_reason === EMPTY_DAY_REASON.NO_RUNS) return 'No nightly run'
+  if (day?.empty_reason === EMPTY_DAY_REASON.NO_RUNS) return NO_NIGHTLY_BUILDS_MESSAGE
   if (day?.empty_reason === EMPTY_DAY_REASON.NO_MATCHING_RUNS) {
     const label = [filter?.version, filter?.release].filter(Boolean).join(' ')
-    return label ? `No ${label} run` : 'No matching run'
+    return label ? `No available ${label} nightly builds` : NO_NIGHTLY_BUILDS_MESSAGE
   }
   return ''
 }
@@ -1093,6 +1099,24 @@ export function applyPrerequisiteBlockingForDisplay(cell, run) {
     'prerequisite_failed'
 
   return { ...cell, state: 'blocked', reason_code: reason }
+}
+
+/**
+ * Hover text for the RHOAI Deployment cell: the one-sentence failure reason that
+ * TRD derives from the BVT summary (`run.deployment.reason`). Undefined when the
+ * deployment is ready or no reason was recorded.
+ *
+ * @param {object|null} run
+ * @param {string} rowId
+ * @returns {string|undefined}
+ */
+export function deploymentReasonTooltip(run, rowId) {
+  if (rowId !== 'operator-health' || !run || typeof run !== 'object') return undefined
+  const deployment = run.deployment
+  if (!deployment || typeof deployment !== 'object') return undefined
+  if (String(deployment.state || '').toLowerCase() === 'ready') return undefined
+  const reason = typeof deployment.reason === 'string' ? deployment.reason.trim() : ''
+  return reason || undefined
 }
 
 /**

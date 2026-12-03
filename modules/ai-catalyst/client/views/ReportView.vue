@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed, onMounted, watch, inject } from 'vue'
 import { apiRequest } from '@shared/client/services/api'
-import ImpactFeasibilityChart from '../components/ImpactFeasibilityChart.vue'
+import { isBoardRoute, saveBoardMonth } from '../board-route.js'
 import ReportHighlightCards from '../components/ReportHighlightCards.vue'
 import CategoryDonutChart from '../components/CategoryDonutChart.vue'
 import SourceBarChart from '../components/SourceBarChart.vue'
@@ -10,7 +10,7 @@ import LanguageBarChart from '../components/LanguageBarChart.vue'
 const nav = inject('moduleNav')
 const MODULE_API = '/modules/ai-catalyst'
 
-const boards = ref([])
+const boards = ref(null)
 const selectedMonth = ref('')
 const candidates = ref([])
 const pillars = ref([])
@@ -22,17 +22,16 @@ async function loadBoards() {
   try {
     const data = await apiRequest(`${MODULE_API}/boards`)
     boards.value = data.boards || []
-    if (boards.value.length && !selectedMonth.value) {
-      selectedMonth.value = boards.value[0].month
-    }
   } catch (err) {
     error.value = err.message || 'Failed to load boards'
+    loading.value = false
   }
 }
 
 async function loadCandidates() {
   const requestId = ++candidateRequestId
   const month = selectedMonth.value
+  error.value = null
   if (!month) {
     candidates.value = []
     pillars.value = []
@@ -41,7 +40,6 @@ async function loadCandidates() {
   }
 
   loading.value = true
-  error.value = null
   pillars.value = []
   try {
     const data = await apiRequest(`${MODULE_API}/boards/${month}`)
@@ -58,8 +56,15 @@ async function loadCandidates() {
 }
 
 function onSelectCandidate(candidate) {
+  saveBoardMonth(nav, selectedMonth.value, { push: false })
   nav.navigateTo('candidate-detail', { id: candidate.uniqueId || candidate.link, month: selectedMonth.value })
 }
+
+watch([boards, () => nav.params.value?.month], ([available, month]) => {
+  if (!available || !isBoardRoute('report')) return
+  selectedMonth.value = month === undefined ? available[0]?.month ?? '' : available.find(board => board.month === month)?.month ?? ''
+  if (!selectedMonth.value) loading.value = false
+})
 
 watch(selectedMonth, (month, previousMonth) => {
   if (previousMonth && month !== previousMonth) pillars.value = []
@@ -88,8 +93,9 @@ const _monthLabel = computed(() => {
       </div>
 
       <select
-        v-if="boards.length"
+        v-if="boards?.length"
         v-model="selectedMonth"
+        @change="saveBoardMonth(nav, $event.target.value)"
         class="text-sm bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-md px-3 py-1.5 text-gray-700 dark:text-gray-300"
       >
         <option v-for="b in boards" :key="b.month" :value="b.month">
@@ -99,11 +105,8 @@ const _monthLabel = computed(() => {
     </div>
 
     <!-- Loading -->
-    <div v-if="loading" class="space-y-4">
-      <div class="bg-gray-100 dark:bg-gray-800 rounded-lg h-96 animate-pulse"></div>
-      <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <div v-for="i in 4" :key="i" class="bg-gray-100 dark:bg-gray-800 rounded-lg h-24 animate-pulse"></div>
-      </div>
+    <div v-if="loading" class="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div v-for="i in 3" :key="i" class="bg-gray-100 dark:bg-gray-800 rounded-lg h-24 animate-pulse"></div>
     </div>
 
     <!-- Error -->
@@ -112,18 +115,15 @@ const _monthLabel = computed(() => {
     </div>
 
     <!-- Empty state -->
+    <p v-else-if="!selectedMonth && nav.params.value?.month !== undefined" class="text-sm text-gray-500 dark:text-gray-400">
+      Board for {{ nav.params.value.month }} is unavailable.
+    </p>
     <div v-else-if="!candidates.length" class="text-center py-12">
       <p class="text-gray-500 dark:text-gray-400">No candidates for this month</p>
     </div>
 
     <!-- Report content -->
     <template v-else>
-      <ImpactFeasibilityChart
-        :candidates="candidates"
-        :pillars="pillars"
-        @select="onSelectCandidate"
-      />
-
       <ReportHighlightCards
         :candidates="candidates"
         :pillars="pillars"

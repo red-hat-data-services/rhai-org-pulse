@@ -2,6 +2,79 @@ const { test, expect } = require('@playwright/test');
 const { DEFAULT_PAGE_WAIT_TIME } = require('./constants');
 const { setupErrorTracking, logCapturedErrors, pageHasContent, pageLoadComplete, mainContentIsVisible } = require('./helpers');
 
+for (const [path, heading] of [
+  ['ai-catalyst//board', 'Monthly Board'],
+  ['ai%2Dcatalyst/report', 'Monthly Report'],
+]) {
+  test(`@ai-catalyst ${heading} honors normalized links and reports unavailable months`, async ({ page }) => {
+    let failSeptember = true;
+    await page.route('**/api/modules/ai-catalyst/boards/2026-09*', route => failSeptember
+      ? route.fulfill({ status: 503, json: { error: 'September fetch failed' } })
+      : route.continue());
+    await page.goto(`/#/${path}?month=2026-09`);
+    await expect(page.getByRole('heading', { name: heading })).toBeVisible();
+    await expect(page.getByText('September fetch failed')).toBeVisible();
+    await page.evaluate(() => { window.location.hash = window.location.hash.replace('2026-09', '2026-08'); });
+    await expect(page.getByText('Board for 2026-08 is unavailable.')).toBeVisible();
+    await page.evaluate(() => { window.location.hash = window.location.hash.replace('2026-08', '%'); });
+    await expect(page.getByText('Board for % is unavailable.', { exact: true })).toBeVisible();
+    failSeptember = false;
+    await page.locator('main select').first().selectOption('2026-09');
+    await expect(page).toHaveURL(/month=2026-09$/);
+    await expect(page.getByText('Board for 2026-08 is unavailable.')).toHaveCount(0);
+    await expect(page.getByTestId(heading === 'Monthly Board' ? 'feasibility-verdict' : 'highlight-card').first()).toBeVisible();
+  });
+
+  test(`@ai-catalyst ${heading} waits for the index and finishes loading an empty list`, async ({ page }) => {
+    let releaseIndex;
+    const pending = new Promise(resolve => { releaseIndex = resolve; });
+    await page.route('**/api/modules/ai-catalyst/boards', async route => {
+      await pending;
+      await route.fulfill({ json: { boards: [] } });
+    });
+    try {
+      await page.goto(`/#/${path}?month=2026-06`);
+      await expect(page.getByRole('heading', { name: heading })).toBeVisible();
+      await page.evaluate(() => { window.location.hash = window.location.hash.replace('2026-06', '2026-09'); });
+      await expect(page.locator('main .animate-pulse').first()).toBeVisible();
+      await expect(page.getByText('Board for 2026-09 is unavailable.')).toHaveCount(0);
+      await page.evaluate(() => { window.location.hash = window.location.hash.split('?')[0]; });
+      await expect(page).not.toHaveURL(/\?month=/);
+    } finally {
+      releaseIndex();
+    }
+    await expect(page.getByText(/No candidates (found|for this month)/)).toBeVisible();
+  });
+}
+test('@ai-catalyst Board filters preserve index loading and errors', async ({ page }) => {
+  let releaseIndex;
+  const pending = new Promise(resolve => { releaseIndex = resolve; });
+  await page.route('**/api/modules/ai-catalyst/boards', async route => {
+    await pending;
+    await route.fulfill({ status: 503, json: { error: 'Board index fetch failed' } });
+  });
+  const status = page.getByRole('combobox').filter({ has: page.getByRole('option', { name: 'All statuses' }) });
+  try {
+    await page.goto('/#/ai-catalyst/board?month=2026-09');
+    await status.selectOption('approved');
+    await expect(page.locator('main .animate-pulse').first()).toBeVisible();
+  } finally {
+    releaseIndex();
+  }
+  const error = page.getByText('Board index fetch failed');
+  await expect(error).toBeVisible();
+  await status.selectOption('');
+  await expect(error).toBeVisible();
+});
+
+test('@ai-catalyst incomplete candidate links lead to the requested board', async ({ page }) => {
+  await page.goto('/#/ai-catalyst/candidate-detail?month=2026-06');
+  await expect(page.getByText('This link is missing a candidate ID.')).toBeVisible();
+  await page.getByRole('button', { name: 'Open Monthly Board' }).click();
+  await expect(page.getByRole('heading', { name: 'Monthly Board' })).toBeVisible();
+  await expect(page.locator('main select').first()).toHaveValue('2026-06');
+});
+
 /**
  * Integration tests for AI Catalyst module (includes Showcase)
  *
@@ -293,11 +366,28 @@ test.describe('AI Catalyst Report @ai-catalyst', () => {
     expect(pageHasFinishedLoading).toBe(true);
 
     const scatterChart = page.locator('[data-testid="scatter-chart"]');
-    await expect(scatterChart).toBeVisible();
+    await expect(scatterChart).toHaveCount(0);
 
     const highlightCards = page.locator('[data-testid="highlight-card"]');
     const cardCount = await highlightCards.count();
-    expect(cardCount).toBe(4);
+    expect(cardCount).toBe(3);
+    await expect(page.locator('main')).not.toContainText('Sweet Spot');
+
+    const monthSelect = page.locator('main select').first();
+    await monthSelect.selectOption('2026-06');
+    await expect(page).toHaveURL(/\/report\?month=2026-06$/);
+    const highestImpactCard = highlightCards.filter({ hasText: 'Highest Impact' }).first();
+    await expect(highestImpactCard).toContainText('vLLM Attention Surgeon');
+    await highestImpactCard.click();
+    await expect(page.getByRole('heading', { name: 'vLLM Attention Surgeon' })).toBeVisible();
+    await expect(page.locator('[data-testid="feasibility-verdict"]')).toBeVisible();
+    await page.getByRole('button', { name: 'Back', exact: true }).click();
+    await expect(heading).toBeVisible();
+    await expect(monthSelect).toHaveValue('2026-06');
+    await page.goBack();
+    await expect(monthSelect).toHaveValue('2026-09');
+    await page.goForward();
+    await expect(monthSelect).toHaveValue('2026-06');
 
     const appErrors = page.errors.filter(e => !/status of (429|404)/.test(e.message));
     expect(appErrors).toHaveLength(0);

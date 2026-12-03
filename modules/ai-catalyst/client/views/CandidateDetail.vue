@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, inject } from 'vue'
+import { ref, computed, watch, inject } from 'vue'
 import { apiRequest } from '@shared/client/services/api'
 import { useCategories } from '../composables/useCategories.js'
 import CategoryBadge from '../components/CategoryBadge.vue'
@@ -9,31 +9,55 @@ import ScoreBreakdown from '../components/ScoreBreakdown.vue'
 const nav = inject('moduleNav')
 const MODULE_API = '/modules/ai-catalyst'
 
-const { getDecisionStatus, getDecisionMeta, getSourceLabel } = useCategories()
+const { getDecisionStatus, getDecisionMeta, getFeasibilityMeta, getSourceLabel } = useCategories()
 
 const candidate = ref(null)
 const loading = ref(true)
 const error = ref(null)
+let loadRequestId = 0
 
 const candidateId = computed(() => nav.params.value.id)
+const candidateMonth = computed(() => nav.params.value.month)
 
 async function load() {
-  if (!candidateId.value) return
+  const requestId = ++loadRequestId
+  const id = candidateId.value
+  const month = candidateMonth.value
+  if (!id) {
+    candidate.value = null
+    error.value = 'This link is missing a candidate ID.'
+    loading.value = false
+    return
+  }
   loading.value = true
   error.value = null
   try {
-    candidate.value = await apiRequest(`${MODULE_API}/candidates/${encodeURIComponent(candidateId.value)}`)
+    const qs = month === undefined ? '' : `?month=${encodeURIComponent(month)}`
+    const data = await apiRequest(`${MODULE_API}/candidates/${encodeURIComponent(id)}${qs}`)
+    if (requestId !== loadRequestId) return
+    candidate.value = data
   } catch (err) {
+    if (requestId !== loadRequestId) return
     error.value = err.message || 'Failed to load candidate'
+    candidate.value = null
   } finally {
-    loading.value = false
+    if (requestId === loadRequestId) loading.value = false
   }
 }
 
-onMounted(load)
+watch([candidateId, candidateMonth], () => {
+  load()
+}, { immediate: true })
 
 const decisionStatus = computed(() => candidate.value ? getDecisionStatus(candidate.value) : 'pending')
 const decisionMeta = computed(() => getDecisionMeta(decisionStatus.value))
+const feasibilityMeta = computed(() => getFeasibilityMeta(candidate.value?.feasible))
+const feasibilityReason = computed(() => String(candidate.value?.feasibilityReason || '').trim())
+const gateNote = computed(() => {
+  const text = String(candidate.value?.boardGateReason || '').trim()
+  if (text === feasibilityReason.value || /^Repo feasibility -?\d+(?:\.\d+)? (?:meets|is below) the >= -?\d+ monthly board gate\.$/i.test(text)) return ''
+  return text
+})
 
 const starsDisplay = computed(() => {
   const s = candidate.value?.stars
@@ -102,7 +126,7 @@ function goBack() {
       @click="goBack"
     >
       <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
-      Back to Board
+      Back
     </button>
 
     <!-- Loading -->
@@ -115,6 +139,12 @@ function goBack() {
     <!-- Error -->
     <div v-else-if="error" class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4">
       <p class="text-sm text-red-700 dark:text-red-400">{{ error }}</p>
+      <button
+        v-if="!candidateId"
+        type="button"
+        @click="nav.navigateTo('board', { month: candidateMonth })"
+        class="mt-2 inline-block text-sm underline"
+      >Open Monthly Board</button>
     </div>
 
     <template v-else-if="candidate">
@@ -145,16 +175,25 @@ function goBack() {
 
       <!-- Scores overview -->
       <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4">
-        <div class="flex items-center gap-6 mb-4">
+        <div class="flex items-start gap-4 sm:gap-6 mb-4 flex-wrap">
           <ScoreGauge :score="candidate.impactScore" label="Impact" />
-          <ScoreGauge
-            :score="candidate.boardFeasibilityScore ?? candidate.feasibilityScore"
-            label="Feasibility"
-            :estimated="candidate.boardFeasibilityEstimated"
-          />
-          <div class="flex-1"></div>
-          <div class="text-right space-y-1">
-            <div class="flex items-center gap-1 text-sm text-gray-600 dark:text-gray-400">
+          <div class="flex-1 min-w-0 basis-48 space-y-1.5">
+            <span
+              data-testid="feasibility-verdict"
+              :class="['inline-block text-xs font-medium px-2 py-0.5 rounded', feasibilityMeta.bgClass, feasibilityMeta.textClass]"
+            >
+              {{ feasibilityMeta.label }}
+            </span>
+            <p
+              v-if="feasibilityReason"
+              data-testid="feasibility-reason"
+              class="text-sm text-gray-700 dark:text-gray-300 break-words"
+            >
+              {{ feasibilityReason }}
+            </p>
+          </div>
+          <div class="text-right space-y-1 shrink-0 ml-auto">
+            <div class="flex items-center justify-end gap-1 text-sm text-gray-600 dark:text-gray-400">
               <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 16 16"><path d="M8 .25a.75.75 0 01.673.418l1.882 3.815 4.21.612a.75.75 0 01.416 1.279l-3.046 2.97.719 4.192a.75.75 0 01-1.088.791L8 12.347l-3.766 1.98a.75.75 0 01-1.088-.79l.72-4.194L.818 6.374a.75.75 0 01.416-1.28l4.21-.611L7.327.668A.75.75 0 018 .25z"/></svg>
               {{ starsDisplay }}
             </div>
@@ -172,7 +211,7 @@ function goBack() {
           </div>
         </div>
         <ScoreBreakdown :candidate="candidate" />
-        <p v-if="candidate.boardGateReason" class="text-xs text-gray-500 dark:text-gray-400 mt-3">{{ candidate.boardGateReason }}</p>
+        <p v-if="gateNote" class="text-xs text-gray-500 dark:text-gray-400 mt-3">{{ gateNote }}</p>
       </div>
 
       <!-- Generated content -->

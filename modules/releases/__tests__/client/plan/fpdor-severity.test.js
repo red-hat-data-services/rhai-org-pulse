@@ -14,7 +14,7 @@ describe('fpdor-severity', function() {
   it('maps Confluence item names to Critical–Soft', function() {
     expect(fpdorItemSeverity('Target Version')).toBe('critical')
     expect(fpdorItemSeverity('Assignee')).toBe('critical')
-    expect(fpdorItemSeverity('Components')).toBe('critical')
+    expect(fpdorItemSeverity('Fix Version')).toBe('critical')
     expect(fpdorItemSeverity('Product Documentation Required')).toBe('high')
     expect(fpdorItemSeverity('Release Type')).toBe('high')
     expect(fpdorItemSeverity('PM')).toBe('medium')
@@ -23,7 +23,7 @@ describe('fpdor-severity', function() {
 
   it('covers all Confluence checklist names', function() {
     var expected = [
-      'Target Version', 'Release Type', 'Components', 'PM', 'Assignee',
+      'Target Version', 'Release Type', 'Fix Version', 'PM', 'Assignee',
       'Product Documentation Required', 'Feature Human Signoff'
     ]
     expected.forEach(function(name) {

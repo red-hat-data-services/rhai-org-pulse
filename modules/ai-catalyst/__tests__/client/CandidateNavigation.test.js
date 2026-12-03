@@ -18,7 +18,7 @@ describe('legacy candidate navigation', () => {
       : { candidates: [candidate], pillars: [], total: 1 })
     const wrapper = mount(component, { global: {
       provide: { moduleNav: nav },
-      stubs: { ImpactFeasibilityChart: true, CategoryDonutChart: true, SourceBarChart: true, LanguageBarChart: true },
+      stubs: { CategoryDonutChart: true, SourceBarChart: true, LanguageBarChart: true },
     } })
     await flushPromises()
 

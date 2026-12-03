@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted } from 'vue'
+import { computed, onMounted } from 'vue'
 import { useFeatureScheduling } from '../composables/useFeatureScheduling'
 import FeatureSchedulingFilterBar from '../components/FeatureSchedulingFilterBar.vue'
 import FeatureSchedulingRow from '../components/FeatureSchedulingRow.vue'
@@ -31,6 +31,37 @@ const {
 } = useFeatureScheduling()
 
 onMounted(loadFeatures)
+
+// Risk dividers only make sense when the list is ordered by readiness --
+// _riskLevel is derived from *which* FPDoR item failed (weighted by severity),
+// not a monotonic function of the raw FPDoR fraction, so sorting by any other
+// column (or even FPDoR score when two items of different severity tie)
+// interleaves LOW/MEDIUM/HIGH rows and the dividers stop meaning anything.
+const RISK_ORDER = { LOW: 0, MEDIUM: 1, HIGH: 2 }
+const riskSortActive = computed(() => sortCol.value === 'FPDoR' || sortCol.value === '_conf')
+
+// When active, group rows by risk tier (stable sort preserves the existing
+// FPDoR/confidence order within each tier) so each divider appears exactly once.
+const riskGroupedRows = computed(() => {
+  if (!riskSortActive.value) return displayRows.value
+  return displayRows.value
+    .slice()
+    .sort((a, b) => (RISK_ORDER[a._riskLevel] ?? 3) - (RISK_ORDER[b._riskLevel] ?? 3))
+})
+
+const riskDividerIndex = computed(() => {
+  const result = { afterLow: -1, firstHigh: -1, firstMedium: -1 }
+  if (!riskSortActive.value) return result
+  const rows = riskGroupedRows.value
+  for (let i = 0; i < rows.length; i++) {
+    const rl = rows[i]._riskLevel
+    if (result.afterLow === -1 && rl !== 'LOW') result.afterLow = i
+    if (result.firstHigh === -1 && rl === 'HIGH') result.firstHigh = i
+    if (result.firstMedium === -1 && rl === 'MEDIUM') result.firstMedium = i
+  }
+  if (!rows.length || rows[0]._riskLevel !== 'LOW') result.afterLow = -1
+  return result
+})
 
 function sortIndicator(col) {
   if (sortCol.value !== col) return ''
@@ -194,26 +225,26 @@ const headers = [
             </tr>
           </template>
 
-          <template v-for="(feature, idx) in displayRows" :key="feature['Key']">
-            <!-- Divider: Green committed section -->
-            <tr v-if="idx > 0 && displayRows[idx - 1]._riskLevel === 'LOW' && feature._riskLevel !== 'LOW'"
+          <template v-for="(feature, idx) in riskGroupedRows" :key="feature['Key']">
+            <!-- Divider: Green committed section (appears once, at the LOW/MEDIUM boundary) -->
+            <tr v-if="idx === riskDividerIndex.afterLow"
               class="bg-green-50 dark:bg-green-900/10 border-b-2 border-green-200 dark:border-green-800">
               <td :colspan="headers.length + 1" class="px-4 py-2 text-xs font-semibold text-green-700 dark:text-green-300">
                 ✓ Committed for {{ filters.rel || 'current release' }} — Planning Freeze
               </td>
             </tr>
-            <!-- Divider: Red high-risk section -->
-            <tr v-if="idx > 0 && displayRows[idx - 1]._riskLevel !== 'HIGH' && feature._riskLevel === 'HIGH'"
-              class="bg-red-50 dark:bg-red-900/20 border-b-2 border-red-200 dark:border-red-800">
-              <td :colspan="headers.length + 1" class="px-4 py-2 text-xs font-semibold text-red-700 dark:text-red-300">
-                ▼ Items below this line pose significant capacity, dependency, or historical release risks
-              </td>
-            </tr>
-            <!-- Divider: Yellow medium-risk section -->
-            <tr v-if="idx > 0 && displayRows[idx - 1]._riskLevel !== 'MEDIUM' && feature._riskLevel === 'MEDIUM'"
+            <!-- Divider: Yellow medium-risk section (appears once, at its first row) -->
+            <tr v-if="idx === riskDividerIndex.firstMedium"
               class="bg-amber-50 dark:bg-amber-900/10 border-b-2 border-amber-200 dark:border-amber-800">
               <td :colspan="headers.length + 1" class="px-4 py-2 text-xs font-semibold text-amber-700 dark:text-amber-300">
                 ▼ Items below this line may be good release candidates but are missing information for a full analysis
+              </td>
+            </tr>
+            <!-- Divider: Red high-risk section (appears once, at its first row) -->
+            <tr v-if="idx === riskDividerIndex.firstHigh"
+              class="bg-red-50 dark:bg-red-900/20 border-b-2 border-red-200 dark:border-red-800">
+              <td :colspan="headers.length + 1" class="px-4 py-2 text-xs font-semibold text-red-700 dark:text-red-300">
+                ▼ Items below this line pose significant capacity, dependency, or historical release risks
               </td>
             </tr>
             <FeatureSchedulingRow

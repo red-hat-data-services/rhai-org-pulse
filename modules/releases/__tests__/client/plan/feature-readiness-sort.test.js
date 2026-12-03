@@ -54,7 +54,7 @@ describe('feature-readiness-sort', function() {
   it('getSortValue ranks readiness by fail severity (ready = 0)', function() {
     expect(getSortValue(feature({ fpdor: { items: [{ name: 'UXD', pass: true }] } }), 'readiness')).toBe(0)
     expect(getSortValue(feature({
-      fpdor: { items: [{ name: 'Components', pass: false }] }
+      fpdor: { items: [{ name: 'Fix Version', pass: false }] }
     }), 'readiness')).toBe(4)
   })
 

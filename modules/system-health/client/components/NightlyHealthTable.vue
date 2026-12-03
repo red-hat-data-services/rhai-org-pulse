@@ -45,7 +45,13 @@
           {{ visibleDayRangeLabel }}
           <span class="pager-count">({{ visibleDays.length }} days)</span>
         </span>
-        <button type="button" class="pager-btn" @click="emit('step-window', -1)">
+        <button
+          type="button"
+          class="pager-btn"
+          :disabled="!canStepWindowOlder"
+          :title="canStepWindowOlder ? undefined : `No nightly data before ${friendlyDate(windowMinDate)}`"
+          @click="emit('step-window', -1)"
+        >
           Older {{ visibleDays.length }} days →
         </button>
       </div>
@@ -89,11 +95,12 @@
                   <span class="date-label">{{ friendlyDate(day.date) }}</span>
                   <span v-if="columnBuildLabel(day)" class="build-label">{{ columnBuildLabel(day) }}</span>
                   <span v-if="emptyDayMessage(day)" class="empty-day-label">{{ emptyDayMessage(day) }}</span>
+                  <span v-if="showMoreInfo" class="more-info-label">More info</span>
                 </div>
               </button>
               <div v-else class="date-cell">
                 <span class="date-label">{{ friendlyDate(day.date) }}</span>
-                <span class="empty-day-label">{{ emptyDayMessage(day) || 'No nightly run' }}</span>
+                <span class="empty-day-label">{{ emptyDayMessage(day) || NO_NIGHTLY_BUILDS_MESSAGE }}</span>
               </div>
             </th>
           </tr>
@@ -128,7 +135,15 @@
                 <template v-if="cellFor(day, rowId)">
                   <div
                     class="cell"
-                    :class="`cell-${nightlyCellTone(cellFor(day, rowId))}`"
+                    :class="[
+                      `cell-${nightlyCellTone(cellFor(day, rowId))}`,
+                      { 'cell--has-reason': cellReason(day, rowId) }
+                    ]"
+                    v-bind="cellReason(day, rowId) ? { tabindex: 0, 'aria-describedby': reasonTipId } : {}"
+                    @mouseenter="showReasonTip(day, rowId, $event)"
+                    @mouseleave="hideReasonTip"
+                    @focus="showReasonTip(day, rowId, $event)"
+                    @blur="hideReasonTip"
                   >
                     <div
                       class="cell-pct"
@@ -161,6 +176,18 @@
       </table>
     </div>
 
+    <Teleport to="body">
+      <div
+        v-if="reasonTip"
+        :id="reasonTipId"
+        role="tooltip"
+        class="test-execution-theme nightly-day-popup nightly-reason-tip"
+        :style="reasonTipStyle"
+      >
+        <div class="nightly-reason-tip-label">Why the deployment failed</div>
+        <div class="nightly-reason-tip-text">{{ reasonTip.text }}</div>
+      </div>
+    </Teleport>
     <Teleport to="body">
       <div
         v-if="selectedDayEntry"
@@ -323,11 +350,13 @@ import {
   resolveDisplayMatrixCell,
   cellDisplayStatus,
   emptyNightlyDayMessage,
+  NO_NIGHTLY_BUILDS_MESSAGE,
   nightlyCellTone,
   cellDscCaption,
   dscSourceStatusClass,
   matrixRowLabel,
   matrixRowLabelTooltip,
+  deploymentReasonTooltip,
   nightlyRowHeatmapLinkTarget,
   friendlyDate,
   formatTimestamp,
@@ -385,6 +414,24 @@ const props = defineProps({
   windowMaxDate: {
     type: String,
     default: null
+  },
+  /** With `dateWindow`: earliest date the window can reach (Older is disabled once `dateWindow.from` gets there). */
+  windowMinDate: {
+    type: String,
+    default: null
+  },
+  /** Show a "More info" link in each date header that has runs; it opens the day panel (RHAI-137038). */
+  showMoreInfo: {
+    type: Boolean,
+    default: false
+  },
+  /**
+   * Open a card with `run.deployment.reason` on hover/focus of the RHOAI Deployment cell (RHAI-60006). Only for
+   * tables whose cells are not buttons (cellsOpenDayPanel false), so the cell can take focus itself.
+   */
+  showDeploymentReason: {
+    type: Boolean,
+    default: false
   }
 })
 
@@ -401,6 +448,7 @@ const viewOptions = computed(() => ({
 }))
 const hasDateWindow = computed(() => Boolean(props.dateWindow?.from && props.dateWindow?.to))
 const canStepWindowNewer = computed(() => !props.windowMaxDate || props.dateWindow?.to < props.windowMaxDate)
+const canStepWindowOlder = computed(() => !props.windowMinDate || props.dateWindow?.from > props.windowMinDate)
 
 const {
   visibleDays,
@@ -499,6 +547,44 @@ function dismissDayPanel() {
       restore.focus()
     }
   })
+}
+
+const reasonTipId = useId()
+const reasonTip = ref(null)
+const REASON_TIP_WIDTH = 320
+
+const reasonTipStyle = computed(() => ({
+  top: `${reasonTip.value?.top ?? 0}px`,
+  left: `${reasonTip.value?.left ?? 0}px`,
+  width: `${REASON_TIP_WIDTH}px`
+}))
+
+function cellReason(day, rowId) {
+  if (!props.showDeploymentReason || props.cellsOpenDayPanel) return undefined
+  return deploymentReasonTooltip(selectedRun(day), rowId)
+}
+
+/** Small card under the RHOAI Deployment cell with the run's failure reason (hover or keyboard focus). */
+function showReasonTip(day, rowId, event) {
+  const text = cellReason(day, rowId)
+  const target = event?.currentTarget
+  if (!text || !target?.getBoundingClientRect) return
+  const rect = target.getBoundingClientRect()
+  const margin = 8
+  const gap = 6
+  const width = Math.min(REASON_TIP_WIDTH, Math.max(0, window.innerWidth - POPUP_VIEWPORT_GUTTER))
+  const left = Math.min(
+    Math.max(margin, rect.left + rect.width / 2 - width / 2),
+    window.innerWidth - width - margin
+  )
+  let top = rect.bottom + gap
+  // Estimated height; flip above the cell near the bottom of the viewport.
+  if (top + 90 > window.innerHeight - margin) top = Math.max(margin, rect.top - 90 - gap)
+  reasonTip.value = { text, top, left }
+}
+
+function hideReasonTip() {
+  reasonTip.value = null
 }
 
 function onMatrixDayClick(date, event) {
@@ -877,6 +963,20 @@ table.nightly-matrix th {
   line-height: 1.2;
 }
 
+.more-info-label {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--te-accent, #2563eb);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  margin-top: 2px;
+}
+
+.date-header-btn:hover .more-info-label,
+.date-header-btn:focus-visible .more-info-label {
+  text-decoration-thickness: 2px;
+}
+
 .empty-day-label {
   font-size: 10px;
   font-style: italic;
@@ -1033,6 +1133,41 @@ html.dark .cell-substatus.dsc-status-not-ready {
   border-radius: 8px;
   background: var(--te-panel-bg-strong, #ffffff);
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+}
+
+.cell--has-reason {
+  cursor: help;
+}
+
+.cell--has-reason:focus-visible {
+  outline: 2px solid var(--te-accent, #2563eb);
+  outline-offset: 1px;
+}
+
+.nightly-reason-tip {
+  position: fixed;
+  z-index: 2100;
+  max-width: calc(100vw - 24px);
+  padding: 10px 12px;
+  border-radius: 8px;
+  box-sizing: border-box;
+  pointer-events: none;
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: left;
+}
+
+.nightly-reason-tip-label {
+  margin-bottom: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  opacity: 0.7;
+}
+
+.nightly-reason-tip-text {
+  overflow-wrap: anywhere;
 }
 
 .day-panel--popup {

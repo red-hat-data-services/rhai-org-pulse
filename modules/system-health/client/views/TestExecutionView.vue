@@ -64,7 +64,8 @@
                 <p class="tab-panel-intro">
                   Results of the RHOAI nightly builds, starting with the BVT gate (deployment, cluster and RHOAI
                   health checks) that runs before the other quality gates.
-                  Click a date to open that day's builds of the selected version.
+                  Click <strong>More info</strong> under a date for that day's runs and Jira issues of the selected
+                  version. Results start on {{ formatShortDate(NIGHTLY_MIN_DATE) }}.
                 </p>
               </div>
 
@@ -76,6 +77,7 @@
                 :allow-all="false"
                 :show-date-toggle="false"
                 :max-date="todayIso"
+                :min-date="NIGHTLY_MIN_DATE"
                 @filters-change="updateFilters"
               />
 
@@ -89,6 +91,9 @@
                   :date-window="nightlyDateWindow"
                   :cells-open-day-panel="false"
                   :window-max-date="todayIso"
+                  :window-min-date="NIGHTLY_MIN_DATE"
+                  show-more-info
+                  show-deployment-reason
                   @step-window="stepNightlyWindow"
                   @component-click="onComponentClick"
                 />
@@ -164,8 +169,14 @@ const {
   hasNightlyData: hasAnyNightlyData
 } = useTestDashboard()
 
-/** Header of the nightly BVT matrix on the RHOAI Releases tab (RHAI-59088). */
-const NIGHTLY_BUILD_STABILITY_TITLE = 'Nightly Build Stability'
+/**
+ * Header of the nightly BVT matrix on the RHOAI Releases tab (RHAI-59088). Says "DSC Readiness" while the matrix
+ * shows only the BVT gate's DataScienceCluster readiness, until other quality gates are added (RHAI-137040).
+ */
+const NIGHTLY_BUILD_STABILITY_TITLE = 'RHOAI Nightly Build Stability - DSC Readiness'
+
+/** First day with nightly BVT results; the date window can't go earlier (RHAI-137039). */
+const NIGHTLY_MIN_DATE = '2026-11-26'
 
 /** Products with nightly results; RHAII joins later. */
 const NIGHTLY_PRODUCTS = ['RHOAI']
@@ -494,6 +505,16 @@ if (nav) {
 /** Today's UTC date (nightly columns are UTC days). */
 const todayIso = new Date().toISOString().slice(0, 10)
 
+/** A YYYY-MM-DD date, or {@link NIGHTLY_MIN_DATE} when it is earlier. */
+function clampToMinDate(iso) {
+  return iso && iso < NIGHTLY_MIN_DATE ? NIGHTLY_MIN_DATE : iso
+}
+
+/** "Nov 26" for a YYYY-MM-DD date. */
+function formatShortDate(iso) {
+  return new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
+}
+
 /** YYYY-MM-DD `days` before `iso`. */
 function isoDaysBefore(iso, days) {
   return new Date(Date.parse(`${iso}T00:00:00Z`) - days * 86400000).toISOString().slice(0, 10)
@@ -504,7 +525,7 @@ const filters = ref({
   version: null,
   release: null,
   useDateRange: true,
-  fromDate: isoDaysBefore(todayIso, NIGHTLY_WINDOW_DAYS - 1),
+  fromDate: clampToMinDate(isoDaysBefore(todayIso, NIGHTLY_WINDOW_DAYS - 1)),
   toDate: todayIso
 })
 
@@ -567,7 +588,7 @@ const nightlyDateWindow = computed(() => {
 /** Newer / Older above the matrix: move the From/To window by its length (RHAI-59096). */
 function stepNightlyWindow(direction) {
   if (!nightlyDateWindow.value) return
-  const { from, to } = shiftDateWindow(nightlyDateWindow.value, direction, todayIso)
+  const { from, to } = shiftDateWindow(nightlyDateWindow.value, direction, todayIso, NIGHTLY_MIN_DATE)
   filters.value = { ...filters.value, fromDate: from, toDate: to }
 }
 
@@ -577,7 +598,10 @@ function updateFilters(newFilters) {
     .some((vr) => vr.version === version && vr.release === newFilters?.release)
   let release = releaseHasRuns ? newFilters.release : newestReleaseFor(version)
   if (isZStream(version)) release = 'GA'
-  filters.value = { ...filters.value, ...newFilters, version, release, useDateRange: true }
+  // The date inputs' `min` does not stop a typed date, so clamp here too.
+  const fromDate = clampToMinDate(newFilters?.fromDate ?? filters.value.fromDate)
+  const toDate = clampToMinDate(newFilters?.toDate ?? filters.value.toDate)
+  filters.value = { ...filters.value, ...newFilters, fromDate, toDate, version, release, useDateRange: true }
 }
 
 function onComponentClick(componentName) {

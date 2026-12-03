@@ -3471,7 +3471,7 @@ Producer-computed nightly readiness (not derived from the heatmap). Stored as th
           "run_id": "example-job:102",
           "build_number": 102,
           "source_result": "FAILURE",
-          "deployment": { "state": "failed", "evidence_ref": "…" },
+          "deployment": { "state": "failed", "evidence_ref": "…", "reason_code": "operator_gate_failed", "reason": "Deploy RHOAI operator failed: …" },
           "components": [
             {
               "id": "platform",
@@ -3504,7 +3504,7 @@ Producer-computed nightly readiness (not derived from the heatmap). Stored as th
 - `artifacts` — durable refs plus optional browser URLs when verified; null when unavailable.
 
 **UI:** Test Execution Dashboard renders a **date-column matrix**; clicking a date lists all `runs[]` for that day.
-- **RHOAI Releases tab — Nightly Build Stability** (`stream_key: rhoai-nightly-bvt` only): one column per calendar date in the From/To window (default: the last 5 UTC days; Newer/Older move the window by its length). Version/Release select the runs shown, matched on `runs[].promotion_gate.rhoai_version` (`3.7.0-ea.1` → 3.7 / EA1, `3.6.0` → 3.6 / GA); there is no "All" and the default is the newest version/release with runs. A column whose date has no run, or no run of the selected version, shows a message instead of cells and does not open the day panel. Only the date header opens the day panel, which lists that date's runs of the selected version/release. The heatmap, totals and trend chart are not shown on this tab.
+- **RHOAI Releases tab — RHOAI Nightly Build Stability - DSC Readiness** (`stream_key: rhoai-nightly-bvt` only): one column per calendar date in the From/To window (default: the last 5 UTC days; Newer/Older move the window by its length). The window can't start before 2026-11-26, the first day with nightly BVT data. Version/Release select the runs shown, matched on `runs[].promotion_gate.rhoai_version` (`3.7.0-ea.1` → 3.7 / EA1, `3.6.0` → 3.6 / GA); there is no "All" and the default is the newest version/release with runs. A column whose date has no run, or no run of the selected version, shows "No available nightly builds" (or "No available 3.7 EA1 nightly builds") instead of cells and does not open the day panel. Only the date header, with its "More info" link, opens the day panel, which lists that date's runs of the selected version/release and their Jira issues. Hovering (or keyboard-focusing) the RHOAI Deployment cell of a run whose deployment is not ready opens a small card with `runs[].deployment.reason` (one sentence from the BVT summary's `failureReason`, set by TRD), when present. The heatmap, totals and trend chart are not shown on this tab.
 - **Promotion Gate tab**: every other stream, with five-day paging over the snapshot and the Test Results Source filter; clicking a date or a cell opens the day panel.
 
 **API:**
@@ -3578,6 +3578,8 @@ registry below.
     "category": "data-science-engineering",
     "capabilityLabels": ["feature-store", "mlops"],
     "impactScore": 8.8,
+    "feasible": true,
+    "feasibilityReason": "Dockerfile and quickstart run cleanly without proprietary dependencies",
     "feasibilityScore": 8.2,
     "boardFeasibilityScore": 8.2,
     "boardPassesGate": true,
@@ -3599,9 +3601,11 @@ registry below.
 | `category` | string | Stable strategy-pillar key; must match a pillar key when metadata is available |
 | `capabilityLabels` | string[] | Capability labels parsed from the board feed row |
 | `impactScore` | number/null | Impact score from the board evaluation |
-| `feasibilityScore` | number/null | Original feasibility score |
-| `boardFeasibilityScore` | number/null | Board score used for sorting and display |
-| `boardFeasibilityEstimated` | boolean/null | Whether the board score is estimated; `null` when the feed says unknown or leaves the cell blank |
+| `feasible` | boolean/null | Concrete POC feasibility verdict parsed strictly from feed `feasible` (`"yes"` -> `true`, `"no"` -> `false`, blank/missing/`null` -> `null` unassessed). Defaults to `null` at read time on legacy caches |
+| `feasibilityReason` | string | Trimmed plain-text explanation from feed `feasibility_reason` (empty string `""` when absent, blank, or `null`). Defaults to `""` at read time on legacy caches |
+| `feasibilityScore` | number/null | Legacy numeric feasibility score kept for API compatibility; never used to infer `feasible` |
+| `boardFeasibilityScore` | number/null | Legacy board feasibility score kept for API compatibility (`sort=feasibility`, `/stats`); never used to infer `feasible` |
+| `boardFeasibilityEstimated` | boolean/null | Legacy flag indicating whether `boardFeasibilityScore` was estimated; `null` when unknown or blank |
 | `boardPassesGate` | boolean/null | Whether the candidate passes the board gate; `null` when the feed says unknown or leaves the cell blank |
 | `gpuRequired` | boolean/null | Whether the candidate needs a GPU; `null` for `unknown` or trend rows |
 | `hasDockerfile` | boolean/null | Whether the project ships a Dockerfile; `null` for trend rows |

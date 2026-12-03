@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { ref } from 'vue'
 import { mount, flushPromises } from '@vue/test-utils'
 import Board from '../../client/views/Board.vue'
 
@@ -182,5 +183,142 @@ describe('Board', () => {
     expect(wrapper.text()).toContain('August project')
     expect(wrapper.text()).not.toContain('Stale project')
     expect(wrapper.text()).toContain('Data Science')
+  })
+
+  it('renders feasibility verdicts, clamped reasons, distinct gate labels, and remaining sort options', async () => {
+    const navigateTo = vi.fn()
+    apiRequest
+      .mockResolvedValueOnce({ boards: [{ month: '2026-09', candidateCount: 3 }] })
+      .mockResolvedValueOnce({
+        candidates: [
+          {
+            uniqueId: 'org/runnable',
+            title: 'Runnable POC',
+            link: 'https://github.com/org/runnable',
+            category: 'model-inference',
+            source: 'github',
+            impactScore: 9.0,
+            feasibilityScore: 4.0,
+            feasible: true,
+            feasibilityReason: 'Runs locally via containerfile and demo script.',
+            boardPassesGate: false,
+          },
+          {
+            uniqueId: 'org/conflict',
+            title: 'Conflicting Verdict',
+            link: 'https://github.com/org/conflict',
+            category: 'agentic-ai',
+            source: 'github',
+            impactScore: 8.5,
+            feasibilityScore: 9.2,
+            feasible: false,
+            feasibilityReason: 'Needs proprietary weights that cannot be packaged.',
+            boardPassesGate: true,
+          },
+          {
+            uniqueId: '',
+            title: 'Legacy Unassessed',
+            link: 'https://github.com/org/legacy-unassessed',
+            category: 'agentic-ai',
+            source: 'hn',
+            impactScore: 7.0,
+            feasibilityScore: 8.0,
+            feasible: null,
+            feasibilityReason: 'Pending manual build check.',
+            boardPassesGate: true,
+          },
+        ],
+        pillars: [],
+        total: 3,
+      })
+
+    const wrapper = mount(Board, {
+      global: {
+        provide: {
+          moduleNav: { navigateTo, goBack: vi.fn(), params: { value: {} } },
+        },
+      },
+    })
+
+    await flushPromises()
+
+    expect(wrapper.text()).not.toContain('Feasibility')
+
+    const cards = wrapper.findAllComponents({ name: 'CandidateCard' })
+    const cardByTitle = title => cards.find(c => c.find('h3').text() === title)
+
+    const runnableCard = cardByTitle('Runnable POC')
+    expect(runnableCard.find('[data-testid="feasibility-verdict"]').text()).toBe('Feasible')
+    expect(runnableCard.find('[data-testid="feasibility-reason"]').text()).toBe('Runs locally via containerfile and demo script.')
+    expect(runnableCard.find('[data-testid="feasibility-reason"]').classes()).toContain('line-clamp-2')
+    expect(runnableCard.text()).toContain('Gate: Fail')
+
+    const conflictCard = cardByTitle('Conflicting Verdict')
+    expect(conflictCard.find('[data-testid="feasibility-verdict"]').text()).toBe('Not feasible')
+    expect(conflictCard.find('[data-testid="feasibility-reason"]').text()).toBe('Needs proprietary weights that cannot be packaged.')
+    expect(conflictCard.find('[data-testid="feasibility-reason"]').classes()).toContain('line-clamp-2')
+    expect(conflictCard.text()).toContain('Gate: Pass')
+
+    const unassessedCard = cardByTitle('Legacy Unassessed')
+    expect(unassessedCard.find('[data-testid="feasibility-verdict"]').text()).toBe('Unassessed')
+    expect(unassessedCard.find('[data-testid="feasibility-reason"]').text()).toBe('Pending manual build check.')
+    expect(unassessedCard.find('[data-testid="feasibility-reason"]').classes()).toContain('line-clamp-2')
+    expect(unassessedCard.text()).toContain('Gate: Pass')
+
+    const sortOptions = wrapper.findAll('select').at(-1).findAll('option').map(o => o.element.value)
+    expect(sortOptions).toEqual(['impact', 'stars', 'newest'])
+
+    await runnableCard.find('h3').trigger('click')
+    expect(navigateTo).toHaveBeenCalledWith('candidate-detail', { id: 'org/runnable', month: '2026-09' })
+
+    await unassessedCard.find('h3').trigger('click')
+    expect(navigateTo).toHaveBeenCalledWith('candidate-detail', { id: 'https://github.com/org/legacy-unassessed', month: '2026-09' })
+  })
+
+  it('restores selected month from route params and syncs month changes back to the URL', async () => {
+    const updateParams = vi.fn()
+    const params = ref({ month: '2026-05' })
+    apiRequest.mockImplementation(async url => {
+      if (url.endsWith('/boards')) {
+        return {
+          boards: [
+            { month: '2026-09', candidateCount: 1 },
+            { month: '2026-05', candidateCount: 1 },
+          ],
+        }
+      }
+      const month = url.includes('2026-05') ? '2026-05' : '2026-09'
+      return {
+        candidates: [{ uniqueId: `org/${month}`, title: `Project ${month}`, category: 'agentic-ai', source: 'github' }],
+        pillars: [],
+        total: 1,
+      }
+    })
+
+    const wrapper = mount(Board, {
+      global: {
+        provide: {
+          moduleNav: {
+            navigateTo: vi.fn(),
+            goBack: vi.fn(),
+            updateParams,
+            params,
+          },
+        },
+      },
+    })
+    await flushPromises()
+
+    expect(wrapper.find('select').element.value).toBe('2026-05')
+    expect(wrapper.text()).toContain('Project 2026-05')
+
+    params.value = {}
+    await flushPromises()
+    expect(wrapper.find('select').element.value).toBe('2026-09')
+    expect(wrapper.text()).toContain('Project 2026-09')
+
+    await wrapper.find('select').setValue('2026-05')
+    await flushPromises()
+    expect(updateParams).toHaveBeenCalledWith({ month: '2026-05' }, { push: true })
   })
 })

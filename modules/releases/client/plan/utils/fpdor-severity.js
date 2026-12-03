@@ -16,8 +16,8 @@ var SEVERITY_RANK = {
 
 var FPDOR_SEVERITY_BY_NAME = {
   // Critical
-  Components: 'critical',
   'Target Version': 'critical',
+  'Fix Version': 'critical',
   'Assignee': 'critical',
   // High
   'Release Type': 'high',
