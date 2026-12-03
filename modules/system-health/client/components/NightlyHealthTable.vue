@@ -424,6 +424,14 @@ const props = defineProps({
   showMoreInfo: {
     type: Boolean,
     default: false
+  },
+  /**
+   * Open a card with `run.deployment.reason` on hover/focus of the RHOAI Deployment cell (RHAI-60006). Only for
+   * tables whose cells are not buttons (cellsOpenDayPanel false), so the cell can take focus itself.
+   */
+  showDeploymentReason: {
+    type: Boolean,
+    default: false
   }
 })
 
@@ -552,6 +560,7 @@ const reasonTipStyle = computed(() => ({
 }))
 
 function cellReason(day, rowId) {
+  if (!props.showDeploymentReason || props.cellsOpenDayPanel) return undefined
   return deploymentReasonTooltip(selectedRun(day), rowId)
 }
 

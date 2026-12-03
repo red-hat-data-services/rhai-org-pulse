@@ -226,7 +226,7 @@ describe('NightlyHealthTable in Nightly Build Stability mode', () => {
     const reason = 'Cluster Health Check was aborted before it finished (the Jenkins agent went offline)'
     const withReason = structuredClone(payload)
     withReason.days[0].runs[1].deployment = { state: 'failed', reason_code: 'build_aborted', reason }
-    mountTable({ payload: withReason })
+    mountTable({ payload: withReason, showDeploymentReason: true })
     await nextTick()
     const deploymentRow = wrapper.findAll('tbody tr').find((tr) => tr.text().includes('RHOAI Deployment'))
     const cells = deploymentRow.findAll('.cell')
@@ -253,6 +253,21 @@ describe('NightlyHealthTable in Nightly Build Stability mode', () => {
     expect(document.body.querySelector('.nightly-reason-tip')).not.toBeNull()
     await cells[0].trigger('blur')
     expect(document.body.querySelector('.nightly-reason-tip')).toBeNull()
+  })
+
+  it('shows no deployment reason card unless enabled, nor on tables whose cells are buttons', async () => {
+    const withReason = structuredClone(payload)
+    withReason.days[0].runs[1].deployment = { state: 'failed', reason: 'Deploy RHOAI operator failed' }
+    for (const props of [{}, { showDeploymentReason: true, cellsOpenDayPanel: true }]) {
+      mountTable({ payload: withReason, ...props })
+      await nextTick()
+      expect(wrapper.findAll('.cell--has-reason')).toHaveLength(0)
+      expect(wrapper.findAll('.cell[tabindex]')).toHaveLength(0)
+      for (const cell of wrapper.findAll('.cell')) await cell.trigger('mouseenter')
+      expect(document.body.querySelector('.nightly-reason-tip')).toBeNull()
+      wrapper.unmount()
+      wrapper = null
+    }
   })
 
   it('opens the day panel from the date header only', async () => {

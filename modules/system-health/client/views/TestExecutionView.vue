@@ -93,6 +93,7 @@
                   :window-max-date="todayIso"
                   :window-min-date="NIGHTLY_MIN_DATE"
                   show-more-info
+                  show-deployment-reason
                   @step-window="stepNightlyWindow"
                   @component-click="onComponentClick"
                 />
