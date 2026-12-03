@@ -4,8 +4,7 @@ import { useCategories } from '../composables/useCategories.js'
 
 const props = defineProps({
   score: { type: Number, default: null },
-  label: { type: String, default: '' },
-  estimated: { type: Boolean, default: false }
+  label: { type: String, default: '' }
 })
 
 const { getScoreClasses } = useCategories()
@@ -18,8 +17,7 @@ const displayScore = computed(() => props.score != null ? props.score.toFixed(1)
     <div
       :class="[
         'w-10 h-10 rounded-lg flex items-center justify-center text-sm font-bold',
-        classes,
-        estimated ? 'border-2 border-dashed border-current' : ''
+        classes
       ]"
     >
       {{ displayScore }}

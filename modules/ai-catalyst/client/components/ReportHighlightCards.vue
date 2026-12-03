@@ -13,13 +13,6 @@ const { getCategoryMeta, getPillarRegistry } = useCategories()
 
 const totalCount = computed(() => props.candidates.length)
 
-const sweetSpotCount = computed(() =>
-  props.candidates.filter(c =>
-    c.impactScore != null && c.impactScore >= 7 &&
-    c.feasibilityScore != null && c.feasibilityScore >= 7
-  ).length
-)
-
 const highestImpact = computed(() => {
   let best = null
   for (const c of props.candidates) {
@@ -54,17 +47,10 @@ const cards = computed(() => [
     clickable: false
   },
   {
-    label: 'Sweet Spot',
-    value: String(sweetSpotCount.value),
-    subtitle: 'high impact + high feasibility',
-    borderColor: 'border-green-500',
-    clickable: false
-  },
-  {
     label: 'Highest Impact',
     value: highestImpact.value?.title || '—',
     subtitle: highestImpact.value
-      ? `Impact: ${highestImpact.value.impactScore} · Feasibility: ${highestImpact.value.feasibilityScore ?? '—'}`
+      ? `Impact: ${highestImpact.value.impactScore}`
       : '',
     borderColor: 'border-purple-500',
     clickable: true,
@@ -83,7 +69,7 @@ const cards = computed(() => [
 </script>
 
 <template>
-  <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+  <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
     <div
       v-for="(card, i) in cards"
       :key="i"

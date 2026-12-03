@@ -13,7 +13,13 @@ const { getConfig: getShowcaseConfig, saveConfig: saveShowcaseConfig } = require
 const { getConfig: getBoardConfig, saveConfig: saveBoardConfig } = require('./board-config');
 
 const DEMO_MODE = process.env.DEMO_MODE === 'true';
-const BOARD_NAME_RE = /^board-\d{4}-\d{2}$/;
+const BOARD_MONTH_PATTERN = '\\d{4}-(0[1-9]|1[0-2])';
+const BOARD_MONTH_RE = new RegExp(`^${BOARD_MONTH_PATTERN}$`);
+const BOARD_NAME_RE = new RegExp(`^board-${BOARD_MONTH_PATTERN}$`);
+
+function availableBoards(index) {
+  return (index?.boards || []).filter(board => typeof board?.month === 'string' && BOARD_MONTH_RE.test(board.month));
+}
 const STORAGE_PREFIX = 'ai-catalyst';
 const INDEX_PATH = `${STORAGE_PREFIX}/index.json`;
 const DEFAULT_FEED_URL = 'https://pocexplorer.redhataicatalyst.com';
@@ -49,14 +55,26 @@ function snakeToCamel(str) {
  * candidate contract. Board feed rows stringify every value to former-sheet
  * semantics: "yes"/"no" booleans, decimal-string numbers, ", "-joined lists.
  */
-function parseFeedRow(row) {
-  const obj = {};
+function parseFeedRow(row, rowNumber) {
+  const obj = { feasible: null, feasibilityReason: '' };
   for (const [key, raw] of Object.entries(row || {})) {
     if (!key) continue;
     const camel = snakeToCamel(key);
     const val = typeof raw === 'string' ? raw.trim() : raw;
 
-    if (LIST_FIELDS.has(key)) {
+    if (key === 'feasible') {
+      if (val === '' || val === null || val === undefined) {
+        obj.feasible = null;
+      } else if (val === 'yes') {
+        obj.feasible = true;
+      } else if (val === 'no') {
+        obj.feasible = false;
+      } else {
+        throw new Error(`malformed feasible on feed row ${rowNumber} ("${row.title || row.unique_id || 'unknown'}") — expected "yes", "no", or blank`);
+      }
+    } else if (key === 'feasibility_reason') {
+      obj.feasibilityReason = typeof val === 'string' ? val : '';
+    } else if (LIST_FIELDS.has(key)) {
       obj[camel] = parseArrayField(raw);
     } else if (NUMERIC_FIELDS.has(key)) {
       const n = Number(val);
@@ -107,8 +125,9 @@ function parseBoardRows(rows) {
     // Padding rows are empty after trimming — the parser trims every cell,
     // so an untrimmed emptiness test would keep whitespace-only rows and
     // store garbage candidates over valid cached data.
-    .filter(row => row && Object.values(row).some(v => v != null && String(v).trim() !== ''))
-    .map(row => parseFeedRow(row));
+    .flatMap((row, index) => row && Object.values(row).some(v => v != null && String(v).trim() !== '')
+      ? [parseFeedRow(row, index + 1)]
+      : []);
 }
 
 function extractDecisionStatus(candidate) {
@@ -119,6 +138,24 @@ function extractDecisionStatus(candidate) {
   if (dec.includes('revisit')) return 'revisit';
   if (/\bapprov/.test(dec)) return 'approved';
   return 'pending';
+}
+
+function normalizeCachedFeasible(value) {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (trimmed === 'yes') return true;
+    if (trimmed === 'no') return false;
+  }
+  return null;
+}
+
+function withFeasibilityDefaults(candidate) {
+  return {
+    ...candidate,
+    feasible: normalizeCachedFeasible(candidate.feasible),
+    feasibilityReason: typeof candidate.feasibilityReason === 'string' ? candidate.feasibilityReason.trim() : '',
+  };
 }
 
 /** Apply the board's category/source/status filters and its sort order. */
@@ -509,7 +546,7 @@ module.exports = function registerRoutes(router, context) {
       // closed is visible without reading the pod logs.
       feedUrl: feedUrl ? redactUrl(feedUrl) : null,
       configError: configError ? redactText(configError) : null,
-      boardCount: (index && index.boards) ? index.boards.length : 0
+      boardCount: availableBoards(index).length
     });
   });
 
@@ -525,7 +562,7 @@ module.exports = function registerRoutes(router, context) {
    */
   router.get('/boards', requireAuth, requireScope('ai-catalyst:read'), async function(req, res) {
     const index = DEMO_MODE ? getDemoIndex() : await readIndex();
-    res.json({ boards: (index && index.boards) || [] });
+    res.json({ boards: availableBoards(index) });
   });
 
   /**
@@ -563,10 +600,10 @@ module.exports = function registerRoutes(router, context) {
    *         schema:
    *           type: string
    *           enum: [impact, feasibility, stars, newest]
-   *         description: Sort order (default impact)
+   *         description: Sort order (default impact; feasibility kept for legacy API compatibility)
    *     responses:
    *       200:
-   *         description: Filtered and sorted candidates with the pillar metadata referenced by the board
+   *         description: Filtered and sorted candidates (with feasible boolean/null and feasibilityReason string) plus pillar metadata referenced by the board
    *       400:
    *         description: Invalid month format
    *       404:
@@ -574,7 +611,7 @@ module.exports = function registerRoutes(router, context) {
    */
   router.get('/boards/:month', requireAuth, requireScope('ai-catalyst:read'), async function(req, res) {
     const { month } = req.params;
-    if (!/^\d{4}-\d{2}$/.test(month)) {
+    if (!BOARD_MONTH_RE.test(month)) {
       return res.status(400).json({ error: 'Month must be in YYYY-MM format' });
     }
 
@@ -583,7 +620,7 @@ module.exports = function registerRoutes(router, context) {
       return res.status(404).json({ error: `Board not found for ${month}` });
     }
 
-    const filtered = filterCandidates(candidates, req.query);
+    const filtered = filterCandidates(candidates, req.query).map(withFeasibilityDefaults);
     const showcaseData = await loadPillarData();
     res.json({
       month,
@@ -606,17 +643,31 @@ module.exports = function registerRoutes(router, context) {
    *         required: true
    *         schema:
    *           type: string
-    *         description: Candidate unique_id, or source link for legacy rows without an ID
+   *         description: Candidate unique_id, or source link for legacy rows without an ID
+   *       - name: month
+   *         in: query
+   *         schema:
+   *           type: string
+   *         description: Optional board month (YYYY-MM) to scope lookup when a candidate appears on multiple boards
    *     responses:
    *       200:
-   *         description: Candidate details with the resolved strategy pillar metadata
+   *         description: Candidate details (with feasible boolean/null and feasibilityReason string) and resolved strategy pillar metadata
+   *       400:
+   *         description: Invalid month format
    *       404:
    *         description: Candidate not found
    */
   router.get('/candidates/:id', requireAuth, requireScope('ai-catalyst:read'), async function(req, res) {
     const { id } = req.params;
-    const index = DEMO_MODE ? getDemoIndex() : await readIndex();
-    const months = (index && index.boards) ? index.boards.map(b => b.month) : [];
+    const hasMonthParam = !!(req.query && Object.hasOwn(req.query, 'month'));
+    const requestedMonth = hasMonthParam ? req.query.month : undefined;
+    if (hasMonthParam && (typeof requestedMonth !== 'string' || !BOARD_MONTH_RE.test(requestedMonth))) {
+      return res.status(400).json({ error: 'Month must be in YYYY-MM format' });
+    }
+    const index = hasMonthParam ? null : (DEMO_MODE ? getDemoIndex() : await readIndex());
+    const months = hasMonthParam
+      ? [requestedMonth]
+      : availableBoards(index).map(board => board.month);
 
     for (const month of months) {
       const candidates = DEMO_MODE ? getDemoBoard(month) : await readBoard(month);
@@ -626,7 +677,7 @@ module.exports = function registerRoutes(router, context) {
         const showcaseData = await loadPillarData();
         const pillar = getBoardPillars([found], showcaseData)
           .find(p => p.pillarKey === found.category) || null;
-        return res.json({ ...found, boardMonth: month, pillar });
+        return res.json({ ...withFeasibilityDefaults(found), boardMonth: month, pillar });
       }
     }
     res.status(404).json({ error: `Candidate not found: ${id}` });
@@ -647,9 +698,14 @@ module.exports = function registerRoutes(router, context) {
    *     responses:
    *       200:
    *         description: Aggregate statistics
+   *       400:
+   *         description: Invalid month format
    */
   router.get('/stats', requireAuth, requireScope('ai-catalyst:read'), async function(req, res) {
     const { month } = req.query;
+    if (month !== undefined && month !== '' && (typeof month !== 'string' || !BOARD_MONTH_RE.test(month))) {
+      return res.status(400).json({ error: 'Month must be in YYYY-MM format' });
+    }
     const index = DEMO_MODE ? getDemoIndex() : await readIndex();
 
     if (month) {
@@ -658,7 +714,7 @@ module.exports = function registerRoutes(router, context) {
     }
 
     const allCandidates = [];
-    const months = (index && index.boards) ? index.boards.map(b => b.month) : [];
+    const months = availableBoards(index).map(board => board.month);
     for (const m of months) {
       const candidates = DEMO_MODE ? getDemoBoard(m) : await readBoard(m);
       if (Array.isArray(candidates)) {
@@ -945,6 +1001,7 @@ module.exports = function registerRoutes(router, context) {
   if (context.registerDiagnostics) {
     context.registerDiagnostics(async function() {
       const index = await readIndex();
+      const boards = availableBoards(index);
       const showcaseData = await readFromStorage(SHOWCASE_STORAGE_KEY);
       const syncError = lastSyncError || (index && index.lastError) || null;
       let feedUrl = null;
@@ -962,8 +1019,9 @@ module.exports = function registerRoutes(router, context) {
         lastSyncError: syncError ? redactText(syncError) : null,
         syncRunning,
         configError,
-        boardCount: (index && index.boards) ? index.boards.length : 0,
-        boards: (index && index.boards) || [],
+        boardCount: boards.length,
+        rejectedBoardCount: (index.boards?.length ?? 0) - boards.length,
+        boards,
         feed: {
           url: feedUrl,
           tokenConfigured: !!getFeedToken(),

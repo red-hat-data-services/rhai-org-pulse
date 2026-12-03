@@ -3570,6 +3570,8 @@ registry below.
     "category": "data-science-engineering",
     "capabilityLabels": ["feature-store", "mlops"],
     "impactScore": 8.8,
+    "feasible": true,
+    "feasibilityReason": "Dockerfile and quickstart run cleanly without proprietary dependencies",
     "feasibilityScore": 8.2,
     "boardFeasibilityScore": 8.2,
     "boardPassesGate": true,
@@ -3591,9 +3593,11 @@ registry below.
 | `category` | string | Stable strategy-pillar key; must match a pillar key when metadata is available |
 | `capabilityLabels` | string[] | Capability labels parsed from the board feed row |
 | `impactScore` | number/null | Impact score from the board evaluation |
-| `feasibilityScore` | number/null | Original feasibility score |
-| `boardFeasibilityScore` | number/null | Board score used for sorting and display |
-| `boardFeasibilityEstimated` | boolean/null | Whether the board score is estimated; `null` when the feed says unknown or leaves the cell blank |
+| `feasible` | boolean/null | Concrete POC feasibility verdict parsed strictly from feed `feasible` (`"yes"` -> `true`, `"no"` -> `false`, blank/missing/`null` -> `null` unassessed). Defaults to `null` at read time on legacy caches |
+| `feasibilityReason` | string | Trimmed plain-text explanation from feed `feasibility_reason` (empty string `""` when absent, blank, or `null`). Defaults to `""` at read time on legacy caches |
+| `feasibilityScore` | number/null | Legacy numeric feasibility score kept for API compatibility; never used to infer `feasible` |
+| `boardFeasibilityScore` | number/null | Legacy board feasibility score kept for API compatibility (`sort=feasibility`, `/stats`); never used to infer `feasible` |
+| `boardFeasibilityEstimated` | boolean/null | Legacy flag indicating whether `boardFeasibilityScore` was estimated; `null` when unknown or blank |
 | `boardPassesGate` | boolean/null | Whether the candidate passes the board gate; `null` when the feed says unknown or leaves the cell blank |
 | `gpuRequired` | boolean/null | Whether the candidate needs a GPU; `null` for `unknown` or trend rows |
 | `hasDockerfile` | boolean/null | Whether the project ships a Dockerfile; `null` for trend rows |

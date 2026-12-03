@@ -1,13 +1,14 @@
 <script setup>
 import { ref, computed, onMounted, watch, inject } from 'vue'
 import { apiRequest } from '@shared/client/services/api'
+import { isBoardRoute, saveBoardMonth } from '../board-route.js'
 import BoardFilters from '../components/BoardFilters.vue'
 import CandidateCard from '../components/CandidateCard.vue'
 
 const nav = inject('moduleNav')
 const MODULE_API = '/modules/ai-catalyst'
 
-const boards = ref([])
+const boards = ref(null)
 const selectedMonth = ref('')
 const candidates = ref([])
 const pillars = ref([])
@@ -25,17 +26,17 @@ async function loadBoards() {
   try {
     const data = await apiRequest(`${MODULE_API}/boards`)
     boards.value = data.boards || []
-    if (boards.value.length && !selectedMonth.value) {
-      selectedMonth.value = boards.value[0].month
-    }
   } catch (err) {
     error.value = err.message || 'Failed to load boards'
+    loading.value = false
   }
 }
 
 async function loadCandidates() {
+  if (!boards.value) return
   const requestId = ++candidateRequestId
   const month = selectedMonth.value
+  error.value = null
   if (!month) {
     candidates.value = []
     pillars.value = []
@@ -45,7 +46,6 @@ async function loadCandidates() {
   }
 
   loading.value = true
-  error.value = null
   try {
     const params = new URLSearchParams()
     if (selectedCategory.value) params.set('category', selectedCategory.value)
@@ -68,6 +68,7 @@ async function loadCandidates() {
 }
 
 function onSelectCandidate(candidate) {
+  saveBoardMonth(nav, selectedMonth.value, { push: false })
   nav.navigateTo('candidate-detail', { id: candidate.uniqueId || candidate.link, month: selectedMonth.value })
 }
 
@@ -83,6 +84,12 @@ watch([selectedMonth, selectedCategory, selectedStatus, selectedSource, selected
     }
   }
   loadCandidates()
+})
+
+watch([boards, () => nav.params.value?.month], ([available, month]) => {
+  if (!available || !isBoardRoute('board')) return
+  selectedMonth.value = month === undefined ? available[0]?.month ?? '' : available.find(board => board.month === month)?.month ?? ''
+  if (!selectedMonth.value) loading.value = false
 })
 
 onMounted(async () => {
@@ -118,8 +125,9 @@ const summaryText = computed(() => {
       </div>
 
       <select
-        v-if="boards.length"
+        v-if="boards?.length"
         v-model="selectedMonth"
+        @change="saveBoardMonth(nav, $event.target.value)"
         class="text-sm bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-md px-3 py-1.5 text-gray-700 dark:text-gray-300"
       >
         <option v-for="b in boards" :key="b.month" :value="b.month">
@@ -138,7 +146,7 @@ const summaryText = computed(() => {
     />
 
     <!-- Summary -->
-    <div class="flex items-center justify-between text-xs text-gray-500 dark:text-gray-400">
+    <div v-if="selectedMonth" class="flex items-center justify-between text-xs text-gray-500 dark:text-gray-400">
       <span>{{ summaryText }}</span>
       <span v-if="monthLabel">{{ monthLabel }}</span>
     </div>
@@ -154,6 +162,9 @@ const summaryText = computed(() => {
     </div>
 
     <!-- Empty state -->
+    <p v-else-if="!selectedMonth && nav.params.value?.month !== undefined" class="text-sm text-gray-500 dark:text-gray-400">
+      Board for {{ nav.params.value.month }} is unavailable.
+    </p>
     <div v-else-if="!candidates.length" class="text-center py-12">
       <p class="text-gray-500 dark:text-gray-400">No candidates found</p>
       <p v-if="selectedCategory || selectedStatus || selectedSource" class="text-sm text-gray-400 dark:text-gray-500 mt-1">Try adjusting your filters</p>
