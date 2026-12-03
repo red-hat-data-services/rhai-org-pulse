@@ -18,6 +18,7 @@ const report = {
   windowEndDate: '2026-12-21',
   summary: {
     openVulnerabilities: { count: 3, jql: 'https://jira.example/open', byCvss: [{ score: '9', count: 2, jql: 'https://jira.example/cvss' }] },
+    releasePending: { count: 1, jql: 'https://jira.example/release-pending' },
     slaBreached: { count: 1, jql: 'https://jira.example/sla-breached' },
     noSlaDate: { count: 1, jql: 'https://jira.example/no-sla-date' }
   },
@@ -74,6 +75,7 @@ describe('CveActionReport', () => {
     ])
     expect(charts[1].props('data').datasets.map(dataset => dataset.data[0])).toEqual([2, 0, 1, 0, 1])
     expect(wrapper.text()).toContain('All open vulnerabilities')
+    expect(wrapper.text()).toContain('Open CVEs for which a release is pending')
     expect(wrapper.text()).toContain('SLA breached')
     expect(wrapper.text()).toContain('No SLA date')
     expect(summaryCard(wrapper, 'All open vulnerabilities').classes()).toContain('bg-white')

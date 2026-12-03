@@ -1,0 +1,15 @@
+{
+  "name": "component",
+  "label": "Component",
+  "values": [
+    "Dashboard",
+    "Model Serving",
+    "Pipelines",
+    "Security",
+    "Trusty AI",
+    "KubeRay",
+    "ODH Operator"
+  ],
+  "updatedAt": "2026-03-24T12:00:00Z",
+  "updatedBy": "admin@example.com"
+}

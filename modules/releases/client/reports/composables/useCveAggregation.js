@@ -10,6 +10,20 @@ export const BASE_JQL = [
   'status not in (Closed, Resolved)'
 ].join(' AND ')
 
+// Release Pending tickets are part of the open cohort but get their own
+// banner count with a status-scoped drill-down link.
+export const RELEASE_PENDING_JQL = [
+  'project in (RHAI, RHAIENG, RHOAIENG, INFERENG, AIPCC)',
+  '(labels not in (RHOAI-releases, RHOAI-internal, devtestops-service) OR labels is EMPTY)',
+  'component not in (Documentation, PXE, Devops, testops)',
+  'issuetype in (vulnerability)',
+  'status = "Release Pending"'
+].join(' AND ')
+
+export function isReleasePendingStatus(status) {
+  return typeof status === 'string' && status.trim().toLowerCase() === 'release pending'
+}
+
 // ─── JQL helpers ─────────────────────────────────────────────────────────────
 
 function jqlUrl(searchBase, jql) {
@@ -78,17 +92,24 @@ function buildFilterJql(activeFilters) {
 
 function buildComponentCounts(issues, searchBase, filterJql) {
   const counts = {}
+  const releasePendingCounts = {}
   for (const issue of issues) {
     const comp = issue.component
     counts[comp] = (counts[comp] || 0) + 1
+    if (isReleasePendingStatus(issue.status)) {
+      releasePendingCounts[comp] = (releasePendingCounts[comp] || 0) + 1
+    }
   }
   const total = issues.length || 1
   return Object.entries(counts)
     .map(([component, count]) => ({
       component,
       count,
+      releasePendingCount: releasePendingCounts[component] || 0,
       pct: parseFloat(((count / total) * 100).toFixed(2)),
-      jql: jqlUrl(searchBase, BASE_JQL + filterJql + quoteComponent(component))
+      jql: jqlUrl(searchBase, BASE_JQL + filterJql + quoteComponent(component)),
+      releasePendingJql: jqlUrl(searchBase, RELEASE_PENDING_JQL + filterJql + quoteComponent(component)),
+      openNotReleasePendingJql: jqlUrl(searchBase, `${BASE_JQL} AND status != "Release Pending"` + filterJql + quoteComponent(component))
     }))
     .sort((a, b) => b.count - a.count)
 }
@@ -275,6 +296,13 @@ export function useCveAggregation(filteredIssues, jiraSearchBase, activeFilterDi
     jqlUrl(jiraSearchBase.value, BASE_JQL + filterJql.value)
   )
 
+  const releasePending = computed(() =>
+    filteredIssues.value.filter(issue => isReleasePendingStatus(issue.status)).length
+  )
+  const releasePending_jql = computed(() =>
+    jqlUrl(jiraSearchBase.value, RELEASE_PENDING_JQL + filterJql.value)
+  )
+
   const openCvesByComponent = computed(() =>
     buildComponentCounts(filteredIssues.value, jiraSearchBase.value, filterJql.value)
   )
@@ -298,6 +326,8 @@ export function useCveAggregation(filteredIssues, jiraSearchBase, activeFilterDi
   return {
     totalOpen,
     totalOpen_jql,
+    releasePending,
+    releasePending_jql,
     openCvesByComponent,
     cvesByDueDate,
     cvesAcrossVersions,
