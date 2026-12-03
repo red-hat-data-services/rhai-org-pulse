@@ -8,6 +8,7 @@ import {
   EMPTY_DAY_REASON,
   calendarDatesDesc,
   collectNightlyVersionReleases,
+  deploymentReasonTooltip,
   emptyNightlyDayMessage,
   filterNightlyDayByVersionRelease,
   shiftDateWindow,
@@ -138,6 +139,21 @@ describe('nightly version and date window helpers', () => {
       .toEqual({ from: '2026-12-03', to: '2026-12-07' })
   })
 
+  it('picks the deployment failure reason for the RHOAI Deployment cell', () => {
+    const failed = {
+      deployment: { state: 'failed', reason: '  Deploy RHOAI operator failed: Can Install RHODS Operator  ' }
+    }
+    expect(deploymentReasonTooltip(failed, 'operator-health'))
+      .toBe('Deploy RHOAI operator failed: Can Install RHODS Operator')
+    expect(deploymentReasonTooltip(failed, 'cluster-health')).toBeUndefined()
+    expect(deploymentReasonTooltip(failed, 'dashboard')).toBeUndefined()
+    expect(deploymentReasonTooltip({ deployment: { state: 'ready', reason: 'stale' } }, 'operator-health'))
+      .toBeUndefined()
+    expect(deploymentReasonTooltip({ deployment: { state: 'failed' } }, 'operator-health')).toBeUndefined()
+    expect(deploymentReasonTooltip({}, 'operator-health')).toBeUndefined()
+    expect(deploymentReasonTooltip(null, 'operator-health')).toBeUndefined()
+  })
+
   it('builds one column per date in the window, with placeholders', () => {
     const options = ref({
       versionFilter: { version: '3.6', release: 'GA' },
@@ -204,6 +220,54 @@ describe('NightlyHealthTable in Nightly Build Stability mode', () => {
     expect(wrapper.findAll('.pager-toolbar')).toHaveLength(1)
     expect(wrapper.find('.pager-job-select').exists()).toBe(false)
     expect(wrapper.find('.day-snapshot-hint').exists()).toBe(false)
+  })
+
+  it('shows the deployment failure reason in a card on hover or focus of the RHOAI Deployment cell', async () => {
+    const reason = 'Cluster Health Check was aborted before it finished (the Jenkins agent went offline)'
+    const withReason = structuredClone(payload)
+    withReason.days[0].runs[1].deployment = { state: 'failed', reason_code: 'build_aborted', reason }
+    mountTable({ payload: withReason, showDeploymentReason: true })
+    await nextTick()
+    const deploymentRow = wrapper.findAll('tbody tr').find((tr) => tr.text().includes('RHOAI Deployment'))
+    const cells = deploymentRow.findAll('.cell')
+    // Nov 24 (3.7 EA1, bvt:12) has the reason; Nov 22 (bvt:9) has none
+    expect(cells[0].classes()).toContain('cell--has-reason')
+    expect(cells[0].attributes('tabindex')).toBe('0')
+    expect(cells[1].classes()).not.toContain('cell--has-reason')
+    expect(wrapper.findAll('.cell--has-reason')).toHaveLength(1)
+    expect(document.body.querySelector('.nightly-reason-tip')).toBeNull()
+
+    await cells[1].trigger('mouseenter')
+    expect(document.body.querySelector('.nightly-reason-tip')).toBeNull()
+
+    await cells[0].trigger('mouseenter')
+    const tip = document.body.querySelector('.nightly-reason-tip')
+    expect(tip?.getAttribute('role')).toBe('tooltip')
+    expect(tip.textContent).toContain(reason)
+    expect(cells[0].attributes('aria-describedby')).toBe(tip.id)
+
+    await cells[0].trigger('mouseleave')
+    expect(document.body.querySelector('.nightly-reason-tip')).toBeNull()
+
+    await cells[0].trigger('focus')
+    expect(document.body.querySelector('.nightly-reason-tip')).not.toBeNull()
+    await cells[0].trigger('blur')
+    expect(document.body.querySelector('.nightly-reason-tip')).toBeNull()
+  })
+
+  it('shows no deployment reason card unless enabled, nor on tables whose cells are buttons', async () => {
+    const withReason = structuredClone(payload)
+    withReason.days[0].runs[1].deployment = { state: 'failed', reason: 'Deploy RHOAI operator failed' }
+    for (const props of [{}, { showDeploymentReason: true, cellsOpenDayPanel: true }]) {
+      mountTable({ payload: withReason, ...props })
+      await nextTick()
+      expect(wrapper.findAll('.cell--has-reason')).toHaveLength(0)
+      expect(wrapper.findAll('.cell[tabindex]')).toHaveLength(0)
+      for (const cell of wrapper.findAll('.cell')) await cell.trigger('mouseenter')
+      expect(document.body.querySelector('.nightly-reason-tip')).toBeNull()
+      wrapper.unmount()
+      wrapper = null
+    }
   })
 
   it('opens the day panel from the date header only', async () => {
