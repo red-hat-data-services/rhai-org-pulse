@@ -1923,7 +1923,7 @@ function buildPromotionGatesJob() {
         raw: '',
         updated_at: '2026-11-05T09:25:43Z'
       },
-      test: { status: 'unknown', pipeline_url: null, ephemeral_branch: null, comment_url: null, raw: null, updated_at: null }
+      test: { status: 'unknown', requested: true, pipeline_url: null, ephemeral_branch: null, comment_url: null, raw: null, updated_at: null }
     },
     synced_at: '2026-11-06T08:30:00Z'
   };
@@ -2052,7 +2052,7 @@ test.describe('Promotion Gates @system-health', () => {
     for (const stage of ['Child PRs', 'Builds', 'Early gate build', 'Early gate test', 'Merge']) {
       await expect(page.locator('text=' + stage).first()).toBeVisible();
     }
-    await expect(page.locator('text=Not run')).toBeVisible();
+    await expect(page.locator('text=Unknown')).toBeVisible();
     await expect(page.locator('text=eg-80-test')).toBeVisible();
 
     expectNoBenignConsoleErrors(page);

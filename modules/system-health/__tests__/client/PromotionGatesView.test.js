@@ -70,7 +70,7 @@ function makeJob() {
         comment_url: 'https://github.com/example/comment',
         updated_at: '2026-11-05T09:25:43Z'
       },
-      test: { status: 'unknown', pipeline_url: null, ephemeral_branch: null, comment_url: null, updated_at: null }
+      test: { status: 'unknown', requested: true, pipeline_url: null, ephemeral_branch: null, comment_url: null, updated_at: null }
     },
     failure_links: [
       {
@@ -129,8 +129,18 @@ describe('PromotionGatesView', () => {
     for (const stage of ['Child PRs', 'Builds', 'Early gate build', 'Early gate test', 'Merge']) {
       expect(wrapper.text()).toContain(stage)
     }
-    expect(wrapper.text()).toContain('Not run')
+    expect(wrapper.text()).toContain('Unknown')
     expect(wrapper.text()).toContain('eg-80-abc')
+  })
+
+  it('shows Not run for a gate that was never requested', async () => {
+    const job = makeJob()
+    job.early_gate.test.requested = false
+    vi.mocked(apiRequest).mockResolvedValue(job)
+    const wrapper = await mountView()
+
+    expect(wrapper.text()).toContain('Not run')
+    expect(wrapper.text()).not.toContain('Unknown')
   })
 
   it('splits components into blocking and passing tables', async () => {

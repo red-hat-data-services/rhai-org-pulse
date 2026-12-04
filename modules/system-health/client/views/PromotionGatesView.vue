@@ -216,11 +216,13 @@ function gateState(status) {
   return 'idle'
 }
 
-function gateValue(status) {
-  const state = gateState(status)
+function gateValue(result) {
+  const state = gateState(result.status)
   if (state === 'failed') return 'Failed'
   if (state === 'ok') return 'Passed'
-  return 'Not run'
+  // No stored result: the gate was invoked but no verdict arrived, or
+  // it was never requested at all.
+  return result.requested ? 'Unknown' : 'Not run'
 }
 
 const stages = computed(() => {
@@ -267,7 +269,7 @@ const stages = computed(() => {
     {
       key: 'early-build',
       label: 'Early gate build',
-      value: gateValue(earlyBuild.value.status),
+      value: gateValue(earlyBuild.value),
       state: gateState(earlyBuild.value.status),
       url: earlyBuild.value.pipeline_url || null,
       gateId: 'early-gate-build'
@@ -275,7 +277,7 @@ const stages = computed(() => {
     {
       key: 'early-test',
       label: 'Early gate test',
-      value: gateValue(earlyTest.value.status),
+      value: gateValue(earlyTest.value),
       state: gateState(earlyTest.value.status),
       url: earlyTest.value.pipeline_url || null,
       gateId: 'early-gate-test'
@@ -317,13 +319,17 @@ function gateHint(id) {
 const earlyGateDetail = computed(() => {
   const build = earlyBuild.value
   const test = earlyTest.value
+  // The test result links a Jenkins job, not a Konflux PipelineRun
+  const testRunLabel = test.pipeline_url && test.pipeline_url.includes('/job/')
+    ? 'Test job'
+    : 'Test PipelineRun'
   return {
     branch: build.ephemeral_branch || null,
     updated: build.updated_at || test.updated_at || null,
     links: [
       { key: 'build-run', label: 'Build PipelineRun', url: build.pipeline_url },
       { key: 'build-comment', label: 'Build comment', url: build.comment_url },
-      { key: 'test-run', label: 'Test PipelineRun', url: test.pipeline_url },
+      { key: 'test-run', label: testRunLabel, url: test.pipeline_url },
       { key: 'test-comment', label: 'Test comment', url: test.comment_url }
     ].filter((link) => link.url)
   }
