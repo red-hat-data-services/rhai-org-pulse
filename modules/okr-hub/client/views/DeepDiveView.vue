@@ -73,9 +73,9 @@
           >
             <span
               class="inline-flex items-center justify-center w-6 h-6 rounded-full shrink-0 mt-0.5"
-              :class="statusConfig[kr.status].bg"
+              :class="statusConfig[kr.status || 'not-started'].bg"
             >
-              <span class="inline-block w-2.5 h-2.5 rounded-full" :class="statusConfig[kr.status].dot" />
+              <span class="inline-block w-2.5 h-2.5 rounded-full" :class="statusConfig[kr.status || 'not-started'].dot" />
             </span>
             <div class="min-w-0">
               <span class="text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wide">{{ kr.label }}</span>

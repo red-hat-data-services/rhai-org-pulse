@@ -464,6 +464,7 @@ function updateSupportCaseDataAsOf(q, value) {
 var saveTimer = null
 
 function saveEditableData() {
+  if (!editableStatusLoaded) return
   if (saveTimer) clearTimeout(saveTimer)
   var payload = buildEditablePayload()
   saveTimer = setTimeout(function() {

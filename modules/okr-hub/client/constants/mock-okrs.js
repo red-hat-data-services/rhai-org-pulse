@@ -151,9 +151,9 @@ export var OKR_DATA_2027 = {
           measure: 'Defect Rate for Product: <= 10%\nResolve >=90% of standard support cases within 14 days, and maintain 100% SLA adherence for Sev-1/Sev-2 blocking issues.',
           quarters: { Q1: emptyQuarter(), Q2: emptyQuarter(), Q3: emptyQuarter(), Q4: emptyQuarter() },
           keyResults: [
-            { id: 'kr-sc-rhoai', label: 'RHOAI', description: 'RHOAI', quarters: { Q1: emptyQuarter(), Q2: emptyQuarter(), Q3: emptyQuarter(), Q4: emptyQuarter() } },
-            { id: 'kr-sc-rhelai', label: 'RHEL-AI', description: 'RHEL AI', quarters: { Q1: emptyQuarter(), Q2: emptyQuarter(), Q3: emptyQuarter(), Q4: emptyQuarter() } },
-            { id: 'kr-sc-rhaii', label: 'RHAII', description: 'RHAIIS', quarters: { Q1: emptyQuarter(), Q2: emptyQuarter(), Q3: emptyQuarter(), Q4: emptyQuarter() } }
+            { id: 'kr-sc-rhoai', label: 'RHOAI', description: 'RHOAI', status: 'not-started', quarters: { Q1: emptyQuarter(), Q2: emptyQuarter(), Q3: emptyQuarter(), Q4: emptyQuarter() } },
+            { id: 'kr-sc-rhelai', label: 'RHEL-AI', description: 'RHEL AI', status: 'not-started', quarters: { Q1: emptyQuarter(), Q2: emptyQuarter(), Q3: emptyQuarter(), Q4: emptyQuarter() } },
+            { id: 'kr-sc-rhaii', label: 'RHAII', description: 'RHAIIS', status: 'not-started', quarters: { Q1: emptyQuarter(), Q2: emptyQuarter(), Q3: emptyQuarter(), Q4: emptyQuarter() } }
           ]
         },
         {
