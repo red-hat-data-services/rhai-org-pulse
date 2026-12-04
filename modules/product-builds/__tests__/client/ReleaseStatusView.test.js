@@ -26,6 +26,13 @@ describe('ReleaseStatusView', () => {
     }
   }
 
+  it('marks sample release status as demo data', async () => {
+    apiRequest.mockResolvedValue({ ...response([]), demo: true })
+    const wrapper = mount(ReleaseStatusView)
+    await flushPromises()
+    expect(wrapper.text()).toContain('Sample release and PR links for this local demo')
+  })
+
   it('renders the action hub and grouped epic tree while hiding technical labels', async () => {
     apiRequest.mockResolvedValue({
       ...response([{
@@ -590,16 +597,16 @@ describe('ReleaseStatusView', () => {
     expect(children[2].text()).not.toContain('Updated')
   })
 
-  it('renders version bump cards below the release cards with their MR links', async () => {
+  it('renders version bump cards below the release cards with their PR links', async () => {
     const run = {
       namespace: 'rhel-ai-cicd--claudio',
       name: 'create-release-mr-run-abc',
       url: 'https://console-openshift-console.apps.mpp-e1-preprod.syvu.p1.openshiftapps.com/k8s/ns/rhel-ai-cicd--claudio/tekton.dev~v1~PipelineRun/create-release-mr-run-abc',
       triggered_at: '2026-10-12T10:00:00Z',
     }
-    const mr = {
-      iid: 769, state: 'merged',
-      web_url: 'https://gitlab.com/redhat/rhel-ai/ci-cd/aipcc-product-management-configs/-/merge_requests/769',
+    const pr = {
+      number: 769, state: 'merged',
+      url: 'https://github.com/red-hat-data-services/aipcc-product-management-configs/pull/769',
     }
     apiRequest.mockImplementation((path) => {
       if (path === '/modules/product-builds/release-status') {
@@ -619,8 +626,8 @@ describe('ReleaseStatusView', () => {
       }
       if (path === '/modules/product-builds/release-status/links') {
         return Promise.resolve({ links: {
-          'AIPCC-702': { merge_requests: [], pipeline_run: run },
-          'AIPCC-704': { merge_requests: [mr], pipeline_run: null },
+          'AIPCC-702': { pull_requests: [], pipeline_run: run },
+          'AIPCC-704': { pull_requests: [pr], pipeline_run: null },
         } })
       }
       return Promise.resolve(response([]))
@@ -634,12 +641,13 @@ describe('ReleaseStatusView', () => {
     const bumpCard = children[1]
     expect(bumpCard.attributes('data-version-bump')).toBe('true')
     expect(bumpCard.classes()).toContain('rounded-lg')
-    const bumpMr = bumpCard.get('[data-mr-link="769"]')
-    expect(bumpMr.attributes('href')).toBe('https://gitlab.com/redhat/rhel-ai/ci-cd/aipcc-product-management-configs/-/merge_requests/769')
+    const bumpPr = bumpCard.get('[data-pr-link="769"]')
+    expect(bumpPr.attributes('href')).toBe('https://github.com/red-hat-data-services/aipcc-product-management-configs/pull/769')
+    expect(bumpPr.text()).toContain('PR #769')
     expect(children[2].classes()).not.toContain('rounded-lg')
   })
 
-  it('links PMC merge requests and PipelineRuns on epics and readiness cards', async () => {
+  it('links PMC pull requests and PipelineRuns on epics and readiness cards', async () => {
     const run = {
       namespace: 'rhel-ai-cicd--claudio',
       name: 'create-release-mr-run-abc',
@@ -647,9 +655,9 @@ describe('ReleaseStatusView', () => {
       logs_url: 'https://rhcorporate.sumologic.com/log-search/create?query=_index%3Drh_paas_preprod',
       triggered_at: '2026-10-12T10:00:00Z',
     }
-    const mr = {
-      iid: 796, state: 'merged',
-      web_url: 'https://gitlab.com/redhat/rhel-ai/ci-cd/aipcc-product-management-configs/-/merge_requests/796',
+    const pr = {
+      number: 796, state: 'merged',
+      url: 'https://github.com/red-hat-data-services/aipcc-product-management-configs/pull/796',
     }
     apiRequest.mockImplementation((path) => {
       if (path === '/modules/product-builds/release-status') {
@@ -671,8 +679,8 @@ describe('ReleaseStatusView', () => {
       }
       if (path === '/modules/product-builds/release-status/links') {
         return Promise.resolve({ links: {
-          'AIPCC-600': { merge_requests: [mr], pipeline_runs: [run] },
-          'AIPCC-601': { merge_requests: [mr], pipeline_run: run },
+          'AIPCC-600': { pull_requests: [pr], pipeline_runs: [run] },
+          'AIPCC-601': { pull_requests: [pr], pipeline_run: run },
         } })
       }
       return Promise.resolve(response([]))
@@ -681,11 +689,12 @@ describe('ReleaseStatusView', () => {
     const wrapper = mount(ReleaseStatusView)
     await flushPromises()
 
-    expect(wrapper.findAll('[data-mr-link]')).toHaveLength(1)
+    expect(wrapper.findAll('[data-pr-link]')).toHaveLength(1)
     expect(wrapper.findAll('[data-pipelinerun-link]')).toHaveLength(1)
-    const childMr = wrapper.get('[data-tree-child="AIPCC-601"] [data-mr-link="796"]')
-    expect(childMr.attributes('href')).toBe('https://gitlab.com/redhat/rhel-ai/ci-cd/aipcc-product-management-configs/-/merge_requests/796')
-    expect(childMr.text()).toContain('merged')
+    const childPr = wrapper.get('[data-tree-child="AIPCC-601"] [data-pr-link="796"]')
+    expect(childPr.attributes('href')).toBe('https://github.com/red-hat-data-services/aipcc-product-management-configs/pull/796')
+    expect(childPr.text()).toContain('PR #796')
+    expect(childPr.text()).toContain('merged')
     const childRun = wrapper.get('[data-tree-child="AIPCC-601"] [data-pipelinerun-link="create-release-mr-run-abc"]')
     expect(childRun.attributes('href')).toBe(run.url)
     expect(childRun.attributes('title')).toBe('rhel-ai-cicd--claudio/create-release-mr-run-abc')
