@@ -71,7 +71,7 @@ function makeJob() {
         comment_url: 'https://github.com/example/comment',
         updated_at: '2026-11-05T09:25:43Z'
       },
-      test: { status: 'unknown', pipeline_url: null, ephemeral_branch: null, comment_url: null, updated_at: null }
+      test: { status: 'unknown', requested: true, pipeline_url: null, ephemeral_branch: null, comment_url: null, updated_at: null }
     },
     failure_links: [
       {
@@ -138,7 +138,7 @@ describe('PromotionGatesView', () => {
       .filter((s) => ['required', 'optional'].includes(s.text()))
       .map((s) => s.text())
     expect(hintTexts).toEqual(['required', 'required', 'optional'])
-    expect(wrapper.text()).toContain('Not run')
+    expect(wrapper.text()).toContain('Unknown')
     expect(wrapper.text()).toContain('eg-80-abc')
   })
 
@@ -153,6 +153,16 @@ describe('PromotionGatesView', () => {
       .filter((s) => ['required', 'optional'].includes(s.text()))
       .map((s) => s.text())
     expect(hintTexts).toEqual(['required', 'optional'])
+  })
+
+  it('shows Not run for a gate that was never requested', async () => {
+    const job = makeJob()
+    job.early_gate.test.requested = false
+    vi.mocked(apiRequest).mockResolvedValue(job)
+    const wrapper = await mountView()
+
+    expect(wrapper.text()).toContain('Not run')
+    expect(wrapper.text()).not.toContain('Unknown')
   })
 
   it('splits components into blocking and passing tables', async () => {
