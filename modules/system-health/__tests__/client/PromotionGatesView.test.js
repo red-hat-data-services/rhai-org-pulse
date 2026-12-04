@@ -129,14 +129,13 @@ describe('PromotionGatesView', () => {
     for (const stage of ['Child PRs', 'Builds', 'Early gate build', 'Early gate test', 'Merge']) {
       expect(wrapper.text()).toContain(stage)
     }
-    // The early gate build is required on our side even though state.json
-    // still marks it optional; component-builds is required from state.json
-    // and the early gate test stays optional.
+    // Both early gates are required on our side even though state.json
+    // still marks them optional; component-builds is required from state.json.
     const hintTexts = wrapper
       .findAll('span')
       .filter((s) => ['required', 'optional'].includes(s.text()))
       .map((s) => s.text())
-    expect(hintTexts).toEqual(['required', 'required', 'optional'])
+    expect(hintTexts).toEqual(['required', 'required', 'required'])
     expect(wrapper.text()).toContain('Not run')
     expect(wrapper.text()).toContain('eg-80-abc')
   })
@@ -151,7 +150,7 @@ describe('PromotionGatesView', () => {
       .findAll('span')
       .filter((s) => ['required', 'optional'].includes(s.text()))
       .map((s) => s.text())
-    expect(hintTexts).toEqual(['required', 'optional'])
+    expect(hintTexts).toEqual(['required', 'required'])
   })
 
   it('splits components into blocking and passing tables', async () => {
