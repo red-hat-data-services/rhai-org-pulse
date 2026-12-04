@@ -2118,6 +2118,56 @@ in the report; there is no automatic Jira-version fallback.
 
 ---
 
+## OKR Hub — Editable Scorecard Status (`data/okr-hub/editable-status.json`)
+
+Stores user-entered OKR status text and color selections together with the
+Support Case snapshot date displayed below each quarter. Snapshot dates are
+shared by all Support Case product rows for a quarter and isolated by scorecard
+year.
+
+```json
+{
+  "entries": {
+    "objective-id|Q1": {
+      "status": "green",
+      "summary": "On track"
+    },
+    "2027|objective-id|Q1": {
+      "status": "yellow",
+      "summary": "2027 planning in progress"
+    }
+  },
+  "supportCaseDataAsOf": {
+    "2026": {
+      "Q1": "2026-04-01",
+      "Q2": "2026-07-01",
+      "Q3": "2026-10-01",
+      "Q4": null
+    }
+  }
+}
+```
+
+**Fields:**
+- `entries` (object): Editable status records. Legacy 2026 records use
+  `<objective-or-key-result-id>|<quarter>` keys; 2027 and later scorecards use
+  `<year>|<objective-or-key-result-id>|<quarter>` keys so the same objective can
+  retain independent status text in each year.
+- `entries.*.status` (string): Scorecard status color key.
+- `entries.*.summary` (string): User-entered quarter status text.
+- `supportCaseDataAsOf` (object, optional): Support Case snapshot dates keyed by four-digit scorecard year.
+- `supportCaseDataAsOf.<year>.Q1` through `Q4` (ISO date string or `null`): Shared quarter date. `null` intentionally leaves the date unset.
+
+Clients that only send `entries` remain compatible; the server preserves any
+stored `supportCaseDataAsOf` values. Updating either field requires the existing
+`okr-hub:write` scope.
+
+The scorecard client preserves entry keys for other years whenever it saves the
+currently selected year. This keeps the legacy 2026 data compatible while the
+2027 scorecard uses namespaced keys.
+
+---
+
 ## API Tokens — `data/api-tokens.json`
 
 Stores hashed API tokens for bearer-token authentication. Created on first token creation.

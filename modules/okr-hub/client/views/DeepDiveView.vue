@@ -73,9 +73,9 @@
           >
             <span
               class="inline-flex items-center justify-center w-6 h-6 rounded-full shrink-0 mt-0.5"
-              :class="statusConfig[kr.status].bg"
+              :class="statusConfig[kr.status || 'not-started'].bg"
             >
-              <span class="inline-block w-2.5 h-2.5 rounded-full" :class="statusConfig[kr.status].dot" />
+              <span class="inline-block w-2.5 h-2.5 rounded-full" :class="statusConfig[kr.status || 'not-started'].dot" />
             </span>
             <div class="min-w-0">
               <span class="text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wide">{{ kr.label }}</span>
@@ -106,14 +106,33 @@
 
 <script setup>
 import { computed, inject } from 'vue'
-import { findObjectiveById, STATUS_CONFIG, QUARTERS, OKR_DATA } from '../constants/mock-okrs.js'
+import {
+  AVAILABLE_OKR_YEARS,
+  DEFAULT_OKR_YEAR,
+  findObjectiveById,
+  STATUS_CONFIG,
+  QUARTERS
+} from '../constants/mock-okrs.js'
 
 var nav = inject('moduleNav', null)
 var params = inject('routeParams', null)
 
 var statusConfig = STATUS_CONFIG
 var quarters = QUARTERS
-var shortYear = String(OKR_DATA.year).slice(-2)
+
+var selectedYear = computed(function() {
+  var rawYear = nav && nav.params && nav.params.value
+    ? nav.params.value.year
+    : params && params.value
+      ? params.value.year
+      : null
+  var parsed = parseInt(rawYear, 10)
+  return AVAILABLE_OKR_YEARS.indexOf(parsed) !== -1 ? parsed : DEFAULT_OKR_YEAR
+})
+
+var shortYear = computed(function() {
+  return String(selectedYear.value).slice(-2)
+})
 
 var okrId = computed(function() {
   if (params && params.value && params.value.okr) return params.value.okr
@@ -122,7 +141,7 @@ var okrId = computed(function() {
 
 var match = computed(function() {
   if (!okrId.value) return null
-  return findObjectiveById(okrId.value)
+  return findObjectiveById(okrId.value, selectedYear.value)
 })
 
 var obj = computed(function() {
@@ -147,6 +166,6 @@ function quarterCardClass(q) {
 }
 
 function goBack() {
-  if (nav) nav.navigateTo('timeline')
+  if (nav) nav.navigateTo('timeline', { year: String(selectedYear.value) })
 }
 </script>
