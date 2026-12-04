@@ -129,8 +129,29 @@ describe('PromotionGatesView', () => {
     for (const stage of ['Child PRs', 'Builds', 'Early gate build', 'Early gate test', 'Merge']) {
       expect(wrapper.text()).toContain(stage)
     }
+    // The early gate build is required on our side even though state.json
+    // still marks it optional; component-builds is required from state.json
+    // and the early gate test stays optional.
+    const hintTexts = wrapper
+      .findAll('span')
+      .filter((s) => ['required', 'optional'].includes(s.text()))
+      .map((s) => s.text())
+    expect(hintTexts).toEqual(['required', 'required', 'optional'])
     expect(wrapper.text()).toContain('Not run')
     expect(wrapper.text()).toContain('eg-80-abc')
+  })
+
+  it('hints the early gates even when state.json omits the gates block', async () => {
+    const job = makeJob()
+    delete job.state_json['promotion-gates']
+    vi.mocked(apiRequest).mockResolvedValue(job)
+    const wrapper = await mountView()
+
+    const hintTexts = wrapper
+      .findAll('span')
+      .filter((s) => ['required', 'optional'].includes(s.text()))
+      .map((s) => s.text())
+    expect(hintTexts).toEqual(['required', 'optional'])
   })
 
   it('splits components into blocking and passing tables', async () => {
