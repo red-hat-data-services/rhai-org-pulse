@@ -784,7 +784,7 @@ bootc-gaudi:containers=&lt;pullspec&gt;</code></pre>
     <div data-release-filters class="mt-6 rounded-lg border border-gray-200 bg-gray-50/60 px-4 py-3 dark:border-gray-700 dark:bg-gray-800/60">
       <div class="flex items-center justify-between">
         <span class="text-[10px] font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">Filters</span>
-        <span v-if="linksLoading" class="text-xs text-gray-400 dark:text-gray-500" data-links-loading>Loading MR, PipelineRun, and log links…</span>
+        <span v-if="linksLoading" class="text-xs text-gray-400 dark:text-gray-500" data-links-loading>Loading PR, PipelineRun, and log links…</span>
       </div>
       <div class="mt-2 flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter by product">
         <span class="mr-1 text-xs font-medium text-gray-500 dark:text-gray-400">Product</span>
@@ -927,16 +927,16 @@ bootc-gaudi:containers=&lt;pullspec&gt;</code></pre>
                   </div>
                   <span class="whitespace-nowrap">Updated {{ formatDate(child.updated) }}</span>
                 </div>
-                <div v-if="child.merge_requests?.length || child.pipeline_run" class="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs">
+                <div v-if="child.pull_requests?.length || child.pipeline_run" class="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs">
                   <a
-                    v-for="mr in child.merge_requests"
-                    :key="`${child.key}-mr-${mr.iid}`"
-                    :href="mr.web_url"
+                    v-for="pr in child.pull_requests"
+                    :key="`${child.key}-pr-${pr.number}`"
+                    :href="pr.url"
                     target="_blank"
                     rel="noopener"
-                    :data-mr-link="mr.iid"
+                    :data-pr-link="pr.number"
                     class="inline-flex items-center gap-1 rounded-full border border-gray-200 px-2 py-0.5 font-medium text-primary-600 hover:bg-gray-50 dark:border-gray-600 dark:text-blue-400 dark:hover:bg-gray-700/40"
-                  >MR !{{ mr.iid }} <span class="font-normal text-gray-400 dark:text-gray-500">{{ mr.state }}</span></a>
+                  >PR #{{ pr.number }} <span class="font-normal text-gray-400 dark:text-gray-500">{{ pr.state }}</span></a>
                   <a
                     v-if="child.pipeline_run"
                     :href="child.pipeline_run.url"
@@ -979,16 +979,16 @@ bootc-gaudi:containers=&lt;pullspec&gt;</code></pre>
                     {{ statusLabel(child) }}
                   </span>
                 </div>
-                <div v-if="child.merge_requests?.length" class="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs">
+                <div v-if="child.pull_requests?.length" class="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs">
                   <a
-                    v-for="mr in child.merge_requests"
-                    :key="`${child.key}-mr-${mr.iid}`"
-                    :href="mr.web_url"
+                    v-for="pr in child.pull_requests"
+                    :key="`${child.key}-pr-${pr.number}`"
+                    :href="pr.url"
                     target="_blank"
                     rel="noopener"
-                    :data-mr-link="mr.iid"
+                    :data-pr-link="pr.number"
                     class="inline-flex items-center gap-1 rounded-full border border-gray-200 px-2 py-0.5 font-medium text-primary-600 hover:bg-gray-50 dark:border-gray-600 dark:text-blue-400 dark:hover:bg-gray-700/40"
-                  >MR !{{ mr.iid }} <span class="font-normal text-gray-400 dark:text-gray-500">{{ mr.state }}</span></a>
+                  >PR #{{ pr.number }} <span class="font-normal text-gray-400 dark:text-gray-500">{{ pr.state }}</span></a>
                 </div>
               </div>
             </div>

@@ -9,11 +9,11 @@ const {
   transformEpic,
   parsePipelineRunRef,
   sumoLogsUrl,
-  matchMergeRequests,
-  attributeMergeRequests,
+  matchPullRequests,
+  attributePullRequests,
   titleMentionsRelease,
   isVersionBumpCard,
-  matchVersionBumpMergeRequests,
+  matchVersionBumpPullRequests,
   buildReleaseLinks,
   createPayloadCache,
   clearPipelineRunCommentCache,
@@ -49,11 +49,11 @@ const child = (key, status, labels) => ({
   },
 })
 
-const mr = (iid, extra = {}) => ({
-  iid,
+const pr = (number, extra = {}) => ({
+  number,
   title: `RHAI-2453: Create production release for base-images 3.6.0-ea.2`,
-  state: 'opened',
-  web_url: `https://gitlab.com/redhat/rhel-ai/ci-cd/aipcc-product-management-configs/-/merge_requests/${iid}`,
+  state: 'open',
+  url: `https://github.com/red-hat-data-services/aipcc-product-management-configs/pull/${number}`,
   source_branch: 'RHAI-2453-base-images-3-6-ea2-prod-release',
   created_at: '2026-10-15T08:04:19.051Z',
   updated_at: '2026-10-15T08:04:19.051Z',
@@ -215,20 +215,20 @@ describe('release status', () => {
     expect(parsePipelineRunRef(null)).toBe(null)
   })
 
-  it('matches PMC merge requests by Jira key in title or source branch', () => {
-    const mergeRequests = [
-      mr(796),
-      mr(797, { title: 'Unrelated change', source_branch: 'main', iid: 797 }),
-      mr(798, { title: 'AIPCC-2: Create stage release', source_branch: 'AIPCC-2-stage', iid: 798, created_at: '2026-10-16T08:00:00.000Z' }),
-      mr(796),
+  it('matches PMC pull requests by Jira key in title or source branch', () => {
+    const pullRequests = [
+      pr(796),
+      pr(797, { title: 'Unrelated change', source_branch: 'main' }),
+      pr(798, { title: 'AIPCC-2: Create stage release', source_branch: 'AIPCC-2-stage', created_at: '2026-10-16T08:00:00.000Z' }),
+      pr(796),
     ]
 
-    expect(matchMergeRequests(['AIPCC-2'], mergeRequests).map(item => item.iid)).toEqual([798])
-    expect(matchMergeRequests(['RHAI-2453'], mergeRequests).map(item => item.iid)).toEqual([796])
-    expect(matchMergeRequests(['RHAI-9999'], mergeRequests)).toEqual([])
+    expect(matchPullRequests(['AIPCC-2'], pullRequests).map(item => item.number)).toEqual([798])
+    expect(matchPullRequests(['RHAI-2453'], pullRequests).map(item => item.number)).toEqual([796])
+    expect(matchPullRequests(['RHAI-9999'], pullRequests)).toEqual([])
   })
 
-  it('builds PipelineRun and merge request links keyed by issue', async () => {
+  it('builds PipelineRun and pull request links keyed by issue', async () => {
     const epics = [
       transformEpic(epic('RHAI-10', 'rhaiis'), [child('RHAI-11', 'Triggered', ['triggered'])]),
     ]
@@ -240,35 +240,36 @@ describe('release status', () => {
         throw new Error(`unexpected path ${path}`)
       },
     }
-    const gitlab = {
-      listMergeRequests: async () => [mr(796, { title: 'RHAI-11: Create production release', source_branch: 'RHAI-11-prod' })],
+    const github = {
+      listPullRequests: async () => [pr(796, { title: 'RHAI-11: Create production release', source_branch: 'RHAI-11-prod' })],
     }
 
-    const links = await buildReleaseLinks(epics, { jira, gitlab })
+    const links = await buildReleaseLinks(epics, { jira, github })
     expect(links['RHAI-11'].pipeline_run).toMatchObject({
       namespace: 'rhel-ai-cicd--claudio',
       name: 'create-release-mr-run-abc',
     })
-    expect(links['RHAI-11'].merge_requests.map(item => item.iid)).toEqual([796])
-    expect(links['RHAI-10'].merge_requests.map(item => item.iid)).toEqual([796])
+    expect(links['RHAI-11'].pull_requests.map(item => item.number)).toEqual([796])
+    expect(links['RHAI-10'].pull_requests.map(item => item.number)).toEqual([796])
+    expect(links['RHAI-11'].pull_requests[0].url).toBe('https://github.com/red-hat-data-services/aipcc-product-management-configs/pull/796')
     expect(links['RHAI-10'].pipeline_runs.map(run => run.name)).toEqual(['create-release-mr-run-abc'])
   })
 
-  it('keeps the page working when GitLab fails or comments are unavailable', async () => {
+  it('keeps the page working when GitHub fails or comments are unavailable', async () => {
     const epics = [
       transformEpic(epic('RHAI-20', 'rhaiis'), [child('RHAI-21', 'Ready', ['ready'])]),
     ]
     const jira = {}
-    const gitlab = {
-      listMergeRequests: async () => { throw new Error('HTTP 500') },
+    const github = {
+      listPullRequests: async () => { throw new Error('HTTP 500') },
     }
 
-    const links = await buildReleaseLinks(epics, { jira, gitlab })
-    expect(links['RHAI-21']).toEqual({ merge_requests: [], pipeline_run: null })
-    expect(links['RHAI-20']).toEqual({ merge_requests: [], pipeline_runs: [] })
+    const links = await buildReleaseLinks(epics, { jira, github })
+    expect(links['RHAI-21']).toEqual({ pull_requests: [], pipeline_run: null })
+    expect(links['RHAI-20']).toEqual({ pull_requests: [], pipeline_runs: [] })
   })
 
-  it('attributes epic-keyed release MRs to the card whose run was executing', () => {
+  it('attributes epic-keyed release PRs to the card whose run was executing', () => {
     const epics = [
       transformEpic(epic('RHAI-904', 'rhaiis'), [
         child('RHAI-7568', 'Released', ['released']),
@@ -280,19 +281,19 @@ describe('release status', () => {
       ['RHAI-7568', { namespace: 'rhel-ai-cicd--claudio', name: 'create-release-mr-run-d2kw6', url: 'u1', triggered_at: '2026-10-13T16:00:00Z' }],
       ['RHAI-7570', { namespace: 'rhel-ai-cicd--claudio', name: 'create-release-mr-run-c2sqb', url: 'u2', triggered_at: '2026-10-13T18:13:31Z' }],
     ])
-    const mergeRequests = [
-      mr(765, { title: 'RHAI-904: Add RHSA prod release for rhaiis 3.5.2', source_branch: 'RHAI-904-rhaiis-3-5-2-rhsa-prod-release', created_at: '2026-10-13T16:20:00.000Z' }),
-      mr(768, { title: 'RHAI-904: Add RHSA production release for rhaiis-cpu-ubi9 3.5.2', source_branch: 'RHAI-904-rhaiis-3-5-2-rhsa-cpu-ubi9-release', created_at: '2026-10-13T18:16:00.000Z' }),
-      mr(769, { title: 'RHAI-904: bump rhaiis 3.5 tags to 3.5.3', source_branch: 'RHAI-904-rhaiis-3-5-version-bump', created_at: '2026-10-13T16:25:00.000Z' }),
-      mr(770, { title: 'RHAI-999: Add release for rhelai 3.5.2', source_branch: 'RHAI-999-rhelai', created_at: '2026-10-13T18:15:00.000Z' }),
-      mr(771, { title: 'RHAI-904: Add release for rhaiis 3.5.2', source_branch: 'x', created_at: '2026-10-10T16:20:00.000Z' }),
+    const pullRequests = [
+      pr(765, { title: 'RHAI-904: Add RHSA prod release for rhaiis 3.5.2', source_branch: 'RHAI-904-rhaiis-3-5-2-rhsa-prod-release', created_at: '2026-10-13T16:20:00.000Z' }),
+      pr(768, { title: 'RHAI-904: Add RHSA production release for rhaiis-cpu-ubi9 3.5.2', source_branch: 'RHAI-904-rhaiis-3-5-2-rhsa-cpu-ubi9-release', created_at: '2026-10-13T18:16:00.000Z' }),
+      pr(769, { title: 'RHAI-904: bump rhaiis 3.5 tags to 3.5.3', source_branch: 'RHAI-904-rhaiis-3-5-version-bump', created_at: '2026-10-13T16:25:00.000Z' }),
+      pr(770, { title: 'RHAI-999: Add release for rhelai 3.5.2', source_branch: 'RHAI-999-rhelai', created_at: '2026-10-13T18:15:00.000Z' }),
+      pr(771, { title: 'RHAI-904: Add release for rhaiis 3.5.2', source_branch: 'x', created_at: '2026-10-10T16:20:00.000Z' }),
     ]
 
-    const claims = attributeMergeRequests(
+    const claims = attributePullRequests(
       epics[0],
       epics[0].children,
       refs,
-      mergeRequests,
+      pullRequests,
       new Set()
     )
     expect(claims.get(765)).toBe('RHAI-7568')
@@ -307,7 +308,7 @@ describe('release status', () => {
     expect(titleMentionsRelease('Add production release for torch 1.2.0', { product: 'torch', version: '1.2.0' })).toBe(true)
   })
 
-  it('attributes fallback MRs through buildReleaseLinks and aggregates them at the epic level', async () => {
+  it('attributes fallback PRs through buildReleaseLinks and aggregates them at the epic level', async () => {
     const epics = [
       transformEpic(epic('RHAI-904', 'rhaiis'), [
         child('RHAI-7570', 'Released', ['released']),
@@ -322,18 +323,18 @@ describe('release status', () => {
         throw new Error(`unexpected path ${path}`)
       },
     }
-    const gitlab = {
-      listMergeRequests: async () => [
-        mr(768, { title: 'RHAI-904: Add RHSA production release for rhaiis-cpu-ubi9 3.5.2', source_branch: 'RHAI-904-rhaiis-3-5-2-rhsa-cpu-ubi9-release', created_at: '2026-10-13T18:16:00.000Z' }),
+    const github = {
+      listPullRequests: async () => [
+        pr(768, { title: 'RHAI-904: Add RHSA production release for rhaiis-cpu-ubi9 3.5.2', source_branch: 'RHAI-904-rhaiis-3-5-2-rhsa-cpu-ubi9-release', created_at: '2026-10-13T18:16:00.000Z' }),
       ],
     }
 
-    const links = await buildReleaseLinks(epics, { jira, gitlab })
-    expect(links['RHAI-7570'].merge_requests.map(item => item.iid)).toEqual([768])
-    expect(links['RHAI-904'].merge_requests.map(item => item.iid)).toEqual([768])
+    const links = await buildReleaseLinks(epics, { jira, github })
+    expect(links['RHAI-7570'].pull_requests.map(item => item.number)).toEqual([768])
+    expect(links['RHAI-904'].pull_requests.map(item => item.number)).toEqual([768])
   })
 
-  it('attributes version bump MRs to the version bump card', () => {
+  it('attributes version bump PRs to the version bump card', () => {
     const epics = [
       transformEpic(epic('RHAI-904', 'rhaiis'), [
         child('RHAI-919', 'To Do', []),
@@ -341,39 +342,39 @@ describe('release status', () => {
     ]
     epics[0].children[0].summary = 'Bump RHAII version to 3.5.3'
     epics[0].details.version = '3.5.2'
-    const mergeRequests = [
-      mr(769, { title: 'RHAI-904: bump rhaiis 3.5 tags to 3.5.3', source_branch: 'RHAI-904-rhaiis-3-5-version-bump' }),
-      mr(772, { title: 'RHAI-904: bump rhaiis 3.5 tags to 3.6.0', source_branch: 'RHAI-904-rhaiis-3-6-version-bump' }),
-      mr(773, { title: 'RHAI-907: bump rhelai 3.5 tags to 3.5.3', source_branch: 'RHAI-907-rhelai-3-5-version-bump' }),
-      mr(790, { title: 'RHAI-8687: Edit config.yaml to bump RHAII version from 3.4.6 to 3.4.7', source_branch: 'RHAI-8687-version-bump' }),
+    const pullRequests = [
+      pr(769, { title: 'RHAI-904: bump rhaiis 3.5 tags to 3.5.3', source_branch: 'RHAI-904-rhaiis-3-5-version-bump' }),
+      pr(772, { title: 'RHAI-904: bump rhaiis 3.5 tags to 3.6.0', source_branch: 'RHAI-904-rhaiis-3-6-version-bump' }),
+      pr(773, { title: 'RHAI-907: bump rhelai 3.5 tags to 3.5.3', source_branch: 'RHAI-907-rhelai-3-5-version-bump' }),
+      pr(790, { title: 'RHAI-8687: Edit config.yaml to bump RHAII version from 3.4.6 to 3.4.7', source_branch: 'RHAI-8687-version-bump' }),
     ]
 
     expect(isVersionBumpCard(epics[0].children[0])).toBe(true)
-    const matches = matchVersionBumpMergeRequests(epics[0], epics[0].children[0], mergeRequests, new Set())
-    expect(matches.map(item => item.iid)).toEqual([769])
+    const matches = matchVersionBumpPullRequests(epics[0], epics[0].children[0], pullRequests, new Set())
+    expect(matches.map(item => item.number)).toEqual([769])
 
     const rhaiiEpic = transformEpic(epic('RHAI-8687', 'rhaiis'), [child('RHAI-8686', 'To Do', [])])
     rhaiiEpic.children[0].summary = 'Bump RHAII version to 3.4.7'
-    const rhaiiMatches = matchVersionBumpMergeRequests(rhaiiEpic, rhaiiEpic.children[0], mergeRequests, new Set([769]))
-    expect(rhaiiMatches.map(item => item.iid)).toEqual([790])
+    const rhaiiMatches = matchVersionBumpPullRequests(rhaiiEpic, rhaiiEpic.children[0], pullRequests, new Set([769]))
+    expect(rhaiiMatches.map(item => item.number)).toEqual([790])
   })
 
-  it('attributes version bump MRs through buildReleaseLinks', async () => {
+  it('attributes version bump PRs through buildReleaseLinks', async () => {
     const epics = [
       transformEpic(epic('RHAI-904', 'rhaiis'), [
         child('RHAI-919', 'Done', []),
       ]),
     ]
     epics[0].children[0].summary = 'Bump RHAII version to 3.5.3'
-    const gitlab = {
-      listMergeRequests: async () => [
-        mr(769, { title: 'RHAI-904: bump rhaiis 3.5 tags to 3.5.3', source_branch: 'RHAI-904-rhaiis-3-5-version-bump' }),
+    const github = {
+      listPullRequests: async () => [
+        pr(769, { title: 'RHAI-904: bump rhaiis 3.5 tags to 3.5.3', source_branch: 'RHAI-904-rhaiis-3-5-version-bump' }),
       ],
     }
 
-    const links = await buildReleaseLinks(epics, { jira: {}, gitlab })
-    expect(links['RHAI-919'].merge_requests.map(item => item.iid)).toEqual([769])
-    expect(links['RHAI-904'].merge_requests.map(item => item.iid)).toEqual([769])
+    const links = await buildReleaseLinks(epics, { jira: {}, github })
+    expect(links['RHAI-919'].pull_requests.map(item => item.number)).toEqual([769])
+    expect(links['RHAI-904'].pull_requests.map(item => item.number)).toEqual([769])
   })
 
   it('caches the payload for repeated and concurrent requests', async () => {
