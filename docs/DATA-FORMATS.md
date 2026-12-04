@@ -2131,6 +2131,10 @@ year.
     "objective-id|Q1": {
       "status": "green",
       "summary": "On track"
+    },
+    "2027|objective-id|Q1": {
+      "status": "yellow",
+      "summary": "2027 planning in progress"
     }
   },
   "supportCaseDataAsOf": {
@@ -2145,7 +2149,10 @@ year.
 ```
 
 **Fields:**
-- `entries` (object): Existing editable status records keyed by objective or key-result ID and quarter.
+- `entries` (object): Editable status records. Legacy 2026 records use
+  `<objective-or-key-result-id>|<quarter>` keys; 2027 and later scorecards use
+  `<year>|<objective-or-key-result-id>|<quarter>` keys so the same objective can
+  retain independent status text in each year.
 - `entries.*.status` (string): Scorecard status color key.
 - `entries.*.summary` (string): User-entered quarter status text.
 - `supportCaseDataAsOf` (object, optional): Support Case snapshot dates keyed by four-digit scorecard year.
@@ -2154,6 +2161,10 @@ year.
 Clients that only send `entries` remain compatible; the server preserves any
 stored `supportCaseDataAsOf` values. Updating either field requires the existing
 `okr-hub:write` scope.
+
+The scorecard client preserves entry keys for other years whenever it saves the
+currently selected year. This keeps the legacy 2026 data compatible while the
+2027 scorecard uses namespaced keys.
 
 ---
 

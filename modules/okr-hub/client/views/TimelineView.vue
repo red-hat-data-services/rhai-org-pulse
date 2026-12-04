@@ -1,6 +1,6 @@
 <template>
   <div class="space-y-6">
-    <div class="flex items-center justify-between">
+    <div class="flex flex-wrap items-center justify-between gap-4">
       <div>
         <h2 class="text-xl font-bold text-gray-900 dark:text-gray-100">
           AI Engineering OKR Scorecard — {{ data.year }}
@@ -9,15 +9,35 @@
           Quarter-over-quarter tracking of all engineering OKRs.
         </p>
       </div>
-      <div class="flex items-center gap-3">
-        <span
-          v-for="s in statusList"
-          :key="s.key"
-          class="inline-flex items-center gap-1.5 text-[11px] font-medium text-gray-600 dark:text-gray-300"
+      <div class="flex flex-wrap items-center justify-end gap-4">
+        <div
+          class="inline-flex rounded-lg bg-orange-50 p-1 ring-1 ring-orange-200 dark:bg-orange-950/30 dark:ring-orange-800"
+          aria-label="OKR scorecard year"
         >
-          <span class="inline-block w-2.5 h-2.5 rounded-full" :class="s.dot" />
-          {{ s.label }}
-        </span>
+          <button
+            v-for="year in availableYears"
+            :key="year"
+            type="button"
+            class="rounded-md px-3 py-1.5 text-xs font-semibold transition-colors"
+            :class="data.year === year
+              ? 'bg-orange-600 text-white shadow-sm dark:bg-orange-500 dark:text-gray-950'
+              : 'text-orange-800 hover:bg-orange-100 hover:text-orange-950 dark:text-orange-300 dark:hover:bg-orange-900/50 dark:hover:text-orange-100'"
+            :aria-pressed="data.year === year"
+            @click="selectYear(year)"
+          >
+            {{ year }}
+          </button>
+        </div>
+        <div class="flex flex-wrap items-center gap-3">
+          <span
+            v-for="s in statusList"
+            :key="s.key"
+            class="inline-flex items-center gap-1.5 text-[11px] font-medium text-gray-600 dark:text-gray-300"
+          >
+            <span class="inline-block w-2.5 h-2.5 rounded-full" :class="s.dot" />
+            {{ s.label }}
+          </span>
+        </div>
       </div>
     </div>
 
@@ -66,7 +86,7 @@
                 class="border-b border-gray-100 dark:border-gray-800 bg-white dark:bg-gray-900 hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors cursor-pointer"
                 @click="navigateToDeepDive(obj.id)"
               >
-                <td class="px-3 py-3 text-center text-xs font-bold text-gray-400 dark:text-gray-500">{{ objIdx + 1 }}</td>
+                <td class="px-3 py-3 text-center text-xs font-bold text-gray-400 dark:text-gray-500">{{ obj.displayNumber || objIdx + 1 }}</td>
                 <td class="px-4 py-3">
                   <span class="font-semibold text-gray-900 dark:text-gray-100 text-sm">{{ obj.name }}</span>
                 </td>
@@ -111,12 +131,12 @@
                   <div
                     v-else-if="obj.quarters[q]"
                     class="rounded-lg px-2 py-2 min-h-[3rem] flex items-center justify-center"
-                    :class="[statusConfig[obj.quarters[q].status].bg, reportMap[obj.id] ? 'cursor-pointer hover:ring-2 hover:ring-primary-400 transition-all' : '']"
-                    :role="reportMap[obj.id] ? 'link' : undefined"
-                    :tabindex="reportMap[obj.id] ? 0 : undefined"
-                    @click.stop="reportMap[obj.id] ? navigateToReport(reportMap[obj.id]) : null"
-                    @keydown.enter.stop="reportMap[obj.id] ? navigateToReport(reportMap[obj.id]) : null"
-                    @keydown.space.prevent.stop="reportMap[obj.id] ? navigateToReport(reportMap[obj.id]) : null"
+                    :class="[statusConfig[obj.quarters[q].status].bg, reportIdForObjective(obj.id) ? 'cursor-pointer hover:ring-2 hover:ring-primary-400 transition-all' : '']"
+                    :role="reportIdForObjective(obj.id) ? 'link' : undefined"
+                    :tabindex="reportIdForObjective(obj.id) ? 0 : undefined"
+                    @click.stop="reportIdForObjective(obj.id) ? navigateToReport(reportIdForObjective(obj.id)) : null"
+                    @keydown.enter.stop="reportIdForObjective(obj.id) ? navigateToReport(reportIdForObjective(obj.id)) : null"
+                    @keydown.space.prevent.stop="reportIdForObjective(obj.id) ? navigateToReport(reportIdForObjective(obj.id)) : null"
                   >
                     <span v-if="obj.quarters[q].summary" class="text-[11px] font-medium leading-tight whitespace-pre-line" :class="statusConfig[obj.quarters[q].status].text">{{ obj.quarters[q].summary }}</span>
                     <span v-else class="text-xs text-gray-300 dark:text-gray-600">—</span>
@@ -132,7 +152,7 @@
                   class="border-b border-gray-100 dark:border-gray-800 bg-white dark:bg-gray-900 hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors cursor-pointer"
                   @click="navigateToDeepDive(obj.id)"
                 >
-                  <td v-if="krIdx === 0" class="px-3 py-3 text-center align-top text-xs font-bold text-gray-400 dark:text-gray-500" :rowspan="obj.keyResults.length">{{ objIdx + 1 }}</td>
+                  <td v-if="krIdx === 0" class="px-3 py-3 text-center align-top text-xs font-bold text-gray-400 dark:text-gray-500" :rowspan="obj.keyResults.length">{{ obj.displayNumber || objIdx + 1 }}</td>
                   <td v-if="krIdx === 0" class="px-4 py-3 align-top" :rowspan="obj.keyResults.length">
                     <span class="font-semibold text-gray-900 dark:text-gray-100 text-sm">{{ obj.name }}</span>
                   </td>
@@ -178,12 +198,12 @@
                     <div
                       v-else-if="kr.quarters && kr.quarters[q]"
                       class="rounded-lg px-2 py-2 min-h-[3rem] flex items-center justify-center"
-                      :class="[statusConfig[kr.quarters[q].status].bg, reportMap[obj.id] ? 'cursor-pointer hover:ring-2 hover:ring-primary-400 transition-all' : '']"
-                      :role="reportMap[obj.id] ? 'link' : undefined"
-                      :tabindex="reportMap[obj.id] ? 0 : undefined"
-                      @click.stop="reportMap[obj.id] ? navigateToReport(reportMap[obj.id]) : null"
-                      @keydown.enter.stop="reportMap[obj.id] ? navigateToReport(reportMap[obj.id]) : null"
-                      @keydown.space.prevent.stop="reportMap[obj.id] ? navigateToReport(reportMap[obj.id]) : null"
+                      :class="[statusConfig[kr.quarters[q].status].bg, reportIdForObjective(obj.id) ? 'cursor-pointer hover:ring-2 hover:ring-primary-400 transition-all' : '']"
+                      :role="reportIdForObjective(obj.id) ? 'link' : undefined"
+                      :tabindex="reportIdForObjective(obj.id) ? 0 : undefined"
+                      @click.stop="reportIdForObjective(obj.id) ? navigateToReport(reportIdForObjective(obj.id)) : null"
+                      @keydown.enter.stop="reportIdForObjective(obj.id) ? navigateToReport(reportIdForObjective(obj.id)) : null"
+                      @keydown.space.prevent.stop="reportIdForObjective(obj.id) ? navigateToReport(reportIdForObjective(obj.id)) : null"
                     >
                       <span v-if="kr.quarters[q].summary" class="text-[11px] font-medium leading-tight whitespace-pre-line" :class="statusConfig[kr.quarters[q].status].text">{{ kr.quarters[q].summary }}</span>
                       <span v-else class="text-xs text-gray-300 dark:text-gray-600">—</span>
@@ -242,17 +262,32 @@
 </template>
 
 <script setup>
-import { reactive, inject, onMounted, nextTick } from 'vue'
-import { OKR_DATA, STATUS_CONFIG, QUARTERS } from '../constants/mock-okrs.js'
+import { reactive, inject, onMounted, nextTick, computed, watch } from 'vue'
+import {
+  AVAILABLE_OKR_YEARS,
+  DEFAULT_OKR_YEAR,
+  getOkrData,
+  STATUS_CONFIG,
+  QUARTERS
+} from '../constants/mock-okrs.js'
 import { useOkrPermissions } from '../composables/useOkrPermissions.js'
 
 var nav = inject('moduleNav', null)
 var { canEdit } = useOkrPermissions()
 
-var data = reactive(JSON.parse(JSON.stringify(OKR_DATA)))
+function normalizeYear(value) {
+  var parsed = parseInt(value, 10)
+  return AVAILABLE_OKR_YEARS.indexOf(parsed) !== -1 ? parsed : DEFAULT_OKR_YEAR
+}
+
+var initialYear = normalizeYear(nav && nav.params && nav.params.value ? nav.params.value.year : null)
+var data = reactive(JSON.parse(JSON.stringify(getOkrData(initialYear))))
+var availableYears = AVAILABLE_OKR_YEARS
 var statusConfig = STATUS_CONFIG
 var quarters = QUARTERS
-var shortYear = String(data.year).slice(-2)
+var shortYear = computed(function() {
+  return String(data.year).slice(-2)
+})
 
 var statusList = [
   { key: 'green', label: 'On Track', dot: statusConfig.green.dot },
@@ -286,29 +321,48 @@ function hasMultiKrRows(obj) {
 
 var reportMap = {
   'on-time-releases': 'on-time-releases',
-  'cve-sla': 'cve-sustaining',
+  'cve-sla': 'cve-sla',
   'support-cases': 'support-cases',
   'tech-visibility': 'tech-visibility'
 }
 
-var supportCaseDataAsOf = reactive({
-  Q1: data.year === 2026 ? '2026-04-01' : null,
-  Q2: data.year === 2026 ? '2026-07-01' : null,
-  Q3: data.year === 2026 ? '2026-10-01' : null,
-  Q4: null
-})
+function defaultSupportCaseDates(year) {
+  if (year === 2026) {
+    return { Q1: '2026-04-01', Q2: '2026-07-01', Q3: '2026-10-01', Q4: null }
+  }
+  return { Q1: null, Q2: null, Q3: null, Q4: null }
+}
+
+var supportCaseDataAsOf = reactive(defaultSupportCaseDates(data.year))
 var supportCaseDataAsOfByYear = reactive({})
+var savedEditableEntries = {}
+var editableStatusLoaded = false
+var yearLoadToken = 0
+var loadedYear = null
+
+function reportIdForObjective(objectiveId) {
+  return reportMap[objectiveId] || null
+}
 
 function navigateToReport(reportId) {
-  if (reportId === 'cve-sustaining') {
+  if (data.year === 2026 && reportId === 'cve-sla') {
     window.location.hash = '#/releases/reports?report=cve-sustaining'
     return
   }
-  if (nav) nav.navigateTo('reports', { report: reportId })
+  if (nav) nav.navigateTo('reports', { report: reportId, year: String(data.year) })
 }
 
 function navigateToDeepDive(objectiveId) {
-  if (nav) nav.navigateTo('deep-dive', { okr: objectiveId })
+  if (nav) nav.navigateTo('deep-dive', { okr: objectiveId, year: String(data.year) })
+}
+
+function selectYear(year) {
+  var normalizedYear = normalizeYear(year)
+  if (nav && nav.updateParams) {
+    nav.updateParams({ year: String(normalizedYear) }, { push: true })
+    return
+  }
+  loadYear(normalizedYear)
 }
 
 var editableStatuses = [
@@ -411,11 +465,18 @@ var saveTimer = null
 
 function saveEditableData() {
   if (saveTimer) clearTimeout(saveTimer)
-  saveTimer = setTimeout(persistEditableData, 500)
+  var payload = buildEditablePayload()
+  saveTimer = setTimeout(function() {
+    persistEditableData(payload)
+  }, 500)
 }
 
-function collectEditableEntries() {
-  var entries = {}
+function editableEntryKey(id, q, year) {
+  return year === 2026 ? id + '|' + q : year + '|' + id + '|' + q
+}
+
+function collectEditableEntries(year) {
+  var entries = JSON.parse(JSON.stringify(savedEditableEntries))
   for (var ci = 0; ci < data.categories.length; ci++) {
     var cat = data.categories[ci]
     for (var oi = 0; oi < cat.objectives.length; oi++) {
@@ -424,8 +485,9 @@ function collectEditableEntries() {
         for (var qi = 0; qi < quarters.length; qi++) {
           var q = quarters[qi]
           var qd = obj.quarters[q]
+          var key = editableEntryKey(obj.id, q, year)
+          delete entries[key]
           if (qd && (qd.summary || qd.status !== 'not-started')) {
-            var key = obj.id + '|' + q
             entries[key] = { status: qd.status, summary: qd.summary }
           }
         }
@@ -437,8 +499,9 @@ function collectEditableEntries() {
           for (var krqi = 0; krqi < quarters.length; krqi++) {
             var krq = quarters[krqi]
             var krqd = kr.quarters[krq]
+            var krKey = editableEntryKey(kr.id, krq, year)
+            delete entries[krKey]
             if (krqd && (krqd.summary || krqd.status !== 'not-started')) {
-              var krKey = kr.id + '|' + krq
               entries[krKey] = { status: krqd.status, summary: krqd.summary }
             }
           }
@@ -449,68 +512,89 @@ function collectEditableEntries() {
   return entries
 }
 
-async function persistEditableData() {
+function buildEditablePayload() {
+  var year = data.year
+  var datesByYear = JSON.parse(JSON.stringify(supportCaseDataAsOfByYear))
+  datesByYear[String(year)] = {}
+  for (var qi = 0; qi < quarters.length; qi++) {
+    var q = quarters[qi]
+    datesByYear[String(year)][q] = supportCaseDataAsOf[q] || null
+  }
+  return {
+    entries: collectEditableEntries(year),
+    supportCaseDataAsOf: datesByYear
+  }
+}
+
+async function persistEditableData(payload) {
   try {
-    var entries = collectEditableEntries()
-    var datesByYear = JSON.parse(JSON.stringify(supportCaseDataAsOfByYear))
-    datesByYear[String(data.year)] = {}
-    for (var qi = 0; qi < quarters.length; qi++) {
-      var q = quarters[qi]
-      datesByYear[String(data.year)][q] = supportCaseDataAsOf[q] || null
-    }
     var res = await fetch('/api/modules/okr-hub/editable-status', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ entries: entries, supportCaseDataAsOf: datesByYear })
+      body: JSON.stringify(payload)
     })
     if (!res.ok) throw new Error('Save failed: ' + res.status)
+    savedEditableEntries = JSON.parse(JSON.stringify(payload.entries))
+    Object.assign(supportCaseDataAsOfByYear, payload.supportCaseDataAsOf)
   } catch (err) {
     console.warn('[okr-hub] Failed to save editable status:', err.message)
   }
 }
 
-async function loadEditableData() {
+function applySavedEditableData(year) {
+  var dates = defaultSupportCaseDates(year)
+  var savedDates = supportCaseDataAsOfByYear[String(year)]
+  for (var qi = 0; qi < quarters.length; qi++) {
+    var dateQuarter = quarters[qi]
+    supportCaseDataAsOf[dateQuarter] = savedDates && Object.prototype.hasOwnProperty.call(savedDates, dateQuarter)
+      ? savedDates[dateQuarter] || null
+      : dates[dateQuarter]
+  }
+
+  for (var ci = 0; ci < data.categories.length; ci++) {
+    var cat = data.categories[ci]
+    for (var oi = 0; oi < cat.objectives.length; oi++) {
+      var obj = cat.objectives[oi]
+      if (obj.editable) applySavedEntriesToItem(obj, year)
+      var keyResults = obj.keyResults || []
+      for (var kri = 0; kri < keyResults.length; kri++) {
+        if (keyResults[kri].editable) applySavedEntriesToItem(keyResults[kri], year)
+      }
+    }
+  }
+  resizeAllTextareas()
+}
+
+function applySavedEntriesToItem(item, year) {
+  for (var qi = 0; qi < quarters.length; qi++) {
+    var q = quarters[qi]
+    var entry = savedEditableEntries[editableEntryKey(item.id, q, year)]
+    if (!entry) continue
+    if (!item.quarters[q]) item.quarters[q] = { status: 'not-started', summary: '' }
+    item.quarters[q].status = entry.status || 'not-started'
+    item.quarters[q].summary = entry.summary || ''
+  }
+}
+
+async function loadEditableData(token) {
+  if (editableStatusLoaded) {
+    if (token === yearLoadToken) applySavedEditableData(data.year)
+    return
+  }
   try {
     var res = await fetch('/api/modules/okr-hub/editable-status')
     if (!res.ok) return
     var saved = await res.json()
     if (!saved) return
+    if (token !== yearLoadToken) return
     if (saved.supportCaseDataAsOf && typeof saved.supportCaseDataAsOf === 'object' && !Array.isArray(saved.supportCaseDataAsOf)) {
       Object.assign(supportCaseDataAsOfByYear, saved.supportCaseDataAsOf)
-      var savedDates = saved.supportCaseDataAsOf[String(data.year)]
-      if (savedDates && typeof savedDates === 'object') {
-        for (var qi = 0; qi < quarters.length; qi++) {
-          var savedQuarter = quarters[qi]
-          if (Object.prototype.hasOwnProperty.call(savedDates, savedQuarter)) {
-            supportCaseDataAsOf[savedQuarter] = savedDates[savedQuarter] || null
-          }
-        }
-      }
     }
-    var entries = saved.entries && typeof saved.entries === 'object' && !Array.isArray(saved.entries)
+    savedEditableEntries = saved.entries && typeof saved.entries === 'object' && !Array.isArray(saved.entries)
       ? saved.entries
       : {}
-    var keys = Object.keys(entries)
-    for (var i = 0; i < keys.length; i++) {
-      var parts = keys[i].split('|')
-      var objId = parts[0]
-      var q = parts[1]
-      var entry = entries[keys[i]]
-      var obj = findObjective(objId)
-      if (obj && obj.editable) {
-        if (!obj.quarters[q]) obj.quarters[q] = { status: 'not-started', summary: '' }
-        obj.quarters[q].status = entry.status || 'not-started'
-        obj.quarters[q].summary = entry.summary || ''
-      } else {
-        var kr = findKeyResult(objId)
-        if (kr && kr.editable) {
-          if (!kr.quarters[q]) kr.quarters[q] = { status: 'not-started', summary: '' }
-          kr.quarters[q].status = entry.status || 'not-started'
-          kr.quarters[q].summary = entry.summary || ''
-        }
-      }
-    }
-    resizeAllTextareas()
+    editableStatusLoaded = true
+    applySavedEditableData(data.year)
   } catch (err) {
     console.warn('[okr-hub] Failed to load editable status:', err.message)
   }
@@ -545,11 +629,12 @@ function pctToStatus(pct) {
   return 'red'
 }
 
-async function fetchOnTimeReleases() {
+async function fetchOnTimeReleases(token) {
   try {
     var res = await fetch('/api/modules/okr-hub/reports/on-time-releases')
     if (!res.ok) return
     var result = await res.json()
+    if (token !== yearLoadToken || data.year !== 2026) return
     if (!result.releases) return
 
     var obj = findObjective('on-time-releases')
@@ -584,11 +669,12 @@ async function fetchOnTimeReleases() {
   }
 }
 
-async function fetchCveSla() {
+async function fetchCveSla(token) {
   try {
     var res = await fetch('/api/modules/releases/cve-sustaining')
     if (!res.ok) return
     var result = await res.json()
+    if (token !== yearLoadToken || data.year !== 2026) return
     if (!result.slaCompliance || !result.slaCompliance.quarters) return
 
     var obj = findObjective('cve-sla')
@@ -626,11 +712,12 @@ function scStatus(defectRate, avgRes) {
   return (defectOk && resOk) ? 'green' : (defectOk || resOk) ? 'yellow' : 'red'
 }
 
-async function fetchSupportCases() {
+async function fetchSupportCases(token) {
   try {
     var res = await fetch('/api/modules/okr-hub/reports/support-cases')
     if (!res.ok) return
     var result = await res.json()
+    if (token !== yearLoadToken || data.year !== 2026) return
     if (!result.quarters || !result.products) return
 
     var obj = findObjective('support-cases')
@@ -667,8 +754,9 @@ async function fetchSupportCases() {
   }
 }
 
-async function fetchTechnicalVisibility() {
+async function fetchTechnicalVisibility(token) {
   try {
+    if (token !== yearLoadToken || data.year !== 2026) return
     var obj = findObjective('tech-visibility')
     if (!obj || !obj.keyResults) return
 
@@ -683,6 +771,7 @@ async function fetchTechnicalVisibility() {
       fetch('/api/modules/okr-hub/reports/tech-visibility'),
       fetch('/api/modules/okr-hub/reports/content-contributions')
     ])
+    if (token !== yearLoadToken || data.year !== 2026) return
 
     if (kr1 && tvRes.ok) {
       var tvData = await tvRes.json()
@@ -725,11 +814,57 @@ async function fetchTechnicalVisibility() {
   }
 }
 
+function resetReactiveMap(target) {
+  var keys = Object.keys(target)
+  for (var i = 0; i < keys.length; i++) delete target[keys[i]]
+}
+
+function replaceScorecard(year) {
+  var replacement = JSON.parse(JSON.stringify(getOkrData(year)))
+  var dataKeys = Object.keys(data)
+  for (var i = 0; i < dataKeys.length; i++) delete data[dataKeys[i]]
+  Object.assign(data, replacement)
+
+  resetReactiveMap(openCategories)
+  for (var ci = 0; ci < data.categories.length; ci++) {
+    openCategories[data.categories[ci].name] = true
+  }
+  resetReactiveMap(editableFocus)
+  resetReactiveMap(dataAsOfEditorOpen)
+  Object.assign(supportCaseDataAsOf, defaultSupportCaseDates(year))
+}
+
+function loadYear(year) {
+  var normalizedYear = normalizeYear(year)
+  if (loadedYear === normalizedYear) return
+  loadedYear = normalizedYear
+  yearLoadToken++
+  var token = yearLoadToken
+  replaceScorecard(normalizedYear)
+  loadEditableData(token)
+
+  if (normalizedYear === 2026) {
+    fetchOnTimeReleases(token)
+    fetchCveSla(token)
+    fetchSupportCases(token)
+    fetchTechnicalVisibility(token)
+  }
+}
+
+watch(
+  function() {
+    return nav && nav.params && nav.params.value ? nav.params.value.year : null
+  },
+  function(year) {
+    loadYear(year)
+  },
+  { immediate: true }
+)
+
 onMounted(function() {
-  loadEditableData()
-  fetchOnTimeReleases()
-  fetchCveSla()
-  fetchSupportCases()
-  fetchTechnicalVisibility()
+  var rawYear = nav && nav.params && nav.params.value ? nav.params.value.year : null
+  if (String(normalizeYear(rawYear)) !== String(rawYear) && nav && nav.updateParams) {
+    nav.updateParams({ year: String(DEFAULT_OKR_YEAR) }, { push: false })
+  }
 })
 </script>

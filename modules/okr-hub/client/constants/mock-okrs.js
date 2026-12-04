@@ -121,9 +121,93 @@ export var OKR_DATA = {
   ]
 }
 
-export function findObjectiveById(id) {
-  for (var ci = 0; ci < OKR_DATA.categories.length; ci++) {
-    var cat = OKR_DATA.categories[ci]
+export var OKR_DATA_2027 = {
+  year: 2027,
+  categories: [
+    {
+      name: 'AI Engineering OKRs',
+      objectives: [
+        {
+          id: 'on-time-releases',
+          name: 'On Time Releases',
+          measure: 'Number of Releases On Time - 100%\nIncludes Major, Minor and z-stream releases.\nTrack days late per release when a release misses its target.',
+          quarters: { Q1: emptyQuarter(), Q2: emptyQuarter(), Q3: emptyQuarter(), Q4: emptyQuarter() },
+          keyResults: [
+            { id: 'kr-otr-1', label: 'KR1', description: 'Number of releases on time — 100%', status: 'not-started' }
+          ]
+        },
+        {
+          id: 'cve-sla',
+          name: 'CVE SLA Compliance',
+          measure: 'CVE SLA Compliance per Release Goal - 100%\nIncludes Major, Minor and z-stream releases.',
+          quarters: { Q1: emptyQuarter(), Q2: emptyQuarter(), Q3: emptyQuarter(), Q4: emptyQuarter() },
+          keyResults: [
+            { id: 'kr-cve-1', label: 'KR1', description: 'CVE SLA compliance per release — 100%', status: 'not-started' }
+          ]
+        },
+        {
+          id: 'support-cases',
+          name: 'Support Case Time to Resolution',
+          measure: 'Defect Rate for Product: <= 10%\nResolve >=90% of standard support cases within 14 days, and maintain 100% SLA adherence for Sev-1/Sev-2 blocking issues.',
+          quarters: { Q1: emptyQuarter(), Q2: emptyQuarter(), Q3: emptyQuarter(), Q4: emptyQuarter() },
+          keyResults: [
+            { id: 'kr-sc-rhoai', label: 'RHOAI', description: 'RHOAI', quarters: { Q1: emptyQuarter(), Q2: emptyQuarter(), Q3: emptyQuarter(), Q4: emptyQuarter() } },
+            { id: 'kr-sc-rhelai', label: 'RHEL-AI', description: 'RHEL AI', quarters: { Q1: emptyQuarter(), Q2: emptyQuarter(), Q3: emptyQuarter(), Q4: emptyQuarter() } },
+            { id: 'kr-sc-rhaii', label: 'RHAII', description: 'RHAIIS', quarters: { Q1: emptyQuarter(), Q2: emptyQuarter(), Q3: emptyQuarter(), Q4: emptyQuarter() } }
+          ]
+        },
+        {
+          id: 'open-source-leadership',
+          name: 'Open Source Leadership',
+          measure: 'RH wants to be the open source leader in strategic AI investment areas.',
+          editable: true,
+          quarters: { Q1: emptyQuarter(), Q2: emptyQuarter(), Q3: emptyQuarter(), Q4: emptyQuarter() },
+          keyResults: [
+            { id: 'kr-osl-1', label: 'KR1', description: 'Strategic AI investment-area leadership targets', status: 'not-started' }
+          ]
+        },
+        {
+          id: 'associate-well-being',
+          name: 'Associate Well Being',
+          measure: 'TBD - joint Eng & BU working group proposal pending.',
+          editable: true,
+          quarters: { Q1: emptyQuarter(), Q2: emptyQuarter(), Q3: emptyQuarter(), Q4: emptyQuarter() },
+          keyResults: [
+            { id: 'kr-awb-1', label: 'KR1', description: 'Joint Engineering and BU working-group proposal pending', status: 'not-started' }
+          ]
+        },
+        {
+          id: 'improve-quality-usability',
+          displayNumber: '6a',
+          name: 'Improve Quality and Usability',
+          measure: '90% reduction in bugs (Functional, UX, Regressions) discovered post-release by the field relative to the FY26 baseline.',
+          editable: true,
+          quarters: { Q1: emptyQuarter(), Q2: emptyQuarter(), Q3: emptyQuarter(), Q4: emptyQuarter() },
+          keyResults: [
+            { id: 'kr-iqu-1', label: 'KR 6a', description: 'Reduce field-discovered post-release bugs by 90% relative to the FY26 baseline', status: 'not-started' }
+          ]
+        }
+      ]
+    }
+  ]
+}
+
+export var AVAILABLE_OKR_YEARS = [2027, 2026]
+export var DEFAULT_OKR_YEAR = 2027
+export var OKR_DATA_BY_YEAR = {
+  2026: OKR_DATA,
+  2027: OKR_DATA_2027
+}
+
+export function getOkrData(year) {
+  var normalizedYear = parseInt(year, 10)
+  return OKR_DATA_BY_YEAR[normalizedYear] || OKR_DATA_BY_YEAR[DEFAULT_OKR_YEAR]
+}
+
+export function findObjectiveById(id, year) {
+  var scorecard = getOkrData(year)
+  for (var ci = 0; ci < scorecard.categories.length; ci++) {
+    var cat = scorecard.categories[ci]
     for (var oi = 0; oi < cat.objectives.length; oi++) {
       if (cat.objectives[oi].id === id) {
         return { category: cat.name, objective: cat.objectives[oi] }

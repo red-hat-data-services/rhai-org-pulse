@@ -10,6 +10,109 @@ test.describe('OKR Hub timeline @okr-hub', function () {
     logCapturedErrors(page, testInfo);
   });
 
+  test('defaults to the 2027 scorecard and loads 2026 live data only after switching years', async function ({ page }) {
+    var liveRequests = 0;
+    await page.route('**/api/modules/okr-hub/editable-status', async function (route) {
+      await route.fulfill({ json: { entries: {} } });
+    });
+    await page.route('**/api/modules/okr-hub/reports/on-time-releases', async function (route) {
+      liveRequests++;
+      await route.fulfill({ json: { releases: [] } });
+    });
+    await page.route('**/api/modules/releases/cve-sustaining', async function (route) {
+      liveRequests++;
+      await route.fulfill({ json: { slaCompliance: { quarters: [] } } });
+    });
+    await page.route('**/api/modules/okr-hub/reports/support-cases', async function (route) {
+      liveRequests++;
+      await route.fulfill({ json: { products: [], quarters: {} } });
+    });
+    await page.route('**/api/modules/okr-hub/reports/tech-visibility', async function (route) {
+      liveRequests++;
+      await route.fulfill({ json: { quarters: [] } });
+    });
+    await page.route('**/api/modules/okr-hub/reports/content-contributions', async function (route) {
+      liveRequests++;
+      await route.fulfill({ json: { quarters: [] } });
+    });
+
+    await page.goto('/#/okr-hub/timeline');
+
+    await expect(page.getByRole('heading', { name: 'AI Engineering OKR Scorecard — 2027' })).toBeVisible();
+    await expect(page).toHaveURL(/#\/okr-hub\/timeline\?year=2027$/);
+    await expect(page.getByLabel('OKR scorecard year').getByRole('button')).toHaveText(['2027', '2026']);
+    await expect(page.getByText('Number of Releases On Time - 100%', { exact: false })).toBeVisible();
+    await expect(page.getByText('CVE SLA Compliance per Release Goal - 100%', { exact: false })).toBeVisible();
+    await expect(page.getByText('Resolve >=90% of standard support cases within 14 days', { exact: false })).toHaveCount(3);
+    await expect(page.getByRole('cell', { name: '6a', exact: true })).toBeVisible();
+    await expect(page.getByText('Adoption of AI', { exact: true })).toHaveCount(0);
+    expect(liveRequests).toBe(0);
+
+    await page.getByRole('button', { name: '2026', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'AI Engineering OKR Scorecard — 2026' })).toBeVisible();
+    await expect(page).toHaveURL(/#\/okr-hub\/timeline\?year=2026$/);
+    await expect(page.getByText('Adoption of AI', { exact: true })).toBeVisible();
+    await expect.poll(function () { return liveRequests; }).toBeGreaterThan(0);
+  });
+
+  test('keeps 2027 edits separate while preserving legacy 2026 entries', async function ({ page }) {
+    var savedPayload = null;
+    await page.route('**/api/modules/okr-hub/editable-status', async function (route) {
+      if (route.request().method() === 'PUT') {
+        savedPayload = route.request().postDataJSON();
+        await route.fulfill({ json: { ok: true } });
+        return;
+      }
+      await route.fulfill({
+        json: {
+          entries: {
+            'open-source-leadership|Q1': { status: 'green', summary: '2026 entry' },
+            '2027|associate-well-being|Q2': { status: 'yellow', summary: '2027 proposal' }
+          },
+          supportCaseDataAsOf: {
+            2026: { Q1: '2026-04-01', Q2: '2026-07-01', Q3: '2026-10-01', Q4: null }
+          }
+        }
+      });
+    });
+
+    await page.goto('/#/okr-hub/timeline?year=2027');
+
+    var openSourceRow = page.getByRole('row').filter({ hasText: 'Open Source Leadership' });
+    var q1Status = openSourceRow.locator('textarea').first();
+    await q1Status.fill('2027 baseline agreed');
+    await q1Status.blur();
+
+    await expect.poll(function () {
+      return savedPayload && savedPayload.entries['2027|open-source-leadership|Q1']
+        ? savedPayload.entries['2027|open-source-leadership|Q1'].summary
+        : null;
+    }).toBe('2027 baseline agreed');
+    expect(savedPayload.entries['open-source-leadership|Q1']).toEqual({ status: 'green', summary: '2026 entry' });
+    expect(savedPayload.entries['2027|associate-well-being|Q2']).toEqual({ status: 'yellow', summary: '2027 proposal' });
+    expect(savedPayload.supportCaseDataAsOf['2026'].Q1).toBe('2026-04-01');
+    expect(savedPayload.supportCaseDataAsOf['2027']).toEqual({ Q1: null, Q2: null, Q3: null, Q4: null });
+  });
+
+  test('shows six independent 2027 report skeletons without loading 2026 report data', async function ({ page }) {
+    var liveReportRequests = 0;
+    await page.route('**/api/modules/okr-hub/reports/on-time-releases', async function (route) {
+      liveReportRequests++;
+      await route.fulfill({ json: { releases: [] } });
+    });
+
+    await page.goto('/#/okr-hub/reports');
+
+    await expect(page.getByRole('heading', { name: '2027 Reports' })).toBeVisible();
+    await expect(page).toHaveURL(/#\/okr-hub\/reports\?year=2027$/);
+    await expect(page.getByLabel('OKR reports year').getByRole('button')).toHaveText(['2027', '2026']);
+    await expect(page.getByText('Coming soon', { exact: true })).toHaveCount(6);
+    await page.getByRole('button', { name: /On Time Releases/ }).click();
+    await expect(page.getByRole('heading', { name: '2027 report coming soon' })).toBeVisible();
+    await expect(page.getByText('No 2026 report data is reused here.', { exact: false })).toBeVisible();
+    expect(liveReportRequests).toBe(0);
+  });
+
   test('shows and edits shared support-case snapshot dates for every product', async function ({ page }) {
     var savedPayload = null;
     await page.route('**/api/modules/okr-hub/editable-status', async function (route) {
@@ -59,7 +162,7 @@ test.describe('OKR Hub timeline @okr-hub', function () {
       await route.fulfill({ json: { quarters: [], overall: { associates: 0, completed: 0, pct: 0 } } });
     });
 
-    await page.goto('/#/okr-hub/timeline');
+    await page.goto('/#/okr-hub/timeline?year=2026');
 
     await expect(page.getByRole('heading', { name: 'AI Engineering OKR Scorecard — 2026' })).toBeVisible();
     await expect(page.getByText('Defect Rate for Product: 10%\nTime to Resolution Target: 10-14 days', { exact: true })).toHaveCount(3);
@@ -85,7 +188,7 @@ test.describe('OKR Hub timeline @okr-hub', function () {
       return savedPayload && savedPayload.supportCaseDataAsOf['2026'].Q4;
     }).toBe('2026-12-15');
     expect(savedPayload.entries).toEqual({});
-    await expect(page).toHaveURL(/#\/okr-hub\/timeline$/);
+    await expect(page).toHaveURL(/#\/okr-hub\/timeline\?year=2026$/);
   });
 
   test('opens RHAI Sustaining when a CVE SLA quarter cell is selected', async function ({ page }) {
@@ -119,7 +222,7 @@ test.describe('OKR Hub timeline @okr-hub', function () {
       await route.fulfill({ json: { quarters: [], overall: { associates: 0, completed: 0, pct: 0 } } });
     });
 
-    await page.goto('/#/okr-hub/timeline');
+    await page.goto('/#/okr-hub/timeline?year=2026');
 
     var cveRow = page.getByRole('row').filter({ hasText: 'CVE SLA Compliance' });
     await expect(cveRow.getByRole('link')).toHaveCount(4);
@@ -157,7 +260,7 @@ test.describe('OKR Hub timeline @okr-hub', function () {
       });
     });
 
-    await page.goto('/#/okr-hub/reports?report=tech-visibility');
+    await page.goto('/#/okr-hub/reports?report=tech-visibility&year=2026');
     await page.getByRole('button', { name: /KR2: Associate Content Contributions/ }).click();
 
     await expect(page.getByRole('button', { name: /Q3 2026 154 of 531 associates completed 29%/ })).toBeVisible();
@@ -192,7 +295,7 @@ test.describe('OKR Hub timeline @okr-hub', function () {
       await route.fulfill({ json: { quarters: [], overall: { associates: 0, completed: 0, pct: 0 } } });
     });
 
-    await page.goto('/#/okr-hub/reports?report=tech-visibility');
+    await page.goto('/#/okr-hub/reports?report=tech-visibility&year=2026');
     await page.getByRole('button', { name: /KR1: Weekly Posts/ }).click();
     await expect(page.getByRole('button', { name: /Q3 2026 2 of 12 weeks met 17%/ })).toBeVisible();
 
@@ -253,7 +356,7 @@ test.describe('OKR Hub timeline @okr-hub', function () {
       await route.fulfill({ json: { releases: [] } });
     });
 
-    await page.goto('/#/okr-hub/reports?report=post-release-defects');
+    await page.goto('/#/okr-hub/reports?report=post-release-defects&year=2026');
 
     var quickGroup = page.getByRole('button', { name: '3.4 GA', exact: true });
     await expect(quickGroup).toBeVisible();
@@ -356,7 +459,7 @@ test.describe('OKR Hub timeline @okr-hub', function () {
       });
     });
 
-    await page.goto('/#/okr-hub/reports?report=post-release-defects');
+    await page.goto('/#/okr-hub/reports?report=post-release-defects&year=2026');
 
     await expect(page.getByRole('heading', { name: 'Bug Trend Filters' })).toBeVisible();
     await expect(page.getByText('Release 3.6', { exact: true })).toBeVisible();
