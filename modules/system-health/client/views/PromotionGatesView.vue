@@ -309,17 +309,14 @@ function stageHighlightClass(index, state) {
 
 // Gate required-ness is defined here rather than read from GAP's
 // state.json: their promotion-gates block still marks the early gates
-// optional, and it can lag or be missing entirely. The early gate test
-// becomes required in its own change (targeted ~Dec 14).
-const REQUIRED_GATES = new Set(['early-gate-build'])
-const EARLY_GATE_IDS = new Set(['early-gate-build', 'early-gate-test'])
+// optional, and it can lag or be missing entirely.
+const REQUIRED_GATES = new Set(['early-gate-build', 'early-gate-test'])
 
 function gateHint(id) {
   if (!id) return null
   if (REQUIRED_GATES.has(id)) return 'required'
   const gate = gates.value.find((item) => item.id === id)
-  // The early gates are known even when the state.json block omits them
-  if (!gate) return EARLY_GATE_IDS.has(id) ? 'optional' : null
+  if (!gate) return null
   return gate.required ? 'required' : 'optional'
 }
 
