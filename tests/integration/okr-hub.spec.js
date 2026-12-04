@@ -94,8 +94,8 @@ test.describe('OKR Hub timeline @okr-hub', function () {
 
     var cveRow = page.getByRole('row').filter({ hasText: 'CVE SLA Compliance' });
     await expect(cveRow.getByRole('link')).toHaveCount(4);
-    await expect(cveRow).not.toContainText('88%');
-    await expect(cveRow.getByRole('link').nth(3)).toHaveText('—');
+    await expect(cveRow).toContainText('88%');
+    await expect(cveRow.getByRole('link').nth(3)).toContainText('88 met, 12 missed');
     await cveRow.getByRole('link').filter({ hasText: '79%' }).click();
     await expect(page).toHaveURL(/#\/releases\/reports\?report=cve-sustaining$/);
   });
