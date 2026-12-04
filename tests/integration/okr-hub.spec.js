@@ -10,9 +10,22 @@ test.describe('OKR Hub timeline @okr-hub', function () {
     logCapturedErrors(page, testInfo);
   });
 
-  test('shows support-case snapshot dates in every Q1-Q3 product cell', async function ({ page }) {
+  test('shows and edits shared support-case snapshot dates for every product', async function ({ page }) {
+    var savedPayload = null;
     await page.route('**/api/modules/okr-hub/editable-status', async function (route) {
-      await route.fulfill({ json: { entries: {} } });
+      if (route.request().method() === 'PUT') {
+        savedPayload = route.request().postDataJSON();
+        await route.fulfill({ json: { ok: true } });
+        return;
+      }
+      await route.fulfill({
+        json: {
+          entries: {},
+          supportCaseDataAsOf: {
+            2026: { Q1: '2026-04-01', Q2: '2026-07-01', Q3: '2026-10-01', Q4: null }
+          }
+        }
+      });
     });
     await page.route('**/api/modules/okr-hub/reports/on-time-releases', async function (route) {
       await route.fulfill({ json: { releases: [] } });
@@ -55,8 +68,24 @@ test.describe('OKR Hub timeline @okr-hub', function () {
     await expect(page.locator('[data-testid="support-case-data-as-of"][data-quarter="Q2"]')).toHaveCount(3);
     await expect(page.getByText('Data as of July 1, 2026', { exact: true })).toHaveCount(3);
     await expect(page.locator('[data-testid="support-case-data-as-of"][data-quarter="Q3"]')).toHaveCount(3);
-    await expect(page.getByText('Data as of Oct 1, 2026', { exact: true })).toHaveCount(3);
-    await expect(page.locator('[data-testid="support-case-data-as-of"][data-quarter="Q4"]')).toHaveCount(0);
+    await expect(page.getByText('Data as of October 1, 2026', { exact: true })).toHaveCount(3);
+
+    var q4Buttons = page.locator('[data-testid="support-case-data-as-of"][data-quarter="Q4"]');
+    await expect(q4Buttons).toHaveCount(3);
+    await expect(q4Buttons).toHaveText(['Set data date', 'Set data date', 'Set data date']);
+
+    await q4Buttons.first().click();
+    var q4Input = page.locator('[data-testid="support-case-data-as-of-input"][data-quarter="Q4"]');
+    await expect(q4Input).toHaveCount(1);
+    await q4Input.fill('2026-12-15');
+    await q4Input.blur();
+
+    await expect(page.getByText('Data as of December 15, 2026', { exact: true })).toHaveCount(3);
+    await expect.poll(function () {
+      return savedPayload && savedPayload.supportCaseDataAsOf['2026'].Q4;
+    }).toBe('2026-12-15');
+    expect(savedPayload.entries).toEqual({});
+    await expect(page).toHaveURL(/#\/okr-hub\/timeline$/);
   });
 
   test('opens RHAI Sustaining when a CVE SLA quarter cell is selected', async function ({ page }) {

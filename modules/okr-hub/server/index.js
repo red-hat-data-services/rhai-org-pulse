@@ -14,6 +14,71 @@ var CONTENT_SHEET_ID = '1LePie38Eg1gUEIO6qu5zifgnCe9ASj8QHE8n_sgsrVk'
 
 var featureDeliveryCache = {}
 var FEATURE_DELIVERY_CACHE_TTL = 10 * 60 * 1000
+var OKR_QUARTERS = ['Q1', 'Q2', 'Q3', 'Q4']
+
+function normalizeIsoDate(value) {
+  if (value === null) return { value: null }
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return { error: 'Dates must use YYYY-MM-DD or null' }
+  }
+  var parsed = new Date(value + 'T00:00:00.000Z')
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) {
+    return { error: 'Dates must be valid calendar dates' }
+  }
+  return { value: value }
+}
+
+function normalizeSupportCaseDataAsOf(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return { error: 'supportCaseDataAsOf must be an object keyed by year' }
+  }
+
+  var normalized = {}
+  var years = Object.keys(value)
+  for (var yi = 0; yi < years.length; yi++) {
+    var year = years[yi]
+    if (!/^\d{4}$/.test(year)) return { error: 'Data-as-of years must use YYYY' }
+    var quarterDates = value[year]
+    if (!quarterDates || typeof quarterDates !== 'object' || Array.isArray(quarterDates)) {
+      return { error: 'Each data-as-of year must contain a quarter object' }
+    }
+
+    var quarterKeys = Object.keys(quarterDates)
+    for (var qi = 0; qi < quarterKeys.length; qi++) {
+      if (OKR_QUARTERS.indexOf(quarterKeys[qi]) === -1) {
+        return { error: 'Data-as-of quarters must be Q1, Q2, Q3, or Q4' }
+      }
+    }
+
+    normalized[year] = {}
+    for (var oi = 0; oi < OKR_QUARTERS.length; oi++) {
+      var quarter = OKR_QUARTERS[oi]
+      if (!Object.prototype.hasOwnProperty.call(quarterDates, quarter)) continue
+      var result = normalizeIsoDate(quarterDates[quarter])
+      if (result.error) return result
+      normalized[year][quarter] = result.value
+    }
+  }
+
+  return { value: normalized }
+}
+
+function buildEditableStatusValue(body, existing) {
+  if (!body || !body.entries || typeof body.entries !== 'object' || Array.isArray(body.entries)) {
+    return { error: 'Invalid payload: requires entries object' }
+  }
+
+  var value = { entries: body.entries }
+  if (Object.prototype.hasOwnProperty.call(body, 'supportCaseDataAsOf')) {
+    var normalizedDates = normalizeSupportCaseDataAsOf(body.supportCaseDataAsOf)
+    if (normalizedDates.error) return normalizedDates
+    value.supportCaseDataAsOf = normalizedDates.value
+  } else if (existing && existing.supportCaseDataAsOf) {
+    value.supportCaseDataAsOf = existing.supportCaseDataAsOf
+  }
+
+  return { value: value }
+}
 
 /**
  * @param {import('express').Router} router
@@ -53,6 +118,29 @@ module.exports = function registerRoutes(router, context) {
    *     responses:
    *       200:
    *         description: Saved editable status entries keyed by objectiveId and quarter
+   *         content:
+   *           application/json:
+   *             schema:
+   *               type: object
+   *               required: [entries]
+   *               properties:
+   *                 entries:
+   *                   type: object
+   *                   additionalProperties:
+   *                     type: object
+   *                     properties:
+   *                       status: { type: string }
+   *                       summary: { type: string }
+   *                 supportCaseDataAsOf:
+   *                   type: object
+   *                   description: Support Case snapshot dates keyed by scorecard year and quarter.
+   *                   additionalProperties:
+   *                     type: object
+   *                     properties:
+   *                       Q1: { type: string, format: date, nullable: true }
+   *                       Q2: { type: string, format: date, nullable: true }
+   *                       Q3: { type: string, format: date, nullable: true }
+   *                       Q4: { type: string, format: date, nullable: true }
    */
   router.get('/editable-status', requireScope('okr-hub:read'), async function(req, res) {
     var saved = await storage.readFromStorage('okr-hub/editable-status.json')
@@ -69,7 +157,27 @@ module.exports = function registerRoutes(router, context) {
    *       required: true
    *       content:
    *         application/json:
-   *           schema: { type: object }
+   *           schema:
+   *             type: object
+   *             required: [entries]
+   *             properties:
+   *               entries:
+   *                 type: object
+   *                 additionalProperties:
+   *                   type: object
+   *                   properties:
+   *                     status: { type: string }
+   *                     summary: { type: string }
+   *               supportCaseDataAsOf:
+   *                 type: object
+   *                 description: Support Case snapshot dates keyed by scorecard year and quarter. Dates use YYYY-MM-DD or null.
+   *                 additionalProperties:
+   *                   type: object
+   *                   properties:
+   *                     Q1: { type: string, format: date, nullable: true }
+   *                     Q2: { type: string, format: date, nullable: true }
+   *                     Q3: { type: string, format: date, nullable: true }
+   *                     Q4: { type: string, format: date, nullable: true }
    *     responses:
    *       200:
    *         description: Saved
@@ -77,10 +185,10 @@ module.exports = function registerRoutes(router, context) {
   router.put('/editable-status', requireScope('okr-hub:write'), async function(req, res) {
     try {
       var body = req.body
-      if (!body || typeof body.entries !== 'object') {
-        return res.status(400).json({ error: 'Invalid payload: requires entries object' })
-      }
-      await storage.writeToStorage('okr-hub/editable-status.json', body)
+      var existing = await storage.readFromStorage('okr-hub/editable-status.json')
+      var result = buildEditableStatusValue(body, existing)
+      if (result.error) return res.status(400).json({ error: result.error })
+      await storage.writeToStorage('okr-hub/editable-status.json', result.value)
       res.json({ ok: true })
     } catch (err) {
       console.error('[okr-hub] editable-status save error:', err)
@@ -929,6 +1037,8 @@ function getSampleContentData() {
 }
 
 module.exports.getSampleContentData = getSampleContentData
+module.exports.normalizeSupportCaseDataAsOf = normalizeSupportCaseDataAsOf
+module.exports.buildEditableStatusValue = buildEditableStatusValue
 
 function getSampleTechVisData() {
   var q1Weeks = [

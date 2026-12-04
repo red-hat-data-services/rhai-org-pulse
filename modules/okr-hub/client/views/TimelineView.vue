@@ -188,14 +188,48 @@
                       <span v-if="kr.quarters[q].summary" class="text-[11px] font-medium leading-tight whitespace-pre-line" :class="statusConfig[kr.quarters[q].status].text">{{ kr.quarters[q].summary }}</span>
                       <span v-else class="text-xs text-gray-300 dark:text-gray-600">—</span>
                     </div>
-                    <p
-                      v-if="obj.id === 'support-cases' && supportCaseDataAsOf[q]"
-                      data-testid="support-case-data-as-of"
-                      :data-quarter="q"
-                      class="mt-1.5 text-[9px] leading-tight text-gray-400 dark:text-gray-500"
+                    <div
+                      v-if="obj.id === 'support-cases'"
+                      class="mt-1.5 min-h-[1.25rem] text-center"
+                      @click.stop
                     >
-                      {{ supportCaseDataAsOf[q] }}
-                    </p>
+                      <template v-if="canEdit">
+                        <input
+                          v-if="dataAsOfEditorOpen[kr.id + '-' + q]"
+                          data-testid="support-case-data-as-of-input"
+                          :data-quarter="q"
+                          :data-year="data.year"
+                          :aria-label="'Support case data as of date for ' + q + ' ' + data.year"
+                          type="date"
+                          :value="supportCaseDataAsOf[q] || ''"
+                          class="w-[7.75rem] rounded border border-primary-300 bg-white px-1.5 py-0.5 text-[10px] text-gray-700 focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:border-primary-700 dark:bg-gray-800 dark:text-gray-200"
+                          @change="updateSupportCaseDataAsOf(q, $event.target.value)"
+                          @blur="closeSupportCaseDataAsOfEditor(kr.id, q)"
+                          @keydown.esc.prevent="closeSupportCaseDataAsOfEditor(kr.id, q)"
+                        />
+                        <button
+                          v-else
+                          data-testid="support-case-data-as-of"
+                          :data-quarter="q"
+                          :data-year="data.year"
+                          type="button"
+                          class="rounded px-1 py-0.5 text-[9px] leading-tight text-gray-400 transition-colors hover:bg-primary-50 hover:text-primary-700 focus:outline-none focus:ring-1 focus:ring-primary-500 dark:text-gray-500 dark:hover:bg-primary-950/40 dark:hover:text-primary-300"
+                          :title="supportCaseDataAsOf[q] ? 'Edit data date' : 'Set data date'"
+                          @click.stop="openSupportCaseDataAsOfEditor(kr.id, q, $event)"
+                        >
+                          {{ supportCaseDataAsOf[q] ? formatSupportCaseDataAsOf(supportCaseDataAsOf[q]) : 'Set data date' }}
+                        </button>
+                      </template>
+                      <p
+                        v-else-if="supportCaseDataAsOf[q]"
+                        data-testid="support-case-data-as-of"
+                        :data-quarter="q"
+                        :data-year="data.year"
+                        class="text-[9px] leading-tight text-gray-400 dark:text-gray-500"
+                      >
+                        {{ formatSupportCaseDataAsOf(supportCaseDataAsOf[q]) }}
+                      </p>
+                    </div>
                   </td>
                 </tr>
               </template>
@@ -228,6 +262,7 @@ var statusList = [
 ]
 
 var editableFocus = reactive({})
+var dataAsOfEditorOpen = reactive({})
 var openCategories = reactive({})
 for (var i = 0; i < data.categories.length; i++) {
   openCategories[data.categories[i].name] = true
@@ -256,11 +291,13 @@ var reportMap = {
   'tech-visibility': 'tech-visibility'
 }
 
-var supportCaseDataAsOf = {
-  Q1: 'Data as of April 1, 2026',
-  Q2: 'Data as of July 1, 2026',
-  Q3: 'Data as of Oct 1, 2026'
-}
+var supportCaseDataAsOf = reactive({
+  Q1: data.year === 2026 ? '2026-04-01' : null,
+  Q2: data.year === 2026 ? '2026-07-01' : null,
+  Q3: data.year === 2026 ? '2026-10-01' : null,
+  Q4: null
+})
+var supportCaseDataAsOfByYear = reactive({})
 
 function navigateToReport(reportId) {
   if (reportId === 'cve-sustaining') {
@@ -329,6 +366,47 @@ function resizeAllTextareas() {
   })
 }
 
+function formatSupportCaseDataAsOf(value) {
+  if (!value) return ''
+  var date = new Date(value + 'T00:00:00.000Z')
+  if (Number.isNaN(date.getTime())) return ''
+  return 'Data as of ' + new Intl.DateTimeFormat('en-US', {
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC'
+  }).format(date)
+}
+
+function openSupportCaseDataAsOfEditor(krId, q, event) {
+  var key = krId + '-' + q
+  var container = event.currentTarget.parentElement
+  dataAsOfEditorOpen[key] = true
+  nextTick(function() {
+    var input = container && container.querySelector('[data-testid="support-case-data-as-of-input"]')
+    if (!input) return
+    input.focus()
+    if (typeof input.showPicker === 'function') {
+      try {
+        input.showPicker()
+      } catch {
+        // Some browsers require a stricter user-activation context. The focused
+        // native date input remains fully usable when showPicker is unavailable.
+      }
+    }
+  })
+}
+
+function closeSupportCaseDataAsOfEditor(krId, q) {
+  dataAsOfEditorOpen[krId + '-' + q] = false
+  saveEditableData()
+}
+
+function updateSupportCaseDataAsOf(q, value) {
+  supportCaseDataAsOf[q] = value || null
+  saveEditableData()
+}
+
 var saveTimer = null
 
 function saveEditableData() {
@@ -374,11 +452,18 @@ function collectEditableEntries() {
 async function persistEditableData() {
   try {
     var entries = collectEditableEntries()
-    await fetch('/api/modules/okr-hub/editable-status', {
+    var datesByYear = JSON.parse(JSON.stringify(supportCaseDataAsOfByYear))
+    datesByYear[String(data.year)] = {}
+    for (var qi = 0; qi < quarters.length; qi++) {
+      var q = quarters[qi]
+      datesByYear[String(data.year)][q] = supportCaseDataAsOf[q] || null
+    }
+    var res = await fetch('/api/modules/okr-hub/editable-status', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ entries: entries })
+      body: JSON.stringify({ entries: entries, supportCaseDataAsOf: datesByYear })
     })
+    if (!res.ok) throw new Error('Save failed: ' + res.status)
   } catch (err) {
     console.warn('[okr-hub] Failed to save editable status:', err.message)
   }
@@ -389,13 +474,28 @@ async function loadEditableData() {
     var res = await fetch('/api/modules/okr-hub/editable-status')
     if (!res.ok) return
     var saved = await res.json()
-    if (!saved || !saved.entries) return
-    var keys = Object.keys(saved.entries)
+    if (!saved) return
+    if (saved.supportCaseDataAsOf && typeof saved.supportCaseDataAsOf === 'object' && !Array.isArray(saved.supportCaseDataAsOf)) {
+      Object.assign(supportCaseDataAsOfByYear, saved.supportCaseDataAsOf)
+      var savedDates = saved.supportCaseDataAsOf[String(data.year)]
+      if (savedDates && typeof savedDates === 'object') {
+        for (var qi = 0; qi < quarters.length; qi++) {
+          var savedQuarter = quarters[qi]
+          if (Object.prototype.hasOwnProperty.call(savedDates, savedQuarter)) {
+            supportCaseDataAsOf[savedQuarter] = savedDates[savedQuarter] || null
+          }
+        }
+      }
+    }
+    var entries = saved.entries && typeof saved.entries === 'object' && !Array.isArray(saved.entries)
+      ? saved.entries
+      : {}
+    var keys = Object.keys(entries)
     for (var i = 0; i < keys.length; i++) {
       var parts = keys[i].split('|')
       var objId = parts[0]
       var q = parts[1]
-      var entry = saved.entries[keys[i]]
+      var entry = entries[keys[i]]
       var obj = findObjective(objId)
       if (obj && obj.editable) {
         if (!obj.quarters[q]) obj.quarters[q] = { status: 'not-started', summary: '' }
