@@ -1,7 +1,7 @@
 {
   "name": "org-pulse-ai-eng",
   "private": true,
-  "version": "1.0.697",
+  "version": "1.0.698",
   "engines": {
     "node": ">=22"
   },
