@@ -15,8 +15,6 @@ const {
   isVersionBumpCard,
   matchVersionBumpPullRequests,
   buildReleaseLinks,
-  demoReleaseStatus,
-  demoReleaseLinks,
   createPayloadCache,
   clearPipelineRunCommentCache,
   MPP_CONSOLE_BASE_URL,
@@ -70,16 +68,6 @@ const comment = (created, text) => ({
 describe('release status', () => {
   beforeEach(() => {
     clearPipelineRunCommentCache()
-  })
-
-  it('provides an explicitly labeled, credential-free release demo', () => {
-    expect(demoReleaseStatus.demo).toBe(true)
-    expect(demoReleaseStatus.groups[0].epics[0].children[0].key).toBe('RHAI-999001')
-    expect(demoReleaseLinks['RHAI-999001'].pull_requests[0]).toMatchObject({
-      number: 42,
-      state: 'merged',
-      url: 'https://github.com/red-hat-data-services/aipcc-product-management-configs/pull/42',
-    })
   })
 
   it('maps supported Jira product values to display groups', () => {

@@ -89,44 +89,6 @@ const PRODUCT_LABELS = {
   'agentic-base-images': 'Agentic Base Images',
 };
 
-// Local demo data illustrates the GitHub PR link without touching Jira or PMC.
-const DEMO_EPIC = 'RHAI-999000';
-const DEMO_CARD = 'RHAI-999001';
-const demoReleaseStatus = {
-  demo: true,
-  total: 1,
-  groups: [{
-    key: 'rhaiis',
-    label: 'RHAII',
-    epics: [{
-      key: DEMO_EPIC,
-      summary: 'Sample RHAII 3.6.0 release (demo)',
-      status: { name: 'In Progress', category: 'indeterminate' },
-      labels: ['release-automation'],
-      assignee: 'Demo user',
-      details: { product: 'rhaiis', version: '3.6.0', branch: '3.6', target: 'prod' },
-      children: [{
-        key: DEMO_CARD,
-        summary: 'Release rhaiis 3.6.0 (prod) — sample card',
-        status: { name: 'Triggered', category: 'indeterminate' },
-        labels: ['triggered'],
-        issue_type: 'Task',
-      }],
-    }],
-  }],
-};
-const demoPullRequest = {
-  number: 42,
-  title: 'Sample release PR (demo)',
-  state: 'merged',
-  url: 'https://github.com/red-hat-data-services/aipcc-product-management-configs/pull/42',
-  source_branch: `${DEMO_CARD}-release`,
-};
-const demoReleaseLinks = {
-  [DEMO_EPIC]: { pull_requests: [demoPullRequest], pipeline_runs: [] },
-  [DEMO_CARD]: { pull_requests: [demoPullRequest], pipeline_run: null },
-};
-
 function extractAdfText(node) {
   if (!node) return '';
   if (typeof node === 'string') return node;
@@ -549,7 +511,6 @@ module.exports = function registerReleaseStatusRoutes(router, context) {
    */
   router.get('/release-status', async function(req, res) {
     try {
-      if (process.env.DEMO_MODE === 'true') return res.json(demoReleaseStatus);
       res.json(await releaseStatusPayloadCache(() => buildReleaseStatus(getJira())));
     } catch (err) {
       console.error('[release-status] Failed to fetch Jira data:', err.message);
@@ -572,7 +533,6 @@ module.exports = function registerReleaseStatusRoutes(router, context) {
    */
   router.get('/release-status/links', async function(req, res) {
     try {
-      if (process.env.DEMO_MODE === 'true') return res.json({ links: demoReleaseLinks });
       const links = await releaseLinksPayloadCache(async () => {
         const status = await releaseStatusPayloadCache(() => buildReleaseStatus(getJira()));
         const epics = status.groups.flatMap(group => group.epics);
@@ -613,8 +573,6 @@ module.exports._testExports = {
   matchVersionBumpPullRequests,
   buildReleaseLinks,
   buildReleaseStatus,
-  demoReleaseStatus,
-  demoReleaseLinks,
   createPayloadCache,
   clearPipelineRunCommentCache: () => pipelineRunCommentCache.clear(),
 };

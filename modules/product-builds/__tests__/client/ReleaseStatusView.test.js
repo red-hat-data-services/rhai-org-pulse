@@ -26,13 +26,6 @@ describe('ReleaseStatusView', () => {
     }
   }
 
-  it('marks sample release status as demo data', async () => {
-    apiRequest.mockResolvedValue({ ...response([]), demo: true })
-    const wrapper = mount(ReleaseStatusView)
-    await flushPromises()
-    expect(wrapper.text()).toContain('Sample release and PR links for this local demo')
-  })
-
   it('renders the action hub and grouped epic tree while hiding technical labels', async () => {
     apiRequest.mockResolvedValue({
       ...response([{

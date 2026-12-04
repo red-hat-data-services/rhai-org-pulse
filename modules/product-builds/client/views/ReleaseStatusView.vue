@@ -781,9 +781,6 @@ bootc-gaudi:containers=&lt;pullspec&gt;</code></pre>
       </Transition>
     </section>
 
-    <p v-if="data?.demo" class="mt-6 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-200">
-      Sample release and PR links for this local demo. Jira keys and PR numbers are illustrative; no production data is loaded.
-    </p>
     <div data-release-filters class="mt-6 rounded-lg border border-gray-200 bg-gray-50/60 px-4 py-3 dark:border-gray-700 dark:bg-gray-800/60">
       <div class="flex items-center justify-between">
         <span class="text-[10px] font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">Filters</span>
