@@ -35,7 +35,7 @@ function loadApprovalsFromStorage() {
 
 function defaultFilters() {
   return {
-    rel: '',
+    rel: [],
     read: '',
     place: '',
     outcome: '',
@@ -250,9 +250,10 @@ export function useFeatureScheduling() {
   })
   const visibleLiveOutcomes = computed(() => {
     if (!liveOutcomes.value) return null
-    const rawRelease = filters.value.rel || ''
-    if (!rawRelease) return liveOutcomes.value
-    return liveOutcomes.value.filter(o => o.linkedVersions && o.linkedVersions.some(v => v.toLowerCase().includes(rawRelease.toLowerCase())))
+    const selectedReleases = filters.value.rel || []
+    if (!selectedReleases.length) return liveOutcomes.value
+    const needles = selectedReleases.map(r => r.toLowerCase())
+    return liveOutcomes.value.filter(o => o.linkedVersions && o.linkedVersions.some(v => needles.some(n => v.toLowerCase().includes(n))))
   })
 
   // Data Appendix tab -- like placementCounts, index.html calls

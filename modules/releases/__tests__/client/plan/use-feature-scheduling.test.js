@@ -230,7 +230,7 @@ describe('useFeatureScheduling', function() {
     })
     await api.loadOutcomes()
 
-    api.filters.value = Object.assign({}, api.filters.value, { rel: '3.6' })
+    api.filters.value = Object.assign({}, api.filters.value, { rel: ['3.6'] })
     expect(api.visibleLiveOutcomes.value.map(function(o) { return o.key })).toEqual(['RHAISTRAT-1'])
   })
 

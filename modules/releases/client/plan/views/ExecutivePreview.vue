@@ -1,6 +1,7 @@
 <script setup>
-import { onMounted, computed } from 'vue'
+import { onMounted, computed, ref } from 'vue'
 import { useFeatureScheduling } from '../composables/useFeatureScheduling'
+import { useClickOutside } from '../composables/useClickOutside'
 import PlacementSummaryCards from '../components/PlacementSummaryCards.vue'
 import { bigRockStatusLabel } from '../ai-planner/core.js'
 import { BIG_ROCKS } from '../ai-planner/constants.js'
@@ -64,8 +65,23 @@ onMounted(() => {
   loadOutcomes()
 })
 
-function updateRelease(event) {
-  filters.value = { ...filters.value, rel: event.target.value }
+const relOpen = ref(false)
+const relRef = ref(null)
+useClickOutside(relRef, () => { relOpen.value = false })
+
+function toggleRelease(value) {
+  const current = (filters.value.rel || []).slice()
+  const idx = current.indexOf(value)
+  if (idx === -1) current.push(value)
+  else current.splice(idx, 1)
+  filters.value = { ...filters.value, rel: current }
+}
+
+function releaseLabel() {
+  const selected = filters.value.rel || []
+  if (!selected.length) return 'All releases'
+  if (selected.length === 1) return selected[0]
+  return selected.length + ' selected'
 }
 
 const confColor = computed(() => {
@@ -108,14 +124,22 @@ function statusClass(status) {
       </div>
       <div class="flex items-center gap-2">
         <label class="text-xs font-medium text-gray-600 dark:text-gray-400">Release</label>
-        <select
-          :value="filters.rel"
-          @change="updateRelease"
-          class="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-md px-2 py-1.5 text-xs text-gray-900 dark:text-gray-100"
-        >
-          <option value="">All releases</option>
-          <option v-for="v in filterMeta.versions" :key="v" :value="v">{{ v }}</option>
-        </select>
+        <div ref="relRef" class="relative">
+          <button
+            type="button"
+            @click="relOpen = !relOpen"
+            :aria-expanded="relOpen"
+            class="flex items-center gap-1.5 cursor-pointer text-xs rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 px-2 py-1.5"
+          >
+            <span class="truncate max-w-[140px]">{{ releaseLabel() }}</span>
+          </button>
+          <div v-if="relOpen" role="group" class="absolute right-0 z-50 mt-1 w-56 max-h-60 overflow-y-auto bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-md shadow-lg">
+            <label v-for="v in filterMeta.versions" :key="v" class="flex items-center gap-2 px-3 py-1.5 text-xs text-gray-900 dark:text-gray-100 hover:bg-gray-50 dark:hover:bg-gray-700 cursor-pointer">
+              <input type="checkbox" :checked="(filters.rel || []).includes(v)" @change="toggleRelease(v)" class="rounded border-gray-300 dark:border-gray-600 text-primary-600 focus:ring-primary-500" />
+              <span class="truncate">{{ v }}</span>
+            </label>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -187,7 +211,7 @@ function statusClass(status) {
         <div class="text-xs font-bold uppercase tracking-wide text-gray-700 dark:text-gray-200 px-4 py-2 border-b border-gray-200 dark:border-gray-700">
           Outcomes
           <span v-if="liveOutcomes" class="font-normal normal-case text-gray-400">
-            — {{ filters.rel || 'All Releases' }} · {{ visibleLiveOutcomes.length }} of {{ liveOutcomes.length }} ranked, from Jira plan view 7384
+            — {{ (filters.rel && filters.rel.length) ? filters.rel.join(', ') : 'All Releases' }} · {{ visibleLiveOutcomes.length }} of {{ liveOutcomes.length }} ranked, from Jira plan view 7384
           </span>
         </div>
         <table v-if="liveOutcomes" class="w-full text-xs">
