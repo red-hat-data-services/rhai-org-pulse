@@ -2166,7 +2166,7 @@ function registerReleaseEpicRoutes(router, context, deps = {}) {
       }
        const result = await mutateTriggerRelease(getJira(), pmc, issue, req.body || {});
       invalidateTriggerOptionsCache();
-       pmcPullRequestCache.clear();
+      pmcPullRequestCache.clear();
       require('./release-status').invalidateReleaseStatusCaches();
       res.json(result);
     } catch (err) {
