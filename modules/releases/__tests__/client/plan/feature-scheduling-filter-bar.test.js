@@ -4,7 +4,7 @@ import FeatureSchedulingFilterBar from '../../../client/plan/components/FeatureS
 
 function baseFilters(overrides) {
   return Object.assign({
-    rel: '', read: '', place: '', outcome: '', tv: [], comp: [], team: [],
+    rel: [], read: '', place: '', outcome: '', tv: [], comp: [], team: [],
     pri: '', fail: '', assign: '', pm: '', bigRockOnly: false, selectedBR: null
   }, overrides)
 }
@@ -20,16 +20,16 @@ var FILTER_META = {
 }
 
 describe('FeatureSchedulingFilterBar', () => {
-  it('emits update:modelValue with the selected release', async () => {
+  it('toggles a release into the rel[] array via the multi-select dropdown', async () => {
     const wrapper = mount(FeatureSchedulingFilterBar, {
       props: { filterMeta: FILTER_META, modelValue: baseFilters() }
     })
-    const selects = wrapper.findAll('select')
-    const releaseSelect = selects[0]
-    await releaseSelect.setValue('3.6 GA')
+    await wrapper.find('[aria-expanded]').trigger('click')
+    const checkbox = wrapper.findAll('input[type="checkbox"]')[0]
+    await checkbox.setValue(true)
     const emitted = wrapper.emitted('update:modelValue')
     expect(emitted).toBeTruthy()
-    expect(emitted[emitted.length - 1][0].rel).toBe('3.6 GA')
+    expect(emitted[emitted.length - 1][0].rel).toEqual(['3.6 EA1 RHOAI RELEASE'])
   })
 
   it('emits update:modelValue with the selected PM', async () => {
@@ -46,7 +46,8 @@ describe('FeatureSchedulingFilterBar', () => {
     const wrapper = mount(FeatureSchedulingFilterBar, {
       props: { filterMeta: FILTER_META, modelValue: baseFilters() }
     })
-    await wrapper.find('[aria-expanded]').trigger('click')
+    // [aria-expanded] buttons appear in DOM order: Release, Component, Team.
+    await wrapper.findAll('[aria-expanded]')[1].trigger('click')
     const checkbox = wrapper.findAll('input[type="checkbox"]')[0]
     await checkbox.setValue(true)
     const emitted = wrapper.emitted('update:modelValue')

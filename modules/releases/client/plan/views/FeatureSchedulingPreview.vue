@@ -230,7 +230,7 @@ const headers = [
             <tr v-if="idx === riskDividerIndex.afterLow"
               class="bg-green-50 dark:bg-green-900/10 border-b-2 border-green-200 dark:border-green-800">
               <td :colspan="headers.length + 1" class="px-4 py-2 text-xs font-semibold text-green-700 dark:text-green-300">
-                ✓ Committed for {{ filters.rel || 'current release' }} — Planning Freeze
+                ✓ Committed for {{ (filters.rel && filters.rel.length) ? filters.rel.join(', ') : 'current release' }} — Planning Freeze
               </td>
             </tr>
             <!-- Divider: Yellow medium-risk section (appears once, at its first row) -->

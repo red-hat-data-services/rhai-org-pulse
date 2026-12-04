@@ -74,7 +74,7 @@ export function computeWeightedFPDoR(failedItems) {
 export function filterFeatures(rows, filters) {
   const f = filters || {}
   return rows.filter(r => {
-    if (f.rel && !((esc(r['Target Versions']) || '').includes(f.rel) || (esc(r['Fix Version']) || '').includes(f.rel))) return false
+    if (f.rel && f.rel.length && !f.rel.some(rel => (esc(r['Target Versions']) || '').includes(rel) || (esc(r['Fix Version']) || '').includes(rel))) return false
     if (f.read === 'committed' && r['Confidence'] !== 'committed') return false
     if (f.read === 'not-ready') {
       const fpdor = r['FPDoR']
