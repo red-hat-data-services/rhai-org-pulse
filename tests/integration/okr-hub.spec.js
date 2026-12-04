@@ -311,7 +311,7 @@ test.describe('OKR Hub timeline @okr-hub', function () {
     await page.route('**/api/modules/releases/delivery/quality/versions', async function (route) {
       await route.fulfill({
         json: [
-          { name: 'rhoai-3.4', releaseDate: '2026-03-20', released: true, bugCount: 2 },
+          { name: 'rhoai-3.4', releaseDate: '2026-03-20', released: true, bugCount: 3 },
           { name: 'rhelai-3.4', releaseDate: '2026-03-20', released: true, bugCount: 1 },
           { name: 'RHAII-3.4', releaseDate: '2026-03-20', released: true, bugCount: 1 },
           { name: '3.6 GA RHOAI RELEASE', releaseDate: '2026-11-18', released: false, bugCount: 0 },
@@ -340,7 +340,8 @@ test.describe('OKR Hub timeline @okr-hub', function () {
       await route.fulfill({
         json: {
           labels: [0, 1],
-          datasets: [{ label: 'rhoai-3.4', data: [0, 1] }],
+          // The aggregate includes a post-release Bug contributed by RHAI.
+          datasets: [{ label: 'rhoai-3.4', data: [1, 2] }],
           statusData: {
             labels: ['Open', 'In Progress'],
             datasets: [{ label: 'rhoai-3.4', data: [1, 1] }]
