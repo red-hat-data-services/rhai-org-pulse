@@ -1321,7 +1321,12 @@ module.exports = async function registerRoutes(router, context) {
 
   // --- Quality (Post-Release Defects) routes ---
 
-  const { fetchVersions: fetchQualityVersions, fetchBugs, fetchBugCounts } = require('./quality/data-fetcher.js')
+  const {
+    fetchVersions: fetchQualityVersions,
+    fetchBugs,
+    fetchBugCounts,
+    getQualityProjects
+  } = require('./quality/data-fetcher.js')
   const { computeCumulativeBugData, computeStatusBreakdownData } = require('./quality/calculations.js')
 
   // In-memory cache for loadAllBugs() with 5-minute TTL
@@ -1411,7 +1416,7 @@ module.exports = async function registerRoutes(router, context) {
         return res.json({ labels: [], datasets: [] })
       }
 
-      const allBugs = await loadAllBugs(config.projectKeys)
+      const allBugs = await loadAllBugs(getQualityProjects(config.projectKeys))
 
       const versionSet = new Set(versions)
       let filteredBugs = allBugs.filter(bug =>
@@ -1455,7 +1460,7 @@ module.exports = async function registerRoutes(router, context) {
   router.get('/quality/components', requireAuth, requireScope('releases:read'), async function(req, res) {
     try {
       const config = await getConfig(readFromStorage)
-      const allBugs = await loadAllBugs(config.projectKeys)
+      const allBugs = await loadAllBugs(getQualityProjects(config.projectKeys))
 
       const componentCounts = {}
       for (const bug of allBugs) {
@@ -1488,7 +1493,7 @@ module.exports = async function registerRoutes(router, context) {
   router.get('/quality/priorities', requireAuth, requireScope('releases:read'), async function(req, res) {
     try {
       const config = await getConfig(readFromStorage)
-      const allBugs = await loadAllBugs(config.projectKeys)
+      const allBugs = await loadAllBugs(getQualityProjects(config.projectKeys))
 
       const priorityCounts = {}
       for (const bug of allBugs) {
@@ -1525,16 +1530,17 @@ module.exports = async function registerRoutes(router, context) {
     }
     try {
       const config = await getConfig(readFromStorage)
-      const versions = await fetchQualityVersions(config.projectKeys)
+      const qualityProjects = getQualityProjects(config.projectKeys)
+      const versions = await fetchQualityVersions(qualityProjects)
 
-      const bugCounts = await fetchBugCounts(config.projectKeys, versions)
+      const bugCounts = await fetchBugCounts(qualityProjects, versions)
       const versionsWithCounts = versions.map(v => ({
         ...v,
         bugCount: bugCounts.get(v.name) || 0
       }))
       await writeToStorage('releases/delivery/quality/versions.json', versionsWithCounts)
 
-      for (const project of config.projectKeys) {
+      for (const project of qualityProjects) {
         const bugs = await fetchBugs(project, versions)
         await writeToStorage(`releases/delivery/quality/bugs-${project}.json`, bugs)
       }
@@ -1560,6 +1566,7 @@ module.exports = async function registerRoutes(router, context) {
   router.get('/quality/debug', requireAdmin, requireScope('releases:read'), async function(req, res) {
     try {
       const config = await getConfig(readFromStorage)
+      const qualityProjects = getQualityProjects(config.projectKeys)
       const versions = await readFromStorage('releases/delivery/quality/versions.json') || []
 
       const cacheSnapshot = {
@@ -1569,10 +1576,10 @@ module.exports = async function registerRoutes(router, context) {
         cacheAge: bugsCache.timestamp ? Date.now() - bugsCache.timestamp : null
       }
 
-      const allBugs = await loadAllBugs(config.projectKeys)
+      const allBugs = await loadAllBugs(qualityProjects)
 
       const bugsByProject = {}
-      for (const project of config.projectKeys) {
+      for (const project of qualityProjects) {
         const bugs = await readFromStorage(`releases/delivery/quality/bugs-${project}.json`) || []
         bugsByProject[project] = bugs.length
       }
@@ -1604,7 +1611,7 @@ module.exports = async function registerRoutes(router, context) {
 
       res.json({
         config: {
-          projectKeys: config.projectKeys
+          projectKeys: qualityProjects
         },
         counts: {
           totalVersions: versions.length,
@@ -1713,7 +1720,7 @@ module.exports = async function registerRoutes(router, context) {
   router.post('/quality/90day-summary', requireAuth, requireScope('releases:read'), async function(req, res) {
     try {
       const config = await getConfig(readFromStorage)
-      const allBugs = await loadAllBugs(config.projectKeys)
+      const allBugs = await loadAllBugs(getQualityProjects(config.projectKeys))
       const configReleases = req.body && Array.isArray(req.body.releases) ? req.body.releases : []
       const releases = compute90DaySummary(configReleases, allBugs)
       res.json({ releases: releases })

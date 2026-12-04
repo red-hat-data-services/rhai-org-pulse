@@ -1,5 +1,11 @@
 const jira = require('../../../../../shared/server/jira');
 
+const REQUIRED_QUALITY_PROJECTS = ['RHAI'];
+
+function getQualityProjects(configuredProjects = []) {
+  return [...new Set([...configuredProjects, ...REQUIRED_QUALITY_PROJECTS])];
+}
+
 async function fetchVersions(projects, { jiraFetch } = {}) {
   const request = jiraFetch || jira.jiraRequest;
   const versions = [];
@@ -149,5 +155,5 @@ async function fetchBugCounts(projects, versions, { jiraFetchAll } = {}) {
   return counts;
 }
 
-module.exports = { fetchVersions, fetchBugs, fetchBugCounts };
+module.exports = { fetchVersions, fetchBugs, fetchBugCounts, getQualityProjects };
 

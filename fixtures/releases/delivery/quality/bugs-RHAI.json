@@ -1,0 +1,13 @@
+[
+  {
+    "key": "RHAI-110234",
+    "summary": "Model cache becomes unavailable after release upgrade",
+    "priority": "Major",
+    "status": "Open",
+    "affectedVersions": ["rhoai-3.3"],
+    "components": ["Model Serving"],
+    "created": "2026-03-30T12:15:00.000Z",
+    "resolved": null,
+    "releaseDate": "2026-03-15"
+  }
+]

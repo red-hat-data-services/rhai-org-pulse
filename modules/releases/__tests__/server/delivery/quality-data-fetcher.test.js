@@ -1,5 +1,20 @@
 import { describe, it, expect, vi } from 'vitest'
-import { fetchVersions, fetchBugs, fetchBugCounts } from '../../../server/delivery/quality/data-fetcher.js'
+import {
+  fetchVersions,
+  fetchBugs,
+  fetchBugCounts,
+  getQualityProjects
+} from '../../../server/delivery/quality/data-fetcher.js'
+
+describe('getQualityProjects', () => {
+  it('adds RHAI to the configured Post-Release Defects project cohort', () => {
+    expect(getQualityProjects(['AIPCC', 'RHOAIENG'])).toEqual(['AIPCC', 'RHOAIENG', 'RHAI'])
+  })
+
+  it('does not duplicate RHAI when it is already configured', () => {
+    expect(getQualityProjects(['RHAI', 'RHOAIENG', 'RHAI'])).toEqual(['RHAI', 'RHOAIENG'])
+  })
+})
 
 describe('fetchVersions', () => {
   it('fetches and deduplicates versions from multiple projects', async () => {

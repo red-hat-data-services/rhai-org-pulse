@@ -1927,7 +1927,7 @@ leaving genuinely unanswered comments as `Unknown`.
 
 ## Releases — Quality Versions (`data/releases/delivery/quality/versions.json`)
 
-All fix versions with release dates from tracked projects (RHOAIENG, AIPCC, RHAIENG, INFERENG).
+All fix versions with release dates from tracked projects (RHOAIENG, AIPCC, RHAIENG, INFERENG, RHAI).
 
 ```json
 [
@@ -1951,6 +1951,8 @@ All fix versions with release dates from tracked projects (RHOAIENG, AIPCC, RHAI
 ## Releases — Quality Bugs (`data/releases/delivery/quality/bugs-{PROJECT}.json`)
 
 Jira bugs with affected versions, per project. Only bugs created >= version release date (post-release discovery).
+The Post-Release Defects quality cohort always includes `RHAI` in addition to
+the Jira projects configured for Releases delivery analysis.
 
 ```json
 [
@@ -1981,6 +1983,7 @@ Jira bugs with affected versions, per project. Only bugs created >= version rele
 
 **Files:**
 - `bugs-RHOAIENG.json`
+- `bugs-RHAI.json`
 - `bugs-AIPCC.json`
 - `bugs-RHAIENG.json`
 - `bugs-INFERENG.json`
