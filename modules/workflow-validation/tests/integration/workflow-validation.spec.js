@@ -106,7 +106,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(summary.getByRole('img', { name: '105 passed, 8 failed, 3 skipped tasks' })).toBeVisible()
     await expect(summary.getByTestId('summary-workflow-missing').locator('dd')).toHaveText('8')
     await expect(page.getByTestId('run-workflows-missing')).toHaveText('8 without a result')
-    const workflowCell = page.getByRole('row', { name: 'Open run example-release-gate' }).getByRole('cell').nth(5)
+    const workflowCell = page.getByRole('row', { name: 'Open run example-release-gate' }).getByRole('cell').nth(6)
     await expect(workflowCell.locator('span').first()).toHaveText('22 / 30')
     await expect(summary.getByText('82% passed')).toBeVisible()
     await expect(summary.getByText('91% passed')).toBeVisible()
@@ -141,8 +141,8 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(page.getByRole('table').locator('tbody tr')).toHaveCount(3)
     await page.getByRole('button', { name: 'Contains bugs only', exact: true }).click()
     await expect(page.getByRole('table').locator('tbody tr')).toHaveCount(2)
-    await expect(page.getByRole('row', { name: 'Open run batch-verified', exact: true }).getByRole('cell').nth(10)).toHaveText('1')
-    await expect(page.getByRole('row', { name: 'Open run batch-mixed', exact: true }).getByRole('cell').nth(10)).toHaveText('—')
+    await expect(page.getByRole('row', { name: 'Open run batch-verified', exact: true }).getByRole('cell').nth(11)).toHaveText('1')
+    await expect(page.getByRole('row', { name: 'Open run batch-mixed', exact: true }).getByRole('cell').nth(11)).toHaveText('—')
     await expect(page.getByRole('row', { name: 'Open run batch-unresolved', exact: true })).toHaveCount(0)
     await expect(page.getByText('Some bug counts are unavailable. This filter shows only verified matches.', { exact: true })).toBeVisible()
     await expect(page.getByTestId('summary-suiteRuns').locator('dd').first()).toHaveText('2')
@@ -155,7 +155,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await page.goto('/#/workflow-validation/recent-runs?recentVersion=3.7.0-ea.1')
     await page.getByRole('button', { name: 'Contains bugs only', exact: true }).click()
     await expect(page.getByRole('table').locator('tbody tr')).toHaveCount(1)
-    await expect(page.getByRole('table').locator('tbody tr').getByRole('cell').nth(10)).toHaveText('—')
+    await expect(page.getByRole('table').locator('tbody tr').getByRole('cell').nth(11)).toHaveText('—')
     await expect(page.getByText('Some bug counts are unavailable. This filter shows only verified matches.', { exact: true })).toBeVisible()
     await expect(page.getByTestId('summary-bugs').locator('dd').first()).toHaveText('—')
   })
@@ -350,7 +350,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     const panel = page.getByRole('region', { name: 'Version summary', exact: true })
     const suites = page.getByRole('table', { name: 'Recent Workflow Validation runs. Select a run to open its details.', exact: true })
     await expect(suites.getByRole('columnheader')).toHaveText([
-      /Test suite/, /Version/, /RHOAI build \(UTC\)/, /Executed at \(UTC\)/, 'Issues found',
+      /Test suite/, /Version/, /RHOAI build \(UTC\)/, /Executed at \(UTC\)/, /Status/, 'Issues found',
       'Workflows', 'Tasks', 'Passed', 'Failed', 'Skipped', 'Bugs'
     ])
     await expect(page.getByRole('form', { name: 'Run filters', exact: true })).toBeVisible()
@@ -375,7 +375,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(originalCells.nth(1)).toHaveText('3.6.0')
     await expect(originalCells.nth(2).locator('time')).toHaveAttribute('datetime', '2026-11-10T10:47:11.000Z')
     await expect(originalCells.nth(3).locator('time')).toHaveAttribute('datetime', '2026-11-18T12:00:00.000Z')
-    await expect(originalCells.nth(4).getByRole('link')).toHaveAttribute('target', '_blank')
+    await expect(originalCells.nth(5).getByRole('link')).toHaveAttribute('target', '_blank')
     await selectRecentVersions(page, ['3.7.0-ea.1'])
     await expect(panel.getByTestId('summary-workflows').locator('dd').first()).toHaveText('38')
     await expect(panel.getByTestId('summary-tasks').locator('dd').first()).toHaveText('192')
@@ -388,13 +388,19 @@ test.describe('Workflow Validation module @workflow-validation', () => {
 
   test('fits all run columns with balanced widths on desktop screens', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 1000 })
-    await mockRecentData(page, summaryRows)
+    const stale = new Date(Date.now() - 180_000).toISOString()
+    await mockRecentData(page, summaryRows.map(row => row.invocationId === 'sample-aramco-001'
+      ? { ...row, runStatus: { state: 'running', startedAt: stale, updatedAt: stale } } : row))
     await page.goto('/#/workflow-validation/recent-runs?recentVersion=3.6.0')
     const table = page.getByRole('table')
-    await expect(table.getByRole('columnheader')).toHaveCount(11)
+    await expect(table.getByRole('columnheader')).toHaveCount(12)
+    const badge = table.getByText('Status unknown', { exact: true })
+    await expect(badge).toBeVisible()
     for (const width of [1440, 1728, 1920]) {
       await page.setViewportSize({ width, height: 1000 })
       await expect.poll(() => table.evaluate(element => element.parentElement.scrollWidth <= element.parentElement.clientWidth + 1)).toBe(true)
+      await expect.poll(() => badge.evaluate(element =>
+        element.getBoundingClientRect().right <= element.parentElement.getBoundingClientRect().right)).toBe(true)
       const widths = await table.evaluate(element => ({
         table: element.getBoundingClientRect().width,
         columns: Array.from(element.querySelectorAll('thead th'), cell => cell.getBoundingClientRect().width)
@@ -403,7 +409,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
       expect(widths.columns[0] / widths.table).toBeLessThan(0.25)
       expect(Math.abs(widths.columns[2] - widths.columns[3])).toBeLessThanOrEqual(1)
     }
-    await expect(table.getByRole('row', { name: 'Open run sample-aramco-001', exact: true }).getByRole('cell')).toHaveCount(11)
+    await expect(table.getByRole('row', { name: 'Open run sample-aramco-001', exact: true }).getByRole('cell')).toHaveCount(12)
   })
 
   test('shows expected versus ran for suite runs, keeps ad hoc runs, and lists the missing workflows', async ({ page }) => {
@@ -418,11 +424,11 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(table.locator('tbody tr')).toHaveCount(3)
     const announced = table.getByRole('row', { name: 'Open run synthetic-suite-run', exact: true })
     await expect(announced.getByTestId('run-kind')).toHaveText('Suite run')
-    await expect(announced.getByRole('cell').nth(5).locator('span').first()).toHaveText('2 / 3')
+    await expect(announced.getByRole('cell').nth(6).locator('span').first()).toHaveText('2 / 3')
     await expect(announced.getByTestId('run-workflows-missing')).toHaveText('1 without a result')
-    await expect(announced.getByRole('cell').nth(5)).toHaveAttribute('title', 'No result recorded for Fraud Detection Workflow Validation Spec')
+    await expect(announced.getByRole('cell').nth(6)).toHaveAttribute('title', 'No result recorded for Fraud Detection Workflow Validation Spec')
     const withoutIds = table.getByRole('row', { name: 'Open run synthetic-suite-run-without-ids', exact: true })
-    await expect(withoutIds.getByRole('cell').nth(5).locator('span').first()).toHaveText('— / 3')
+    await expect(withoutIds.getByRole('cell').nth(6).locator('span').first()).toHaveText('— / 3')
     await expect(withoutIds.getByTestId('run-workflows-missing')).toHaveText('Coverage unavailable')
     await expect(page.getByTestId('summary-workflow-missing').locator('dd')).toHaveText([
       '1 confirmed', 'Suite coverage is unavailable for 1 run.'
@@ -430,8 +436,8 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     // An ad hoc run stays in the list with all its counts.
     const adHoc = table.getByRole('row', { name: 'Open run synthetic-ad-hoc-run', exact: true })
     await expect(adHoc.getByTestId('run-kind')).toHaveText('Ad hoc')
-    await expect(adHoc.getByRole('cell').nth(5)).toHaveText('1')
-    await expect(adHoc.getByRole('cell').nth(6)).toHaveText('4')
+    await expect(adHoc.getByRole('cell').nth(6)).toHaveText('1')
+    await expect(adHoc.getByRole('cell').nth(7)).toHaveText('4')
 
     const toggle = page.getByRole('button', { name: 'Suite runs only', exact: true })
     await toggle.click()
@@ -817,7 +823,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await table.getByRole('button', { name: 'Sort execution time', exact: true }).click()
     await expect(table.locator('tbody tr').first()).toContainText('run-00')
     await expect(page.getByRole('combobox', { name: 'Sort runs' })).toHaveCount(0)
-    await expect(table.locator('thead button')).toHaveCount(4)
+    await expect(table.locator('thead button')).toHaveCount(5)
     await expect(table.locator('thead select')).toHaveCount(0)
     await expect(page.getByText('All versions · All suites · All run IDs · All time', { exact: false })).toHaveCount(0)
     await page.reload()
@@ -963,7 +969,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     })
     await page.goto('/#/workflow-validation/recent-runs?version=old&testSuite=old&invocationId=old')
     await expect(page.getByRole('heading', { name: 'Recent Runs', exact: true })).toBeVisible()
-    await expect(page.getByRole('columnheader')).toHaveCount(11)
+    await expect(page.getByRole('columnheader')).toHaveCount(12)
     await expect(page.getByRole('columnheader', { name: 'RHOAI build (UTC)', exact: true })).toBeVisible()
     await expect(page.getByRole('table').locator('tbody tr')).toHaveCount(1)
     await expect(page.getByText('Design preview', { exact: false })).toHaveCount(0)
@@ -1151,9 +1157,10 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(detail.locator('..').getByText('FAIL', { exact: true })).toBeVisible()
   })
 
-  test('opens a suite with zero execution records and retains the Recent Runs search', async ({ page }) => {
+  test('opens an active suite with zero execution records and refreshes its status', async ({ page }) => {
     const suite = 'release_gate', invocationId = 'suite-zero-records'
     const run = { suite, invocationId, suiteRun: true, hasExecutions: false, timestamp: null, rhoaiVersion: null,
+      runStatus: { state: 'running', startedAt: '2026-11-26T12:00:00Z', updatedAt: new Date().toISOString() },
       announcedAt: '2026-11-26T12:00:00Z', workflowsExpected: 2, workflowsRan: 0,
       workflowsMissing: ['workflow-a', 'workflow-b'].map(workflowId => ({ workflowId })),
       workflows: 0, tasks: 0, passed: 0, failed: 0, skipped: 0,
@@ -1168,13 +1175,35 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(coverage.getByTestId('summary-workflow-missing').locator('dd')).toHaveText('2')
     const row = page.getByRole('row', { name: `Open run ${invocationId}`, exact: true })
     await expect(row).toContainText('No execution recorded')
+    await expect(page.getByRole('columnheader', { name: 'Status', exact: true })).toBeVisible()
+    await expect(row.getByTestId('run-status-cell')).toHaveText('Running')
     await row.press('Enter')
     await expect(coverage).toContainText('0 of 2 planned workflows recorded')
+    await expect(page.getByTestId('run-status')).toHaveText('Running')
     await expect(page.getByText('No results were recorded for this run.', { exact: true })).toBeVisible()
     await expect(page.getByRole('list', { name: 'Workflows with no result recorded' }).getByRole('listitem')).toHaveCount(2)
+    run.runStatus.state = 'finished'
+    await page.getByRole('main').getByRole('button', { name: 'Refresh', exact: true }).click()
+    await expect(page.getByTestId('run-status')).toHaveText('Completed')
+    await expect(coverage).toContainText('0 of 2 planned workflows recorded')
     await page.getByRole('link', { name: 'Recent Runs', exact: true }).click()
     await expect(page.getByRole('searchbox', { name: 'Run ID', exact: true })).toHaveValue(invocationId)
     await expect(row).toBeVisible()
+  })
+
+  test('clears the previous status when another exact run cannot load', async ({ page }) => {
+    const suite = 'release_gate'
+    const route = `/#/workflow-validation/overview?exactRun=1&testSuite=${suite}&invocationId=`
+    await page.route(`**/api/modules/workflow-validation/test-suites/${suite}/available`, request =>
+      request.fulfill({ json: { suite, invocationId: 'available', hasExecutions: false, tests: [],
+        runStatus: { state: 'finished' } } }))
+    await page.route(`**/api/modules/workflow-validation/test-suites/${suite}/missing`, request =>
+      request.fulfill({ status: 404, json: { error: 'Test run not found' } }))
+    await page.goto(route + 'available')
+    await expect(page.getByTestId('run-status')).toHaveText('Completed')
+    await page.evaluate(hash => { window.location.hash = hash }, (route + 'missing').slice(1))
+    await expect(page.getByRole('heading', { name: 'Unable to load the selected run' })).toBeVisible()
+    await expect(page.getByTestId('run-status')).toHaveCount(0)
   })
 
   test('Refresh bypasses the metadata cache and retains the current page', async ({ page }) => {
@@ -1201,7 +1230,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     }))
     await page.goto('/#/workflow-validation/recent-runs')
     await expect(page.getByRole('table').locator('tbody tr')).toHaveCount(2)
-    await expect(page.getByRole('columnheader')).toHaveCount(11)
+    await expect(page.getByRole('columnheader')).toHaveCount(12)
     await expect(page.getByRole('columnheader', { name: 'RHOAI build (UTC)', exact: true })).toBeVisible()
     const buildCell = page.getByRole('row', { name: 'Open run original-run' }).getByRole('cell').nth(2)
     await expect(buildCell.getByText('unavailable', { exact: true })).toBeVisible()
@@ -1220,7 +1249,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     const tools = await mockRecentData(page, rows)
     await page.goto('/#/workflow-validation/recent-runs')
     const table = page.getByRole('table'), pages = page.getByRole('navigation', { name: 'Recent run pages' })
-    await expect(table.getByRole('columnheader')).toHaveText(['Test suite↕', 'Version↕', 'RHOAI build (UTC)↕', 'Executed at (UTC)↓', 'Issues found', 'Workflows', 'Tasks', 'Passed', 'Failed', 'Skipped', 'Bugs'])
+    await expect(table.getByRole('columnheader')).toHaveText(['Test suite↕', 'Version↕', 'RHOAI build (UTC)↕', 'Executed at (UTC)↓', 'Status↕', 'Issues found', 'Workflows', 'Tasks', 'Passed', 'Failed', 'Skipped', 'Bugs'])
     const cell = table.locator('tbody tr').first().locator('td').nth(2)
     await expect(cell.locator('time')).toHaveText('2 Nov 2026, 22:00:00')
     await expect(cell.locator('br')).toHaveCount(0)

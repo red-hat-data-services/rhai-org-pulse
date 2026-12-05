@@ -199,12 +199,40 @@ describe('Recent Runs multi-version and column sorting', () => {
       expect(pageRecentRuns(sample, request({ ...query, cursor: pages[index].previousCursor })).rows).toEqual(pages[index - 1].rows)
   })
 
+  it('sorts by run status, keeps missing status last, and rejects a changed status cursor', () => {
+    const updatedAt = new Date().toISOString()
+    const sample = [null, 'finished', 'running', 'waiting'].map((state, index) => ({ ...rows[index],
+      ...(state ? { runStatus: { state, updatedAt } } : {}) }))
+    const query = { pageSize: '2', sortField: 'status', sortDir: 'asc' }
+    const first = pageRecentRuns(sample, request(query))
+    expect(first.rows.map(row => row.runStatus?.state)).toEqual(['waiting', 'running'])
+    const next = request({ ...query, cursor: first.nextCursor })
+    expect(pageRecentRuns(sample, next).rows.map(row => row.runStatus?.state)).toEqual(['finished', undefined])
+    expect(pageRecentRuns(sample, request({ ...query, sortDir: 'desc' })).rows.map(row => row.runStatus?.state)).toEqual(['finished', 'running'])
+    sample[3].runStatus.state = 'running'
+    expect(() => pageRecentRuns(sample, next)).toThrow(/Run statuses changed/)
+  })
+
   it('keeps cursor scope stable when unknown labels differ only in case or numeric spelling', () => {
     const sample = ['Custom', 'custom', 'build2', 'build02'].map((rhoaiVersion, index) => ({ ...rows[index], rhoaiVersion }))
     const versions = sample.map(row => row.rhoaiVersion)
     const query = { pageSize: '1', versions }
     const first = pageRecentRuns(sample, request(query))
     expect(pageRecentRuns(sample, request({ ...query, versions: [...versions].reverse(), cursor: first.nextCursor })).start).toBe(2)
+  })
+
+  it('keeps a status cursor valid when only filtered-out runs change status', () => {
+    const updatedAt = new Date().toISOString()
+    const sample = Array.from({ length: 4 }, (_, index) => ({
+      suite: index === 2 ? 'other_suite' : 'release_gate', invocationId: `run-${index}`,
+      hasBugs: index !== 3, _bugKeys: [], runStatus: { state: 'waiting', updatedAt }
+    }))
+    const query = { pageSize: '1', suite: 'release_gate', bugsOnly: 'true', sortField: 'status' }
+    const first = pageRecentRuns(sample, request(query))
+    const next = request({ ...query, cursor: first.nextCursor })
+    sample[2].runStatus.state = 'running'
+    sample[3].runStatus.state = 'running'
+    expect(pageRecentRuns(sample, next).rows.map(row => row.invocationId)).toEqual(['run-1'])
   })
 
   it('uses release order for versions and visible suite names for alphabetic sorting', () => {
