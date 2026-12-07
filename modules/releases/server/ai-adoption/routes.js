@@ -11,7 +11,7 @@
 const { fetchAiAdoptionData, RELEASE_GROUPS } = require('./pipeline');
 
 const STORAGE_KEY = 'releases/ai-adoption/latest.json';
-const RELEASE_CONFIG_VERSION = 2;
+const RELEASE_CONFIG_VERSION = 3;
 
 function hasCurrentReleaseConfig(cached) {
   if (!cached || cached.releaseConfigVersion !== RELEASE_CONFIG_VERSION) return false;
@@ -70,7 +70,7 @@ function applyFilters(cached, { releaseGroup, component }) {
  *         name: releaseGroup
  *         schema:
  *           type: string
- *           enum: ['3.4 GA', '3.5 EA1', '3.5 EA2', '3.5 GA', '3.6 EA1', '3.6 EA2', '3.6 GA']
+ *           enum: ['3.4 GA', '3.5 EA1', '3.5 EA2', '3.5 GA', '3.6 EA1', '3.6 EA2', '3.6 GA', '3.7 EA1', '3.7 GA']
  *         description: Filter to a single release group (omit for all)
  *       - in: query
  *         name: component

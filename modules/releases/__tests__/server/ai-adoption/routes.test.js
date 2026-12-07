@@ -47,9 +47,17 @@ function register({ cached, jira }) {
 
 function currentCache() {
   return {
-    releaseConfigVersion: 2,
+    releaseConfigVersion: 3,
     fetchedAt: '2026-09-22T12:00:00.000Z',
     releaseGroups: RELEASE_GROUPS.map(group => ({ releaseGroup: group.name }))
+  };
+}
+
+function previousCache() {
+  return {
+    releaseConfigVersion: 2,
+    fetchedAt: '2026-09-22T12:00:00.000Z',
+    releaseGroups: RELEASE_GROUPS.slice(0, -2).map(group => ({ releaseGroup: group.name }))
   };
 }
 
@@ -58,11 +66,8 @@ afterEach(() => {
 });
 
 describe('AI adoption cache compatibility', () => {
-  it('refreshes and persists data when the cache predates the 3.6 release groups', async () => {
-    const cached = {
-      fetchedAt: '2026-08-14T02:08:16.425Z',
-      releaseGroups: [{ releaseGroup: '3.4 GA' }, { releaseGroup: '3.5 GA' }]
-    };
+  it('refreshes and persists data when the cache predates the 3.7 release groups', async () => {
+    const cached = previousCache();
     const jira = { fetchAllJqlResults: vi.fn(async () => []) };
     const { storage, getHandler } = register({ cached, jira });
     const res = makeRes();
@@ -76,7 +81,7 @@ describe('AI adoption cache compatibility', () => {
     expect(storage.writeToStorage).toHaveBeenCalledWith(
       STORAGE_KEY,
       expect.objectContaining({
-        releaseConfigVersion: 2,
+        releaseConfigVersion: 3,
         releaseGroups: expect.any(Array)
       })
     );
@@ -84,10 +89,7 @@ describe('AI adoption cache compatibility', () => {
 
   it('serves the previous cache when the compatibility refresh cannot reach Jira', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const cached = {
-      fetchedAt: '2026-08-14T02:08:16.425Z',
-      releaseGroups: [{ releaseGroup: '3.4 GA' }, { releaseGroup: '3.5 GA' }]
-    };
+    const cached = previousCache();
     const jira = {
       fetchAllJqlResults: vi.fn(async () => { throw new Error('Jira unavailable'); })
     };
