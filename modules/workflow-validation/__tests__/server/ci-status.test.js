@@ -1,0 +1,66 @@
+import { describe, expect, it, vi } from 'vitest'
+
+const { ciJobReference, createCiStatusLookup } = require('../../server/ci-status')
+
+const url = 'https://gitlab.cee.redhat.com/workflow-validation/rhoai-customer-workflows/-/jobs/200'
+const announcement = { ci_job_id: '200', ci_pipeline_id: '100', ci_job_url: url }
+const job = ciJobReference(announcement)
+const signal = new AbortController().signal
+
+describe('GitLab job status', () => {
+  it('uses only job references for the configured GitLab project', () => {
+    expect(job).toEqual({ id: '200', pipelineId: '100', url })
+    expect(ciJobReference({ ...announcement, ci_job_url: url.replace('rhoai-customer-workflows', 'other-project') })).toBeNull()
+    expect(ciJobReference({ ...announcement, ci_job_url: url.replace('/200', '/201') })).toBeNull()
+  })
+
+  it('shows the first failed result directly and bypasses the cache on refresh', async () => {
+    const payload = { id: 200, status: 'failed', pipeline: { id: 100, project_id: 387270 } }
+    const fetch = vi.fn().mockImplementation(() => Promise.resolve(Response.json(payload)))
+    const lookup = createCiStatusLookup(() => 'test-secret', fetch)
+
+    await expect(lookup(job, { signal })).resolves.toEqual({ state: 'failed', url })
+    await lookup(job, { signal })
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(fetch.mock.calls[0][0]).toBe('https://gitlab.cee.redhat.com/api/v4/projects/387270/jobs/200')
+    expect(fetch.mock.calls[0][1]).toMatchObject({ redirect: 'error' })
+    await lookup(job, { signal, refresh: true })
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows Unknown for an unavailable response or a job from a different pipeline', async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 403 }))
+      .mockResolvedValueOnce(Response.json({ id: 200, status: 'failed', pipeline: { id: 101, project_id: 387270 } }))
+    const lookup = createCiStatusLookup(() => 'test-secret', fetch)
+
+    await expect(lookup(job, { signal })).resolves.toEqual({ state: 'unknown', url })
+    await expect(lookup(job, { signal })).resolves.toEqual({ state: 'unknown', url })
+  })
+
+  it('shows Unknown when GitLab is unreachable and reports success after it recovers', async () => {
+    const fetch = vi.fn()
+      .mockRejectedValueOnce(new TypeError('fetch failed'))
+      .mockResolvedValueOnce(Response.json({ id: 200, status: 'success', pipeline: { id: 100, project_id: 387270 } }))
+    const lookup = createCiStatusLookup(() => 'test-secret', fetch)
+
+    await expect(lookup(job, { signal })).resolves.toEqual({ state: 'unknown', url })
+    await expect(lookup(job, { signal })).resolves.toEqual({ state: 'success', url })
+  })
+
+  it('keeps the newer status when a slow lookup finishes after a refresh', async () => {
+    const slow = Promise.withResolvers()
+    const pipeline = { id: 100, project_id: 387270 }
+    const fetch = vi.fn()
+      .mockReturnValueOnce(slow.promise)
+      .mockResolvedValueOnce(Response.json({ id: 200, status: 'success', pipeline }))
+    const lookup = createCiStatusLookup(() => 'test-secret', fetch)
+
+    const initial = lookup(job, { signal })
+    await expect(lookup(job, { signal, refresh: true })).resolves.toEqual({ state: 'success', url })
+    slow.resolve(Response.json({ id: 200, status: 'running', pipeline }))
+    await expect(initial).resolves.toEqual({ state: 'success', url })
+    await expect(lookup(job, { signal })).resolves.toEqual({ state: 'success', url })
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+})

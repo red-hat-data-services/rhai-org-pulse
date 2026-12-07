@@ -1,0 +1,62 @@
+const { fetch: gitlabFetch } = require('undici');
+
+const JOB_URL = 'https://gitlab.cee.redhat.com/workflow-validation/rhoai-customer-workflows/-/jobs/';
+const PROJECT_ID = 387270;
+const JOB_API = `https://gitlab.cee.redhat.com/api/v4/projects/${PROJECT_ID}/jobs/`;
+const JOB_ID = /^[1-9]\d{0,15}$/;
+const STATES = new Set(['running', 'success', 'failed', 'canceled']);
+const CACHE_MS = 10_000;
+const CACHE_LIMIT = 200;
+
+function ciJobReference(announcement) {
+  const id = announcement?.ci_job_id;
+  const pipelineId = announcement?.ci_pipeline_id;
+  if (typeof id !== 'string' || !JOB_ID.test(id) || typeof pipelineId !== 'string' || !JOB_ID.test(pipelineId)) return null;
+  const url = `${JOB_URL}${id}`;
+  return announcement.ci_job_url === url ? { id, pipelineId, url } : null;
+}
+
+function createCiStatusLookup(getToken, fetchImpl = gitlabFetch) {
+  const cache = new Map();
+  const latestRequests = new Map();
+
+  return async function lookup(job, { refresh, signal }) {
+    const fallback = { state: 'unknown', url: job.url };
+    const token = getToken();
+    if (!token || signal.aborted) return fallback;
+
+    const key = `${job.pipelineId}/${job.id}`;
+    const cached = cache.get(key);
+    if (!refresh && cached?.expiresAt > Date.now()) return cached.status;
+
+    const request = Symbol();
+    latestRequests.set(key, request);
+    try {
+      const response = await fetchImpl(`${JOB_API}${job.id}`, {
+        headers: { 'PRIVATE-TOKEN': token, Accept: 'application/json' },
+        redirect: 'error',
+        signal: AbortSignal.any([signal, AbortSignal.timeout(2_000)])
+      });
+      if (!response.ok) {
+        await response.body?.cancel();
+        return fallback;
+      }
+      const result = await response.json();
+      if (String(result.id) !== job.id || String(result.pipeline?.id) !== job.pipelineId
+          || result.pipeline?.project_id !== PROJECT_ID || !STATES.has(result.status)) return fallback;
+
+      const status = { state: result.status, url: job.url };
+      if (latestRequests.get(key) !== request) return cache.get(key)?.status ?? status;
+      cache.delete(key);
+      cache.set(key, { status, expiresAt: Date.now() + CACHE_MS });
+      if (cache.size > CACHE_LIMIT) cache.delete(cache.keys().next().value);
+      return status;
+    } catch {
+      return fallback;
+    } finally {
+      if (latestRequests.get(key) === request) latestRequests.delete(key);
+    }
+  };
+}
+
+module.exports = { ciJobReference, createCiStatusLookup };

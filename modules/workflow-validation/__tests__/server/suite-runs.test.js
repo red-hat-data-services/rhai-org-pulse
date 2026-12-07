@@ -47,9 +47,9 @@ describe('Suite runs: marking announced runs', () => {
     const rows = [row('announced'), row('same-label-no-announcement'), row('announced', 'other_suite')]
     expect(await markSuiteRuns(rows, search)).toEqual([
       { ...rows[0], suiteRun: true }, { ...rows[1], suiteRun: false }, { ...rows[2], suiteRun: false }])
-    // The scan reads identities and announcement times.
+    // The scan reads identities, announcement times, and GitLab job references.
     expect(requests).toHaveLength(1)
-    expect(requests[0].body._source).toEqual(['telemetry_suite', 'invocation_id', 'announced_at'])
+    expect(requests[0].body._source).toEqual(['telemetry_suite', 'invocation_id', 'announced_at', 'ci_job_id', 'ci_job_url', 'ci_pipeline_id'])
   })
 
   it('treats a missing announcement index as no suite runs', async () => {

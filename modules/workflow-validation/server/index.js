@@ -22,7 +22,8 @@ const { createBugTickets } = require('./bug-tickets');
 const { FBC_RUN_KEY, fbcRunKey, exactKeyword, normalizeImageTimestamp, readFbcFragment } = require('./fbc-image');
 const { taskAggregations, workflowVerdictAggregation, recoverSkipped, groupCounts, emptyExecutionCounts } = require('./run-summary');
 const { readOpenPriorityBugs } = require('./open-priority-bugs');
-const { markSuiteRuns, addCoverage, suiteRunDetail } = require('./suite-runs');
+const { markSuiteRuns, addCoverage, suiteRunDetail, readCiJobReferences } = require('./suite-runs');
+const { createCiStatusLookup } = require('./ci-status');
 const recentRunTools = import('../lib/versions.js').then(rules => require('./recent-runs')(rules));
 
 /** Wrap an async handler so OpenSearch connectivity errors become clean HTTP responses. */
@@ -258,6 +259,7 @@ async function addImageMetadata(rows, search, { invocationField, fbcExecutionFie
 /** Mount read-only routes and a short-lived metadata cache for this connection. */
 module.exports = function registerRoutes(router, context) {
   const { requireAuth, requireAdmin } = context;
+  const lookupCiStatus = createCiStatusLookup(() => context.secrets?.WORKFLOW_VALIDATION_GITLAB_TOKEN);
   const { readFromStorage, writeToStorage } = context.storage || {};
   let cachedClient;
   let cachedSignature;
@@ -815,6 +817,65 @@ module.exports = function registerRoutes(router, context) {
         productBugs: findings.filter((finding) => finding.run_id === row.invocationId)
       }))
     });
+  }));
+
+  /**
+   * @openapi
+   * /api/modules/workflow-validation/ci-status:
+   *   post:
+   *     summary: Read live GitLab job status for up to ten announced runs
+   *     tags: [Workflow Validation]
+   *     requestBody:
+   *       required: true
+   *       content:
+   *         application/json:
+   *           schema:
+   *             type: object
+   *             required: [runs]
+   *             properties:
+   *               refresh: { type: boolean }
+   *               runs:
+   *                 type: array
+   *                 minItems: 1
+   *                 maxItems: 10
+   *                 items:
+   *                   type: object
+   *                   required: [suite, invocationId]
+   *                   properties:
+   *                     suite: { type: string, maxLength: 256 }
+   *                     invocationId: { type: string, maxLength: 256 }
+   *     responses:
+   *       200: { description: "A statuses array in request order. Each entry contains state and, when known, a GitLab job URL." }
+   *       400: { description: Invalid run identifiers }
+   */
+  router.post('/ci-status', requireAuth, safe(async function (req, res) {
+    const { runs, refresh = false } = req.body || {};
+    const validKey = value => typeof value === 'string' && value.trim().length > 0 && value.length <= 256;
+    if (!Array.isArray(runs) || !runs.length || runs.length > 10 || typeof refresh !== 'boolean'
+        || runs.some(run => !validKey(run?.suite) || !validKey(run?.invocationId))) {
+      return res.status(400).json({ error: 'Supply between one and ten suite and invocation pairs' });
+    }
+
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    res.once('close', abort);
+    try {
+      const { client } = await getRuntimeClient();
+      const { signal } = controller;
+      const jobs = await readCiJobReferences(runs, (index, body) => client.search(index, body), () => signal.aborted);
+      if (signal.aborted) return;
+
+      const requests = new Map();
+      const statuses = await Promise.all(jobs.map(job => {
+        if (!job) return { state: 'unknown' };
+        const key = `${job.pipelineId}/${job.id}`;
+        if (!requests.has(key)) requests.set(key, lookupCiStatus(job, { refresh, signal }));
+        return requests.get(key);
+      }));
+      if (!signal.aborted) res.json({ statuses });
+    } finally {
+      res.off('close', abort);
+    }
   }));
 
   /**

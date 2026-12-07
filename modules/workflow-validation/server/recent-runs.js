@@ -170,6 +170,7 @@ module.exports = function createRecentRuns({ parseVersion, normalizeVersion, nor
         ...(request.includeSummary ? { hasBugs: row.hasBugs ?? (row.bugs == null ? null : row.bugs > 0) } : {}),
         // Absent when announcements could not be read: unknown is neither a suite run nor ad hoc.
         ...(typeof row.suiteRun === 'boolean' ? { suiteRun: row.suiteRun } : {}),
+        ...(row.ciStatusAvailable ? { ciStatusAvailable: true } : {}),
         ...(row.suiteRun === true ? Object.fromEntries(['suiteName', 'workflowsExpected', 'workflowsRan', 'workflowsMissing'].map(key => [key, row[key] ?? null])) : {}),
         ...(row.bugTickets ? { bugTickets: row.bugTickets } : {}) };
     }),

@@ -1,6 +1,9 @@
 /** Compare what a suite run was announced to run with the workflows that ran. */
 const { RUNS_INDEX, SUITE_RUNS_INDEX, readAll } = require('./opensearch');
+const { ciJobReference } = require('./ci-status');
 const runKey = (suite, invocation) => JSON.stringify([suite, invocation]);
+const ciFields = ['ci_job_id', 'ci_job_url', 'ci_pipeline_id'];
+const ciAvailability = job => job ? { ciStatusAvailable: true } : {};
 const isText = value => typeof value === 'string' && value.length > 0;
 const NO_COVERAGE = { suiteName: null, workflowsExpected: null, workflowsRan: null, workflowsMissing: null };
 const timestamp = value => isText(value) && Number.isFinite(Date.parse(value)) ? value : null;
@@ -9,27 +12,39 @@ const runPairs = runs => ({ bool: { should: runs.map(run => ({ bool: { filter: [
 ] } })), minimum_should_match: 1 } });
 
 /** Read the newest announcement time for each run. An absent index means none exist. */
-async function readAnnouncedRuns(search, isClosed) {
+async function readAnnouncedRuns(search, isClosed, runs) {
   let docs;
   try {
     docs = await readAll(search, SUITE_RUNS_INDEX, {
-      sort: [{ announced_at: 'asc' }, { suite_run_id: 'asc' }], _source: ['telemetry_suite', 'invocation_id', 'announced_at']
+      ...(runs ? { query: runPairs(runs) } : {}),
+      sort: [{ announced_at: 'asc' }, { suite_run_id: 'asc' }], _source: ['telemetry_suite', 'invocation_id', 'announced_at', ...ciFields]
     }, isClosed);
   } catch (err) { return err?.status === 404 ? new Map() : null; }
   return new Map(docs.filter(doc => isText(doc.telemetry_suite) && isText(doc.invocation_id))
     .map(doc => [runKey(doc.telemetry_suite, doc.invocation_id), doc]));
 }
 
+/** Resolve job references from the stored announcements in the requested order. */
+async function readCiJobReferences(runs, search, isClosed) {
+  const announcements = await readAnnouncedRuns(search, isClosed, runs);
+  return runs.map(({ suite, invocationId }) => ciJobReference(announcements?.get(runKey(suite, invocationId))));
+}
+
 /** Mark recorded groups and include announced suite runs that have no execution group. */
 async function markSuiteRuns(rows, search, isClosed = () => false) {
   const announced = await readAnnouncedRuns(search, isClosed);
   if (!announced) return rows;
-  const recorded = rows.map(row => ({
-    ...row, suiteRun: announced.delete(runKey(row.suite, row.invocationId))
-  }));
-  for (const { telemetry_suite, invocation_id, announced_at } of announced.values()) {
+  const recorded = rows.map(row => {
+    const key = runKey(row.suite, row.invocationId);
+    const doc = announced.get(key);
+    announced.delete(key);
+    return { ...row, suiteRun: Boolean(doc), ...ciAvailability(ciJobReference(doc)) };
+  });
+  for (const doc of announced.values()) {
+    const { telemetry_suite, invocation_id, announced_at } = doc;
     recorded.push({ suite: telemetry_suite, invocationId: invocation_id, timestamp: null,
-      announcedAt: timestamp(announced_at), rhoaiVersion: null, suiteRun: true, hasExecutions: false });
+      announcedAt: timestamp(announced_at), rhoaiVersion: null, suiteRun: true, hasExecutions: false,
+      ...ciAvailability(ciJobReference(doc)) });
   }
   return recorded;
 }
@@ -41,7 +56,7 @@ async function readExpectedWorkflows(runs, search, isClosed) {
   try {
     docs = await readAll(search, SUITE_RUNS_INDEX, {
       query: runPairs(runs), sort: [{ announced_at: 'asc' }, { suite_run_id: 'asc' }],
-      _source: ['suite', 'telemetry_suite', 'invocation_id', 'expected_workflows', 'announced_at']
+      _source: ['suite', 'telemetry_suite', 'invocation_id', 'expected_workflows', 'announced_at', ...ciFields]
     }, isClosed);
   } catch { return expected; }
   for (const doc of docs) {
@@ -54,7 +69,7 @@ async function readExpectedWorkflows(runs, search, isClosed) {
     }
     expected.set(runKey(doc.telemetry_suite, doc.invocation_id), { suiteName: isText(doc.suite) ? doc.suite : doc.telemetry_suite,
       announcedAt: timestamp(doc.announced_at),
-      workflows: [...workflows.values()] });
+      workflows: [...workflows.values()], ...ciAvailability(ciJobReference(doc)) });
   }
   return expected;
 }
@@ -96,10 +111,11 @@ async function addCoverage(rows, search, isClosed = () => false) {
     const key = runKey(row.suite, row.invocationId), announcement = expected.get(key);
     if (!announcement) return { ...row, ...NO_COVERAGE };
     const { workflows } = announcement;
-    if (row.hasExecutions === false) return { ...row, suiteName: announcement.suiteName, announcedAt: announcement.announcedAt,
+    const ci = ciAvailability(announcement.ciStatusAvailable);
+    if (row.hasExecutions === false) return { ...row, ...ci, suiteName: announcement.suiteName, announcedAt: announcement.announcedAt,
       workflowsExpected: workflows.length, workflowsRan: 0, workflowsMissing: workflows };
     const ids = ran.get(key);
-    return { ...row, suiteName: announcement.suiteName, workflowsExpected: workflows.length,
+    return { ...row, ...ci, suiteName: announcement.suiteName, workflowsExpected: workflows.length,
       workflowsRan: ids ? workflows.filter(workflow => ids.has(workflow.workflowId)).length : null,
       workflowsMissing: ids ? workflows.filter(workflow => !ids.has(workflow.workflowId)) : null };
   });
@@ -119,4 +135,4 @@ async function suiteRunDetail(suite, invocationId, search, hasExecutions = true)
   return fields;
 }
 
-module.exports = { markSuiteRuns, addCoverage, suiteRunDetail };
+module.exports = { markSuiteRuns, addCoverage, suiteRunDetail, readCiJobReferences };
