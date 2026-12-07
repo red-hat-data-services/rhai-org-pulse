@@ -557,6 +557,8 @@ test.describe('AI Catalyst feed sync (local stub) @ai-catalyst', () => {
             feasibility_score: '',
             board_passes_gate: 'no',
             feasible: 'yes',
+            problem_statement: 'n/a',
+            classification_reason: 'Agent framework candidate with a verified demo.',
             feasibility_reason: 'Single-command demo verified on CPU.',
           },
           {
@@ -569,6 +571,8 @@ test.describe('AI Catalyst feed sync (local stub) @ai-catalyst', () => {
             feasibility_score: '9.2',
             board_passes_gate: 'yes',
             feasible: 'no',
+            problem_statement: 'Customers need a runnable inference stack without proprietary weights.',
+            classification_reason: 'Inference serving candidate.',
             feasibility_reason: 'Requires proprietary weights that cannot be packaged for deployment.',
           },
         ],
@@ -600,10 +604,14 @@ test.describe('AI Catalyst feed sync (local stub) @ai-catalyst', () => {
     const cardFor = title => page.locator('main .grid > div').filter({ has: page.locator('h3', { hasText: title }) });
     await expect(cardFor('Top Impact Candidate').locator('[data-testid="feasibility-verdict"]')).toHaveText('Not feasible');
     await expect(cardFor('Top Impact Candidate')).toContainText('Gate: Pass');
-    await expect(cardFor('Mid Impact Candidate').locator('[data-testid="feasibility-verdict"]')).toHaveText('Feasible');
+    await expect(cardFor('Top Impact Candidate').locator('[data-testid="candidate-summary"]')).toHaveText('Customers need a runnable inference stack without proprietary weights.');
+    await expect(cardFor('Mid Impact Candidate').locator('[data-testid="feasibility-verdict"]')).toHaveCount(0);
     await expect(cardFor('Mid Impact Candidate')).toContainText('Gate: Fail');
+    await expect(cardFor('Mid Impact Candidate').locator('[data-testid="candidate-summary"]')).toHaveText('Agent framework candidate with a verified demo.');
     await expect(cardFor('Low Impact High Legacy').locator('[data-testid="feasibility-verdict"]')).toHaveText('Unassessed');
     await expect(cardFor('Low Impact High Legacy')).toContainText('Gate: Pass');
+    await expect(cardFor('Low Impact High Legacy').locator('[data-testid="candidate-summary"]')).toHaveText('Still waiting on test run.');
+    await expect(page.locator('[data-testid="feasibility-reason"]')).toHaveCount(0);
 
     // Open the producer-ID candidate, then go back.
     const candidateButton = page.getByRole('button', { name: 'Top Impact Candidate', exact: true });
@@ -615,6 +623,7 @@ test.describe('AI Catalyst feed sync (local stub) @ai-catalyst', () => {
     await expect(page.locator('[data-testid="feasibility-reason"]')).toContainText('Requires proprietary weights');
     await expect(page.locator('main')).toContainText('Gate: Pass');
     await expect(page.locator('main')).not.toContainText('Container Readiness');
+    await expect(page.locator('main')).toContainText('Customers need a runnable inference stack without proprietary weights.');
 
     await page.getByRole('button', { name: 'Back', exact: true }).click();
     await expect(page).toHaveURL(/\/board\?month=2026-07$/);
@@ -624,8 +633,15 @@ test.describe('AI Catalyst feed sync (local stub) @ai-catalyst', () => {
     // Switch to flag-only board.
     await page.locator('select').first().selectOption('2026-06');
     await expect(page.locator('main .grid h3')).toHaveText(['Flag Only Runnable', 'Flag Only Unassessed']);
-    await expect(cardFor('Flag Only Runnable').locator('[data-testid="feasibility-verdict"]')).toHaveText('Feasible');
+    await expect(cardFor('Flag Only Runnable').locator('[data-testid="feasibility-verdict"]')).toHaveCount(0);
+    await expect(cardFor('Flag Only Runnable').locator('[data-testid="candidate-summary"]')).toHaveText('Clean container build with reproducible demo.');
     await expect(cardFor('Flag Only Unassessed').locator('[data-testid="feasibility-verdict"]')).toHaveText('Unassessed');
+
+    await page.getByRole('button', { name: 'Flag Only Runnable', exact: true }).click();
+    await expect(page.locator('main h1')).toHaveText('Flag Only Runnable');
+    await expect(page.locator('[data-testid="feasibility-verdict"]')).toHaveText('Feasible');
+    await page.getByRole('button', { name: 'Back', exact: true }).click();
+    await expect(page.locator('select').first()).toHaveValue('2026-06');
 
     // Switch to legacy board: open a candidate shared with 2026-07 to verify
     // detail stays scoped to 2026-05 (Unassessed) and omits numeric gate prose,

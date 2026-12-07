@@ -84,6 +84,15 @@ function hasValue(val) {
   return text !== '' && !/^(none|n\/a|null|-)$/i.test(text)
 }
 
+function cleanText(val) {
+  return typeof val === 'string' && hasValue(val) ? val.trim() : ''
+}
+
+const problemStatement = computed(() => cleanText(candidate.value?.problemStatement))
+const proposedPoc = computed(() => cleanText(candidate.value?.proposedPoc))
+const expectedOutcome = computed(() => cleanText(candidate.value?.expectedOutcome))
+const customerRelevance = computed(() => cleanText(candidate.value?.customerRelevance))
+
 /** True only for http(s) URLs; prose and registry paths stay text. */
 function isHttpUrl(val) {
   return /^https?:\/\//i.test(String(val || '').trim())
@@ -215,22 +224,22 @@ function goBack() {
       </div>
 
       <!-- Generated content -->
-      <div v-if="candidate.problemStatement || candidate.proposedPoc || candidate.expectedOutcome" class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4 space-y-4">
-        <div v-if="candidate.problemStatement">
+      <div v-if="problemStatement || proposedPoc || expectedOutcome || customerRelevance" class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4 space-y-4">
+        <div v-if="problemStatement">
           <h3 class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1">Problem Statement</h3>
-          <p class="text-sm text-gray-700 dark:text-gray-300">{{ candidate.problemStatement }}</p>
+          <p class="text-sm text-gray-700 dark:text-gray-300">{{ problemStatement }}</p>
         </div>
-        <div v-if="candidate.proposedPoc">
+        <div v-if="proposedPoc">
           <h3 class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1">Proposed POC</h3>
-          <p class="text-sm text-gray-700 dark:text-gray-300">{{ candidate.proposedPoc }}</p>
+          <p class="text-sm text-gray-700 dark:text-gray-300">{{ proposedPoc }}</p>
         </div>
-        <div v-if="candidate.expectedOutcome">
+        <div v-if="expectedOutcome">
           <h3 class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1">Expected Outcome</h3>
-          <p class="text-sm text-gray-700 dark:text-gray-300">{{ candidate.expectedOutcome }}</p>
+          <p class="text-sm text-gray-700 dark:text-gray-300">{{ expectedOutcome }}</p>
         </div>
-        <div v-if="candidate.customerRelevance">
+        <div v-if="customerRelevance">
           <h3 class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1">Customer Relevance</h3>
-          <p class="text-sm text-gray-700 dark:text-gray-300">{{ candidate.customerRelevance }}</p>
+          <p class="text-sm text-gray-700 dark:text-gray-300">{{ customerRelevance }}</p>
         </div>
       </div>
 

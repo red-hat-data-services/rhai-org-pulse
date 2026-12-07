@@ -469,6 +469,39 @@ describe('ai-catalyst board sync via POC Explorer feed', () => {
     expect(index.boards[1].lastSynced).toEqual(expect.any(String))
   })
 
+  it('maps problem_statement and classification_reason to trimmed camelCase fields', async () => {
+    stubFeedFeed({
+      '/feed/boards.json': { boards: ['board-2026-09'] },
+      '/feed/board.json?board=board-2026-09': {
+        kind: 'board', name: 'board-2026-09', count: 1, columns: [],
+        rows: [{
+          title: 'Prose Candidate',
+          unique_id: 'org/prose',
+          problem_statement: '  Customers need a serving stack.  ',
+          classification_reason: '  Serving infrastructure.  ',
+        }],
+      },
+    })
+    const { handlers, storage } = makeContext()
+
+    const syncRes = { json: vi.fn(), status: vi.fn().mockReturnThis() }
+    await handlers['/sync']({}, syncRes)
+    expect(syncRes.json).toHaveBeenCalledWith(expect.objectContaining({ status: 'ok', synced: 1, failed: [] }))
+
+    const boardRes = { json: vi.fn() }
+    await handlers['/boards/:month']({ params: { month: '2026-09' }, query: {} }, boardRes)
+    expect(boardRes.json).toHaveBeenCalledWith(expect.objectContaining({
+      candidates: [expect.objectContaining({
+        problemStatement: 'Customers need a serving stack.',
+        classificationReason: 'Serving infrastructure.',
+      })],
+    }))
+    expect(storage.map.get('ai-catalyst/boards/2026-09.json')[0]).toMatchObject({
+      problemStatement: 'Customers need a serving stack.',
+      classificationReason: 'Serving infrastructure.',
+    })
+  })
+
   it('keeps previously synced months in the index', async () => {
     stubFeedFeed({
       '/feed/boards.json': { boards: ['board-2026-10'] },
