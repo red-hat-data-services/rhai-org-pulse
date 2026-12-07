@@ -186,7 +186,9 @@ describe('constants', () => {
       '3.5 GA',
       '3.6 EA1',
       '3.6 EA2',
-      '3.6 GA'
+      '3.6 GA',
+      '3.7 EA1',
+      '3.7 GA'
     ]);
   });
 
@@ -206,6 +208,20 @@ describe('constants', () => {
       '3.6 GA RHOAI RELEASE',
       '3.6 GA RHAII RELEASE',
       '3.6 GA RHELAI RELEASE'
+    ]);
+  });
+
+  it('maps 3.7 release groups to the expected Jira fix versions', () => {
+    const groups = Object.fromEntries(RELEASE_GROUPS.map(group => [group.name, group.fixVersions]));
+    expect(groups['3.7 EA1']).toEqual([
+      '3.7 EA1 RHOAI RELEASE',
+      '3.7 EA1 RHAII RELEASE',
+      '3.7 EA1 RHELAI RELEASE'
+    ]);
+    expect(groups['3.7 GA']).toEqual([
+      '3.7 GA RHOAI RELEASE',
+      '3.7 GA RHAII RELEASE',
+      '3.7 GA RHELAI RELEASE'
     ]);
   });
 
@@ -263,7 +279,7 @@ describe('fetchAiAdoptionData', () => {
   it('returns empty results for no issues', async () => {
     const jira = makeMockJira({});
     const results = await fetchAiAdoptionData(jira);
-    expect(results).toHaveLength(7);
+    expect(results).toHaveLength(9);
     for (const r of results) {
       expect(r.totalFeatures).toBe(0);
       expect(r.aiTouchedFeatures).toBe(0);
@@ -281,7 +297,9 @@ describe('fetchAiAdoptionData', () => {
   it.each([
     ['3.6 EA1', ['3.6 EA1 RHOAI RELEASE', '3.6 EA1 RHAII RELEASE', '3.6 EA1 RHELAI RELEASE']],
     ['3.6 EA2', ['3.6 EA2 RHOAI RELEASE', '3.6 EA2 RHAII RELEASE', '3.6 EA2 RHELAI RELEASE']],
-    ['3.6 GA', ['3.6 GA RHOAI RELEASE', '3.6 GA RHAII RELEASE', '3.6 GA RHELAI RELEASE']]
+    ['3.6 GA', ['3.6 GA RHOAI RELEASE', '3.6 GA RHAII RELEASE', '3.6 GA RHELAI RELEASE']],
+    ['3.7 EA1', ['3.7 EA1 RHOAI RELEASE', '3.7 EA1 RHAII RELEASE', '3.7 EA1 RHELAI RELEASE']],
+    ['3.7 GA', ['3.7 GA RHOAI RELEASE', '3.7 GA RHAII RELEASE', '3.7 GA RHELAI RELEASE']]
   ])('queries all configured fix versions for %s', async (releaseGroup, fixVersions) => {
     const jira = makeMockJira({});
     await fetchAiAdoptionData(jira, { releaseGroup });

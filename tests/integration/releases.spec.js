@@ -3812,7 +3812,7 @@ test.describe('Releases FPDoR Readiness @releases', () => {
 /**
  * AI Adoption Report
  *
- * Verify release filtering and scorecard coverage includes the complete 3.6
+ * Verify release filtering and scorecard coverage includes the configured
  * release train without changing the existing report behavior.
  */
 test.describe('Releases AI Adoption Report @releases', () => {
@@ -3826,7 +3826,9 @@ test.describe('Releases AI Adoption Report @releases', () => {
       '3.5 GA',
       '3.6 EA1',
       '3.6 EA2',
-      '3.6 GA'
+      '3.6 GA',
+      '3.7 EA1',
+      '3.7 GA'
     ];
     const pipelineCounts = {
       stratCreator: 1,
@@ -3868,7 +3870,7 @@ test.describe('Releases AI Adoption Report @releases', () => {
     logCapturedErrors(page, testInfo);
   });
 
-  test('shows the 3.6 releases in the filter and scorecard', async ({ page }) => {
+  test('shows the latest releases in the filter and scorecard', async ({ page }) => {
     await page.goto('/#/releases/reports?report=ai-adoption');
     await page.waitForLoadState('networkidle');
 
@@ -3883,13 +3885,15 @@ test.describe('Releases AI Adoption Report @releases', () => {
       '3.5 GA',
       '3.6 EA1',
       '3.6 EA2',
-      '3.6 GA'
+      '3.6 GA',
+      '3.7 EA1',
+      '3.7 GA'
     ]);
 
-    for (const release of ['3.6 EA1', '3.6 EA2', '3.6 GA']) {
+    for (const release of ['3.6 EA1', '3.6 EA2', '3.6 GA', '3.7 EA1', '3.7 GA']) {
       await expect(page.locator('th', { hasText: release }).first()).toBeVisible();
     }
-    await expect(page.getByText('between 3.4 GA and 3.6 GA.', { exact: false }).first()).toBeVisible();
+    await expect(page.getByText('between 3.4 GA and 3.7 GA.', { exact: false }).first()).toBeVisible();
 
     expect(page.errors).toHaveLength(0);
   });

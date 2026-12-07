@@ -35,6 +35,14 @@ const RELEASE_GROUPS = [
   {
     name: '3.6 GA',
     fixVersions: ['3.6 GA RHOAI RELEASE', '3.6 GA RHAII RELEASE', '3.6 GA RHELAI RELEASE']
+  },
+  {
+    name: '3.7 EA1',
+    fixVersions: ['3.7 EA1 RHOAI RELEASE', '3.7 EA1 RHAII RELEASE', '3.7 EA1 RHELAI RELEASE']
+  },
+  {
+    name: '3.7 GA',
+    fixVersions: ['3.7 GA RHOAI RELEASE', '3.7 GA RHAII RELEASE', '3.7 GA RHELAI RELEASE']
   }
 ];
 
