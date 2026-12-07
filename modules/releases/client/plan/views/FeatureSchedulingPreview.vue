@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useFeatureScheduling } from '../composables/useFeatureScheduling'
 import FeatureSchedulingFilterBar from '../components/FeatureSchedulingFilterBar.vue'
 import FeatureSchedulingRow from '../components/FeatureSchedulingRow.vue'
@@ -104,6 +104,27 @@ function scrollTableRight() {
   if (wrap) wrap.scrollLeft += 200
 }
 
+// Floating scroll bar (index.html's #tbl-scroll-float, lines 5735-5750): once the
+// inline scroll bar scrolls out of view, show a fixed-position copy at the bottom
+// of the screen so left/right scrolling stays reachable without touch/trackpad.
+const scrollSentinel = ref(null)
+const showFloatingScroll = ref(false)
+let scrollObserver = null
+
+onMounted(() => {
+  if (scrollSentinel.value && 'IntersectionObserver' in window) {
+    scrollObserver = new IntersectionObserver(
+      entries => { showFloatingScroll.value = !entries[0].isIntersecting },
+      { threshold: 0 }
+    )
+    scrollObserver.observe(scrollSentinel.value)
+  }
+})
+
+onUnmounted(() => {
+  if (scrollObserver) scrollObserver.disconnect()
+})
+
 const headers = [
   // Nov 24 2026: Reordered to match iframe (public/ai-first-scheduler/index.html)
   // Columns: # (rank), FPDoR, Risk, Confidence, Priority, OC#, Feature Key, Title, Outcome, Target Version, Fix Version, Components, Size, Team
@@ -198,6 +219,28 @@ const headers = [
         >scroll →</button>
       </div>
     </div>
+    <div ref="scrollSentinel"></div>
+
+    <!-- Floating copy of the scroll bar above, fixed to the viewport once the
+         inline one scrolls out of view (index.html's #tbl-scroll-float). -->
+    <div
+      v-if="showFloatingScroll"
+      class="fixed bottom-4 left-1/2 -translate-x-1/2 z-[9999] flex items-center gap-2 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-lg px-3 py-1.5 shadow-lg"
+    >
+      <button
+        type="button"
+        @click="scrollTableLeft"
+        title="Scroll table left"
+        class="px-3 py-1 text-xs rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
+      >← scroll</button>
+      <span class="text-xs text-gray-400 dark:text-gray-500">scroll</span>
+      <button
+        type="button"
+        @click="scrollTableRight"
+        title="Scroll table right"
+        class="px-3 py-1 text-xs rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
+      >scroll →</button>
+    </div>
 
     <div class="overflow-x-auto" id="feature-scheduling-wrap">
       <table role="table" class="w-full text-xs">
@@ -230,7 +273,7 @@ const headers = [
             <tr v-if="idx === riskDividerIndex.afterLow"
               class="bg-green-50 dark:bg-green-900/10 border-b-2 border-green-200 dark:border-green-800">
               <td :colspan="headers.length + 1" class="px-4 py-2 text-xs font-semibold text-green-700 dark:text-green-300">
-                ✓ Committed for {{ filters.rel || 'current release' }} — Planning Freeze
+                ✓ Committed for {{ (filters.rel && filters.rel.length) ? filters.rel.join(', ') : 'current release' }} — Planning Freeze
               </td>
             </tr>
             <!-- Divider: Yellow medium-risk section (appears once, at its first row) -->

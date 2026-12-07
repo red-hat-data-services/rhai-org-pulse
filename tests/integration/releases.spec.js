@@ -6177,9 +6177,9 @@ test.describe('Releases AI Planner tab @releases', () => {
     await page.waitForLoadState('networkidle');
     await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
 
-    // Get the placement filter (3rd select in the filter bar)
+    // Get the placement filter (2nd select — Release is now a checkbox dropdown, not a select)
     const selects = page.locator('select');
-    const placementSelect = selects.nth(2);
+    const placementSelect = selects.nth(1);
     await placementSelect.selectOption('EA1');
     await expect(placementSelect).toHaveValue('EA1');
 

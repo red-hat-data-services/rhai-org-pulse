@@ -23,12 +23,15 @@ function updateFromEvent(key, event) {
   update(key, event.target.value)
 }
 
-// Component / Team multi-selects, same dropdown-button pattern as
+// Release / Component / Team multi-selects, same dropdown-button pattern as
 // FilterBar.vue / FeatureReadinessFilterBar.vue.
+const relOpen = ref(false)
 const compOpen = ref(false)
 const teamOpen = ref(false)
+const relRef = ref(null)
 const compRef = ref(null)
 const teamRef = ref(null)
+useClickOutside(relRef, () => { relOpen.value = false })
 useClickOutside(compRef, () => { compOpen.value = false })
 useClickOutside(teamRef, () => { teamOpen.value = false })
 
@@ -52,8 +55,8 @@ const teams = computed(() => props.filterMeta.teams || [])
 const hasActiveFilters = computed(() => {
   const f = props.modelValue
   return !!(
-    f.rel || f.read || f.place || f.outcome || f.pri || f.assign || f.fail || f.pm ||
-    f.bigRockOnly || (f.tv && f.tv.length) || (f.comp && f.comp.length) || (f.team && f.team.length)
+    f.read || f.place || f.outcome || f.pri || f.assign || f.fail || f.pm ||
+    f.bigRockOnly || (f.rel && f.rel.length) || (f.tv && f.tv.length) || (f.comp && f.comp.length) || (f.team && f.team.length)
   )
 })
 </script>
@@ -63,10 +66,17 @@ const hasActiveFilters = computed(() => {
 
     <div class="flex flex-col gap-0.5">
       <label class="text-xs font-medium text-gray-600 dark:text-gray-400">Release</label>
-      <select :value="modelValue.rel" @change="updateFromEvent('rel', $event)" :class="selectClass">
-        <option value="">All releases</option>
-        <option v-for="v in (filterMeta.versions || [])" :key="v" :value="v">{{ v }}</option>
-      </select>
+      <div ref="relRef" class="relative">
+        <button type="button" @click="relOpen = !relOpen" :aria-expanded="relOpen" :class="(modelValue.rel || []).length ? btnActiveClass : btnClass">
+          <span class="truncate max-w-[120px]">{{ multiLabel(modelValue.rel, 'All releases') }}</span>
+        </button>
+        <div v-if="relOpen" role="group" :class="dropdownClass">
+          <label v-for="v in (filterMeta.versions || [])" :key="v" :class="optionClass">
+            <input type="checkbox" :checked="(modelValue.rel || []).includes(v)" @change="toggleMulti('rel', v)" class="rounded border-gray-300 dark:border-gray-600 text-primary-600 focus:ring-primary-500" />
+            <span class="truncate">{{ v }}</span>
+          </label>
+        </div>
+      </div>
     </div>
 
     <div class="flex flex-col gap-0.5">

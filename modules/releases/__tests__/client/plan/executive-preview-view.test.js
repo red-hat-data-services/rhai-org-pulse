@@ -70,8 +70,9 @@ describe('ExecutivePreview', () => {
     const before = wrapper.text()
     expect(before).toContain('3')
 
-    const select = wrapper.find('select')
-    await select.setValue('3.7 GA RELEASE')
+    await wrapper.find('[aria-expanded]').trigger('click')
+    const checkbox = wrapper.findAll('input[type="checkbox"]').find(c => c.element.nextElementSibling?.textContent === '3.7 GA RELEASE')
+    await checkbox.setValue(true)
     await flushPromises()
 
     const row = wrapper.findAll('tbody tr').find(r => r.text().includes('Upgrade Support'))
@@ -137,8 +138,9 @@ describe('ExecutivePreview', () => {
     expect(wrapper.text()).toContain('EA1 Outcome')
     expect(wrapper.text()).toContain('GA Outcome')
 
-    const select = wrapper.find('select')
-    await select.setValue('3.7 EA1 RHOAI RELEASE')
+    await wrapper.find('[aria-expanded]').trigger('click')
+    const checkbox = wrapper.findAll('input[type="checkbox"]').find(c => c.element.nextElementSibling?.textContent === '3.7 EA1 RHOAI RELEASE')
+    await checkbox.setValue(true)
     await flushPromises()
     expect(wrapper.text()).toContain('EA1 Outcome')
     expect(wrapper.text()).not.toContain('GA Outcome')
