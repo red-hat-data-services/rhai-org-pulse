@@ -77,7 +77,8 @@ counts and individual results come from OpenSearch. A linked job with an
 unavailable status shows **Unknown**.
 
 Configure the `WORKFLOW_VALIDATION_GITLAB_TOKEN` module secret with read-only
-access to the GitLab Jobs API for this project.
+access to the GitLab Jobs API for this project. The request respects the
+backend's `HTTPS_PROXY` and `NO_PROXY` settings.
 
 A **suite run** was scheduled by name in CI (`SUITE=<name>`) for a test suite
 defined in the specs repository. Before it starts, CI writes one

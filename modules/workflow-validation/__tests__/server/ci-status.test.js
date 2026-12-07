@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { createServer } from 'node:http'
 
 const { ciJobReference, createCiStatusLookup } = require('../../server/ci-status')
 
@@ -48,6 +49,29 @@ describe('GitLab job status', () => {
     await expect(lookup(job, { signal })).resolves.toEqual({ state: 'success', url })
   })
 
+  it('routes requests through the configured HTTPS proxy', async () => {
+    const destinations = []
+    const proxy = createServer()
+    proxy.on('connect', (request, socket) => {
+      destinations.push(request.url)
+      socket.destroy()
+    })
+    await new Promise(resolve => proxy.listen(0, '127.0.0.1', resolve))
+    vi.stubEnv('HTTPS_PROXY', `http://127.0.0.1:${proxy.address().port}`)
+    vi.stubEnv('https_proxy', undefined)
+    vi.stubEnv('NO_PROXY', '')
+    vi.stubEnv('no_proxy', undefined)
+
+    try {
+      const lookup = createCiStatusLookup(() => 'test-secret')
+      await expect(lookup(job, { signal })).resolves.toEqual({ state: 'unknown', url })
+      expect(destinations).toEqual(['gitlab.cee.redhat.com:443'])
+    } finally {
+      vi.unstubAllEnvs()
+      await new Promise(resolve => proxy.close(resolve))
+    }
+  })
+
   it('keeps the newer status when a slow lookup finishes after a refresh', async () => {
     const slow = Promise.withResolvers()
     const pipeline = { id: 100, project_id: 387270 }
@@ -62,5 +86,27 @@ describe('GitLab job status', () => {
     await expect(initial).resolves.toEqual({ state: 'success', url })
     await expect(lookup(job, { signal })).resolves.toEqual({ state: 'success', url })
     expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('ignores an expired cache entry when a newer lookup fails', async () => {
+    const slow = Promise.withResolvers()
+    const pipeline = { id: 100, project_id: 387270 }
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json({ id: 200, status: 'running', pipeline }))
+      .mockReturnValueOnce(slow.promise)
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    const lookup = createCiStatusLookup(() => 'test-secret', fetch)
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000)
+
+    try {
+      await expect(lookup(job, { signal })).resolves.toEqual({ state: 'running', url })
+      now.mockReturnValue(11_000)
+      const inFlight = lookup(job, { signal })
+      await expect(lookup(job, { signal, refresh: true })).resolves.toEqual({ state: 'unknown', url })
+      slow.resolve(Response.json({ id: 200, status: 'success', pipeline }))
+      await expect(inFlight).resolves.toEqual({ state: 'success', url })
+    } finally {
+      now.mockRestore()
+    }
   })
 })

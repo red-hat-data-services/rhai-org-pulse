@@ -1,4 +1,4 @@
-const { fetch: gitlabFetch } = require('undici');
+const { EnvHttpProxyAgent, fetch: gitlabFetch } = require('undici');
 
 const JOB_URL = 'https://gitlab.cee.redhat.com/workflow-validation/rhoai-customer-workflows/-/jobs/';
 const PROJECT_ID = 387270;
@@ -19,6 +19,7 @@ function ciJobReference(announcement) {
 function createCiStatusLookup(getToken, fetchImpl = gitlabFetch) {
   const cache = new Map();
   const latestRequests = new Map();
+  let dispatcher;
 
   return async function lookup(job, { refresh, signal }) {
     const fallback = { state: 'unknown', url: job.url };
@@ -34,6 +35,7 @@ function createCiStatusLookup(getToken, fetchImpl = gitlabFetch) {
     try {
       const response = await fetchImpl(`${JOB_API}${job.id}`, {
         headers: { 'PRIVATE-TOKEN': token, Accept: 'application/json' },
+        dispatcher: dispatcher ??= new EnvHttpProxyAgent(),
         redirect: 'error',
         signal: AbortSignal.any([signal, AbortSignal.timeout(2_000)])
       });
@@ -46,7 +48,10 @@ function createCiStatusLookup(getToken, fetchImpl = gitlabFetch) {
           || result.pipeline?.project_id !== PROJECT_ID || !STATES.has(result.status)) return fallback;
 
       const status = { state: result.status, url: job.url };
-      if (latestRequests.get(key) !== request) return cache.get(key)?.status ?? status;
+      if (latestRequests.get(key) !== request) {
+        const newer = cache.get(key);
+        return newer?.expiresAt > Date.now() ? newer.status : status;
+      }
       cache.delete(key);
       cache.set(key, { status, expiresAt: Date.now() + CACHE_MS });
       if (cache.size > CACHE_LIMIT) cache.delete(cache.keys().next().value);
