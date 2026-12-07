@@ -111,7 +111,7 @@ async function addCoverage(rows, search, isClosed = () => false) {
     const key = runKey(row.suite, row.invocationId), announcement = expected.get(key);
     if (!announcement) return { ...row, ...NO_COVERAGE };
     const { workflows } = announcement;
-    const ci = ciAvailability(announcement.ciStatusAvailable);
+    const ci = announcement.ciStatusAvailable ? { ciStatusAvailable: true } : {};
     if (row.hasExecutions === false) return { ...row, ...ci, suiteName: announcement.suiteName, announcedAt: announcement.announcedAt,
       workflowsExpected: workflows.length, workflowsRan: 0, workflowsMissing: workflows };
     const ids = ran.get(key);
