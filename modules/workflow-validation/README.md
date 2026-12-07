@@ -69,6 +69,17 @@ operations are searches.
 
 ## Suite runs and ad hoc runs
 
+Recent Runs and the selected run show a GitLab CI badge for announcements
+linked to a job in `workflow-validation/rhoai-customer-workflows`. The backend
+reads the job status on page load and refresh. The badge links to the GitLab
+job. It describes the job, including its setup and reporting phases. Workflow
+counts and individual results come from OpenSearch. A linked job with an
+unavailable status shows **Unknown**.
+
+Configure the `WORKFLOW_VALIDATION_GITLAB_TOKEN` module secret with read-only
+access to the GitLab Jobs API for this project. The request respects the
+backend's `HTTPS_PROXY` and `NO_PROXY` settings.
+
 A **suite run** was scheduled by name in CI (`SUITE=<name>`) for a test suite
 defined in the specs repository. Before it starts, CI writes one
 announcement to the `workflow-suite-runs` index: the run's `telemetry_suite`,

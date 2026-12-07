@@ -10,7 +10,12 @@
 
     <div v-if="exactRun" class="mb-4 text-sm text-gray-600 dark:text-gray-300">
       <a :href="recentRunsHref" class="font-medium text-primary-700 underline dark:text-primary-300">Recent Runs</a>
-      <p class="mt-2 break-all">{{ formatSuiteName(nav.params.value.testSuite) }} · {{ nav.params.value.invocationId }}</p>
+      <div class="mt-2 flex flex-wrap items-center gap-2">
+        <p class="break-all">{{ formatSuiteName(nav.params.value.testSuite) }} · {{ nav.params.value.invocationId }}</p>
+        <CiStatusBadge v-if="!unreachable" :status="ciStatusFor(selectedSuiteExecution)" />
+        <button v-if="hasLoaded && selectedSuiteExecution?.ciStatusAvailable" type="button"
+          class="font-medium text-primary-700 underline dark:text-primary-300" @click="loadAll(true)">Refresh</button>
+      </div>
     </div>
     <FilterBar
       v-else
@@ -150,11 +155,13 @@
 import { computed, inject, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ServerCrash as ServerCrashIcon } from 'lucide-vue-next'
 import FilterBar from '../components/FilterBar.vue'
+import CiStatusBadge from '../components/CiStatusBadge.vue'
 import OutcomeDonut from '../components/OutcomeDonut.vue'
 import DashboardTestTable from '../components/DashboardTestTable.vue'
 import BugRow from '../components/BugRow.vue'
 import { isVisibleJiraIssue } from '../utils/product-bugs'
 import { useCostVisibility } from '../composables/useCostVisibility'
+import { useCiStatuses } from '../composables/useCiStatuses'
 import {
   displayedOutcomeCounts, filterQueryValues, filters, hydrateFilters, recordedTestOutcome, syncQueryParams, useWorkflowValidation,
   formatBuildId, formatSuiteName, formatUsd, formatPercent
@@ -164,6 +171,7 @@ const nav = inject('moduleNav')
 const FILTER_KEYS = ['version', 'testSuite', 'invocationId', 'datePreset', 'dateFrom', 'dateTo']
 if (nav?.params?.value?.exactRun !== '1') hydrateFilters(nav?.params?.value, FILTER_KEYS)
 const { getOverview, getCharts, getTestSuite } = useWorkflowValidation()
+const { ciStatusFor, loadCiStatuses, clearCiStatuses } = useCiStatuses()
 const exactRun = computed(() => nav?.params?.value?.exactRun === '1')
 const recentRunsHref = computed(() => {
   const query = new URLSearchParams(nav?.params?.value?.recentRunsQuery || '').toString()
@@ -251,8 +259,9 @@ const runDetails = computed(() => {
 
 function openTest(test) { nav.navigateTo('run-detail', { runKey: test.execution_id || test.id }) }
 
-async function loadAll() {
+async function loadAll(refresh = false) {
   const id = ++requestId
+  clearCiStatuses()
   loading.value = true
   hasLoaded.value = false
   unreachable.value = ''
@@ -273,6 +282,7 @@ async function loadAll() {
       const execution = await getTestSuite(dashboardScope.testSuite, dashboardScope.invocationId)
       if (id !== requestId) return
       selectedSuiteExecution.value = execution
+      void loadCiStatuses([execution], refresh === true)
     }
     const [ov, ch] = await Promise.all([getOverview(dashboardScope), getCharts(dashboardScope)])
     if (id !== requestId) return

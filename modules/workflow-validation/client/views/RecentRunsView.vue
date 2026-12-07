@@ -139,6 +139,8 @@
                   class="mt-1 block whitespace-normal text-xs leading-tight text-gray-500 dark:text-gray-400">
                   {{ missingResultsText(run) }}
                 </span>
+                <CiStatusBadge v-if="column.key === 'workflows' && run.ciStatusAvailable"
+                  :status="ciStatusFor(run)" class="mt-1" />
               </td>
             </tr>
             <tr v-if="!runs.length"><td colspan="11" class="px-5 py-12 text-center text-gray-500 dark:text-gray-400">{{ page.total ? 'This page has changed. Use Previous to return to the first page.' : hasFilters ? 'No runs match these filters.' : 'No runs are available.' }}</td></tr>
@@ -158,6 +160,8 @@
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { X } from 'lucide-vue-next'
 import { RECENT_RUNS_PAGE_SIZE, formatSuiteName, syncQueryParams, useWorkflowValidation } from '../composables/useWorkflowValidation'
+import { useCiStatuses } from '../composables/useCiStatuses'
+import CiStatusBadge from '../components/CiStatusBadge.vue'
 import RecentVersionSelect from '../components/RecentVersionSelect.vue'
 import RecentFilterSelect from '../components/RecentFilterSelect.vue'
 import RunFbcDialog from '../components/RunFbcDialog.vue'
@@ -168,6 +172,7 @@ import '../styles/mobile-menu.css'
 const { normalizeVersions, versionLabel } = versionRules
 const nav = inject('moduleNav', null)
 const { getRecentRuns } = useWorkflowValidation()
+const { ciStatusFor, loadCiStatuses } = useCiStatuses()
 const columns = [
   { field: 'suite', label: 'Test suite', sortLabel: 'Sort test suite', firstDirection: 'asc' },
   { field: 'version', label: 'Version', sortLabel: 'Sort version', firstDirection: 'desc' },
@@ -334,6 +339,7 @@ async function requestRuns(query, refresh = false) {
     // Keep the original spelling while a restored cursor still depends on its scope.
     if (!requested.cursor) requested.versions = normalizeVersions(requested.versions)
     applied.value = requested; hasLoaded.value = true
+    void loadCiStatuses(data.rows, refresh)
     syncQueryParams(nav, { ...Object.fromEntries(Object.entries(fields).map(([key, name]) => [name, ['bugsOnly', 'suiteRunsOnly'].includes(key) ? (requested[key] ? 'true' : '') : requested[key]])),
       recentVersions: requested.versions.length ? JSON.stringify(requested.versions) : '', recentVersion: '',
       recentSuites: JSON.stringify(requested.suites), recentSuite: '' })

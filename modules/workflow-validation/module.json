@@ -39,6 +39,11 @@
         "description": "Read-only OpenSearch HTTP Basic password",
         "required": false,
         "group": "opensearch-auth"
+      },
+      {
+        "key": "WORKFLOW_VALIDATION_GITLAB_TOKEN",
+        "description": "Read-only GitLab API token for the Workflow Validation suite jobs",
+        "required": false
       }
     ]
   }

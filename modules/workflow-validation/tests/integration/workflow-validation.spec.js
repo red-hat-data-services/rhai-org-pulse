@@ -89,6 +89,82 @@ async function mockTrendSuites(page) {
 }
 
 test.describe('Workflow Validation module @workflow-validation', () => {
+  const ciStates = [
+    ['running', 'CI running'],
+    ['success', 'CI passed'],
+    ['failed', 'CI failed'],
+    ['canceled', 'CI canceled']
+  ]
+
+  for (const [state, label] of ciStates) {
+    test(`shows ${label} for an announced GitLab run`, async ({ page }) => {
+      const suite = 'ci-status-lab', invocationId = '100-200-single-version'
+      const url = 'https://gitlab.cee.redhat.com/workflow-validation/rhoai-customer-workflows/-/jobs/200'
+      await mockRecentData(page, [{
+        suite, invocationId, ciStatusAvailable: true, suiteRun: true, hasExecutions: false,
+        announcedAt: '2026-12-06T01:00:00Z', workflowsExpected: 1, workflowsRan: 0,
+        workflowsMissing: [{ workflowId: 'ci-status-lab', title: 'CI status test' }]
+      }])
+      await page.route('**/api/modules/workflow-validation/ci-status', route => {
+        expect(route.request().postDataJSON()).toEqual({ runs: [{ suite, invocationId }], refresh: false })
+        return route.fulfill({ json: { statuses: [{ state, url }] } })
+      })
+      await page.goto('/#/workflow-validation/recent-runs?recentSuites=%5B%5D')
+      const row = page.getByRole('row', { name: `Open run ${invocationId}` })
+      await expect(row.getByTestId('ci-status')).toHaveText(label)
+      await expect(row.getByTestId('ci-status')).toHaveAttribute('href', url)
+      await expect(row.getByTestId('run-workflows-missing')).toHaveText('1 without a result')
+    })
+  }
+
+  test('keeps recent runs visible when CI status is unavailable', async ({ page }) => {
+    await mockRecentData(page, [
+      { suite: 'ci-status-lab', invocationId: 'ci-unavailable', ciStatusAvailable: true, suiteRun: true },
+      { suite: 'ad-hoc', invocationId: 'local-run', suiteRun: false }
+    ])
+    await page.route('**/api/modules/workflow-validation/ci-status', route => route.fulfill({ status: 503, json: {} }))
+    await page.goto('/#/workflow-validation/recent-runs?recentSuites=%5B%5D')
+    await expect(page.getByRole('row', { name: 'Open run ci-unavailable' }).getByTestId('ci-status')).toHaveText('Unknown')
+    const local = page.getByRole('row', { name: 'Open run local-run' })
+    await expect(local).toBeVisible()
+    await expect(local.getByTestId('ci-status')).toHaveCount(0)
+  })
+
+  test('keeps the CI badge when refreshing the run list fails', async ({ page }) => {
+    const invocationId = 'ci-before-refresh'
+    await mockRecentData(page, [{ suite: 'ci-status-lab', invocationId, ciStatusAvailable: true, suiteRun: true }])
+    await page.route('**/api/modules/workflow-validation/test-suites?**', route => {
+      if (new URL(route.request().url()).searchParams.get('refresh') === 'true') {
+        return route.fulfill({ status: 503, json: { error: 'Recent runs unavailable' } })
+      }
+      return route.fallback()
+    })
+    await page.route('**/api/modules/workflow-validation/ci-status', route =>
+      route.fulfill({ json: { statuses: [{ state: 'success' }] } }))
+    await page.goto('/#/workflow-validation/recent-runs?recentSuites=%5B%5D')
+
+    const badge = page.getByRole('row', { name: `Open run ${invocationId}` }).getByTestId('ci-status')
+    await expect(badge).toHaveText('CI passed')
+    await page.getByRole('main').getByRole('button', { name: 'Refresh', exact: true }).click()
+    await expect(page.getByRole('alert')).toContainText('Recent runs unavailable')
+    await expect(badge).toHaveText('CI passed')
+  })
+
+  test('gives each CI status batch its own deadline', async ({ page }) => {
+    const rows = Array.from({ length: 20 }, (_, index) => ({
+      suite: 'ci-status-lab', invocationId: `ci-batch-${index}`, ciStatusAvailable: true, suiteRun: true
+    }))
+    await mockRecentData(page, rows)
+    await page.route('**/api/modules/workflow-validation/ci-status', async route => {
+      const { runs } = route.request().postDataJSON()
+      expect(runs).toHaveLength(10)
+      await new Promise(resolve => setTimeout(resolve, 2100))
+      await route.fulfill({ json: { statuses: runs.map(() => ({ state: 'success' })) } })
+    })
+    await page.goto('/#/workflow-validation/recent-runs?recentSuites=%5B%5D')
+    await expect(page.getByTestId('ci-status').filter({ hasText: 'CI passed' })).toHaveCount(20, { timeout: 10_000 })
+  })
+
   test('shows missing results beside recorded workflow outcomes and separate task totals', async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1440, height: 960 })
     await page.emulateMedia({ colorScheme: 'dark' })
