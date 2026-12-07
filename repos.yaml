@@ -1,0 +1,43 @@
+# repos.yaml for red-hat-data-services/org-pulse-core, red-hat-data-services/rhai-org-pulse.
+# Commit this at the root of the repository. You own it from here (DLR-0011).
+# Change settings here and rerun `fullsend repos install`. Do not edit
+# .fullsend/config.yaml or the generated workflow files by hand.
+version: 1
+
+defaults:
+  inference:
+    auth: vertex-wif
+
+  config:
+    inference:
+      project: it-gcp-adlc-user-rhai
+
+    # Built-in agents: triage, code, review, fix, retro, prioritize.
+    # Delete an entry to turn that agent on.
+    agents:
+      - name: triage
+        enabled: false
+      - name: code
+        enabled: false
+      - name: fix
+        enabled: false
+      - name: retro
+        enabled: false
+      - name: prioritize
+        enabled: false
+
+github:
+  fullsend_ref: v0.58.0
+  config:
+    tracker:
+      github:
+        allowed_targets: {}   # this repository only
+  repos:
+    - name: red-hat-data-services/org-pulse-core
+      config:
+        inference:
+          wif_provider: projects/950291184545/locations/global/workloadIdentityPools/fullsend-inference/providers/gh-red-hat-data-services-org-pul
+    - name: red-hat-data-services/rhai-org-pulse
+      config:
+        inference:
+          wif_provider: projects/950291184545/locations/global/workloadIdentityPools/fullsend-inference/providers/gh-red-hat-data-services-rhai-or
