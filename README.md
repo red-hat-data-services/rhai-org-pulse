@@ -141,8 +141,12 @@ npm run collect:tech-debt-trends  # Generate and upload the six-month Tech Debt 
 npm run update:view-owners        # Regenerate platform/view-owners/owners.js from git history
 
 # Container-based tests (requires Docker/Podman)
+make pull-core-images           # Pull core images (linux/amd64 on arm64 hosts)
+make build-backend-image        # Build AI Eng backend image
+make build-frontend-image       # Build AI Eng frontend image
 make smoke-test                 # Run smoke tests against AI Eng images
 make test-module MODULE=<name>  # Run integration tests for a module
+# Core images are linux/amd64 only; override with CONTAINER_PLATFORM=<platform>
 ```
 
 ## Tech Stack

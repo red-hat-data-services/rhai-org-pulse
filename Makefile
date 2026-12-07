@@ -13,6 +13,9 @@ WORKSPACE := /workspace
 # Used for configuring container-based commands
 CONTAINER_RUNTIME ?= $(shell basename $$(command -v podman 2>/dev/null) || echo "docker")
 OS := $(shell uname -s)
+# Core images are published for linux/amd64 only, so arm64 hosts must ask for it
+CONTAINER_PLATFORM ?= $(if $(filter arm64 aarch64,$(shell uname -m)),linux/amd64,)
+PLATFORM_FLAG := $(if $(CONTAINER_PLATFORM),--platform $(CONTAINER_PLATFORM),)
 
 # Environment variables for Playwright container
 # PLAYWRIGHT_BROWSERS_PATH: Use pre-installed browsers in the container
@@ -78,20 +81,20 @@ help:
 # ========================================
 pull-core-images: ## Pull core images from Quay (version from @org-pulse/core)
 	@echo "Pulling core images tagged $(CORE_TAG)..."
-	$(CONTAINER_RUNTIME) pull quay.io/org-pulse/org-pulse-core-backend:$(CORE_TAG)
-	$(CONTAINER_RUNTIME) pull quay.io/org-pulse/org-pulse-core-frontend-builder:$(CORE_TAG)
-	$(CONTAINER_RUNTIME) pull quay.io/org-pulse/org-pulse-core-frontend-runtime:$(CORE_TAG)
+	$(CONTAINER_RUNTIME) pull $(PLATFORM_FLAG) quay.io/org-pulse/org-pulse-core-backend:$(CORE_TAG)
+	$(CONTAINER_RUNTIME) pull $(PLATFORM_FLAG) quay.io/org-pulse/org-pulse-core-frontend-builder:$(CORE_TAG)
+	$(CONTAINER_RUNTIME) pull $(PLATFORM_FLAG) quay.io/org-pulse/org-pulse-core-frontend-runtime:$(CORE_TAG)
 
 # ========================================
 # Image Builds — AI Engineering (full)
 # ========================================
 build-frontend-image: ## Build AI Eng frontend image
 	@echo "Building AI Eng frontend container image..."
-	@$(CONTAINER_RUNTIME) build -f deploy/ai-eng.frontend.Dockerfile --build-arg CORE_TAG=$(CORE_TAG) -t $(FRONTEND_IMAGE) .
+	@$(CONTAINER_RUNTIME) build $(PLATFORM_FLAG) -f deploy/ai-eng.frontend.Dockerfile --build-arg CORE_TAG=$(CORE_TAG) -t $(FRONTEND_IMAGE) .
 
 build-backend-image: ## Build AI Eng backend image
 	@echo "Building AI Eng backend container image..."
-	@$(CONTAINER_RUNTIME) build -f deploy/ai-eng.backend.Dockerfile --build-arg CORE_TAG=$(CORE_TAG) -t $(BACKEND_IMAGE) .
+	@$(CONTAINER_RUNTIME) build $(PLATFORM_FLAG) -f deploy/ai-eng.backend.Dockerfile --build-arg CORE_TAG=$(CORE_TAG) -t $(BACKEND_IMAGE) .
 
 # ========================================
 # Smoke Tests

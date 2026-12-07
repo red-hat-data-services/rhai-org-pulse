@@ -173,6 +173,8 @@ make smoke-test            # Run smoke tests against AI Eng images
 
 Smoke tests run Playwright in a container, so no local browser installation is needed. The backend runs in demo mode (using fixture data) so no credentials are required.
 
+**macOS note:** On Apple Silicon the core images are pulled and built for `linux/amd64` (they are not published for `arm64`) and run through Rosetta. Override with `CONTAINER_PLATFORM=` (or `CONTAINER_PLATFORM=linux/arm64`) if you publish your own arm64 core images.
+
 **macOS note:** The Playwright container bind-mounts your workspace and runs `npm ci`, which installs Linux-native packages into your local `node_modules/`. After running `make smoke-test`, you may need to run `npm ci` again to restore macOS-native packages before running local commands like `npm test` or `npm run dev`.
 
 #### Integration tests
