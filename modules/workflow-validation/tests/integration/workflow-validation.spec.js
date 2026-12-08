@@ -1980,7 +1980,8 @@ test.describe('Workflow Validation module @workflow-validation', () => {
       byCategory: [{ category: 'FEATURE_REQUEST', count: 1 }, { category: 'FUTURE_CATEGORY', count: 1 }],
       byAction: [{ action: 'FILED', count: 2 }, { action: 'EXISTING', count: 1 }],
       bugs: [
-        { id: 'rfe', category: 'FEATURE_REQUEST', action: 'FILED', opened: true, bug_key: 'RHAIRFE-123', error_summary: 'Requested workflow enhancement' },
+        { id: 'rfe', source: 'jira', execution_id: 'rfe-execution', category: 'FEATURE_REQUEST', action: 'FILED',
+          opened: true, bug_key: 'RHAIRFE-123', error_summary: 'Requested workflow enhancement' },
         { id: 'future', category: 'FUTURE_CATEGORY', action: 'EXISTING', opened: false, bug_key: 'RHOAIENG-234', error_summary: 'Future issue category' },
         { id: 'jira-123', source: 'jira', action: 'FILED', opened: true, bug_key: 'RHAI-123', error_summary: 'Imported Jira filing' }
       ]
@@ -1990,7 +1991,8 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(page.getByText('RHAIRFE-123')).toBeVisible()
     await expect(page.getByText('RHOAIENG-234')).toBeVisible()
     await expect(page.getByText('RHAI-123')).toBeVisible()
-    await expect(page.getByText('Run link unavailable', { exact: true })).toBeVisible()
+    await expect(page.getByText('Run link unavailable', { exact: true })).toHaveCount(1)
+    await expect(page.getByRole('button', { name: 'View test execution →' })).toBeVisible()
     await expect(page.getByText('Category: FEATURE REQUEST')).toBeVisible()
     await expect(page.getByText('Category: FUTURE CATEGORY')).toBeVisible()
     await expect(page.getByText('New Jira issue opened')).toBeVisible()

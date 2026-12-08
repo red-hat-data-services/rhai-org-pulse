@@ -1295,8 +1295,7 @@ module.exports = function registerRoutes(router, context) {
     const q = req.query;
     const isClosed = () => Boolean(res.destroyed);
     const summary = await readOpenPriorityBugs(osSearch, {
-      findingQuery: addFilter(visibleJiraIssues(bugFilters({ ...q, version: '', testSuite: '' })),
-        { bool: { must_not: [{ term: { source: 'jira' } }] } }),
+      findingQuery: visibleJiraIssues(bugFilters({ ...q, version: '', testSuite: '' })),
       executionQuery: runFilters({ ...q, q: '' }),
       lookup: enrichBugTickets.lookupPriorityIssues,
       refresh: q.refresh === 'true', isClosed

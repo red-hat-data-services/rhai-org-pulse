@@ -126,8 +126,9 @@ Internal key sets stay on the server.
 
 Jira findings with `source: jira` are imported filings. They use a Jira-derived
 record ID and may omit `run_id` and workflow metadata. They contribute to the Jira
-tab's totals and display **Run link unavailable**. The priority query selects
-recorded findings associated with executions.
+tab's totals. If an execution is available, the row links to it. Otherwise, the
+row displays **Run link unavailable**. The priority query includes imported
+findings with matching runs and workflows.
 
 `hasBugs` is true when at least one eligible issue is verified, false when a
 complete lookup finds none, and null when the service cannot establish either.
