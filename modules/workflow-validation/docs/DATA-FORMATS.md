@@ -83,7 +83,7 @@ created ticket keys are included and deduplicated. RCA category does not
 control eligibility. No indexed field, stored record, or test count changes.
 
 The backend retrieves Jira labels in batches of at most 100 keys and follows
-Jira pagination. Verified label decisions are cached for up to 60 seconds,
+Jira pagination. The version summary also checks Jira components. Verified Jira decisions are cached for up to 60 seconds,
 with at most 2,000 entries per module runtime. `refresh=true` bypasses this
 cache as well as the metadata cache. Failed or missing label results remain
 unknown. Jira lookup waits are limited to ten seconds per page. The shared
@@ -117,12 +117,17 @@ the table. Versions still use the image version first, the execution version
 if needed, and confirmed version aliases. Summary totals cover all pages.
 
 Per-run `bugs` counts distinct eligible Jira keys associated with that exact
-suite and invocation. Summary `bugs` counts the union of those keys, so it can
-be lower than the sum of row counts. Eligibility matches the existing Jira
-links, including the exclusion of `rca-scope-internal`. The summary displays
-verified keys as a partial total if some labels or associations are unknown.
+suite and invocation. Summary `bugs` and its Jira search use the union of those
+keys after excluding issues assigned to **AI Testing + Workflow Validation**.
+Issues with empty component lists qualify. The summary displays verified keys
+as a partial total if some labels, components, or associations are unknown.
 The count is null if verification is incomplete and there are no verified keys.
 Internal key sets stay on the server.
+
+Jira findings with `source: jira` are imported filings. They use a Jira-derived
+record ID and may omit `run_id` and workflow metadata. They contribute to the Jira
+tab's totals and display **Run link unavailable**. The priority query selects
+recorded findings associated with executions.
 
 `hasBugs` is true when at least one eligible issue is verified, false when a
 complete lookup finds none, and null when the service cannot establish either.

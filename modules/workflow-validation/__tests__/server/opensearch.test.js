@@ -492,6 +492,7 @@ describe('workflow-validation live schema routes', () => {
 
     await routes['/bugs/open-priority'].at(-1)({ query }, makeResponse())
     expect(JSON.stringify(requests[3])).not.toContain('rhoai_version')
+    expect(requests[3].bool.filter).toContainEqual({ bool: { must_not: [{ term: { source: 'jira' } }] } })
     expect(requests[4].bool.filter).toContainEqual({ bool: { filter: [{ term: { rhoai_version: query.version } }] } })
   })
 

@@ -157,7 +157,7 @@ function summarizeWorkflowCoverage(rows) {
 function summarizeRuns(rows, jiraHost, bugsIncomplete) {
   const sum = key => rows.every(row => isCount(row[key])) ? rows.reduce((total, row) => total + row[key], 0) : null;
   const keys = [...new Set(rows.flatMap(row => row._bugKeys || []))].sort();
-  let bugUrl = bugSearchUrl(jiraHost, keys);
+  let bugUrl = bugSearchUrl(jiraHost, keys, { summary: true });
   let bugJql;
   // Keep the full query available when it cannot fit through a common 8 KiB gateway limit.
   if (bugUrl?.length > 8000) {

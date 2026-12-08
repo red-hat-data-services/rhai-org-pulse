@@ -2,21 +2,26 @@
 const { readAll } = require('./opensearch');
 const INTERNAL_LABEL = 'rca-scope-internal';
 const LABEL_FILTER = `(labels IS EMPTY OR labels NOT IN ("${INTERNAL_LABEL}"))`;
+const VALIDATION_COMPONENT = 'AI Testing + Workflow Validation';
+const COMPONENT_FILTER = `(component IS EMPTY OR component NOT IN ("${VALIDATION_COMPONENT}"))`;
 const CACHE_MS = 60_000;
 const MAX_CACHE_KEYS = 2000;
 const JIRA_BATCH_SIZE = 100;
 const LOOKUP_TIMEOUT_MS = 10_000;
-const PRIORITY_FIELDS = ['labels', 'issuetype', 'status', 'priority', 'assignee', 'created'];
+const ISSUE_FIELDS = ['labels', 'components'];
+const PRIORITY_FIELDS = [...ISSUE_FIELDS, 'issuetype', 'status', 'priority', 'assignee', 'created'];
 
 const identity = (row) => JSON.stringify([row.suite, row.invocationId]);
 
 /** Build the same Jira search for a row or a summary of verified keys. */
-function bugSearchUrl(host, keys) {
+function bugSearchUrl(host, keys, { summary = false } = {}) {
   if (!keys.length) return null;
   try {
     const url = new URL('/issues/', host);
     if (url.protocol !== 'https:' || url.username || url.password) return null;
-    url.searchParams.set('jql', `key IN (${keys.join(', ')}) AND ${LABEL_FILTER}`);
+    const conditions = [`key IN (${keys.join(', ')})`, LABEL_FILTER];
+    if (summary) conditions.push(COMPONENT_FILTER);
+    url.searchParams.set('jql', conditions.join(' AND '));
     return url.href;
   } catch { return null; }
 }
@@ -38,7 +43,7 @@ function createBugTickets({ getJiraClient }) {
   let cachedClient;
   let generation = 0;
 
-  /** Fetch labels in bounded batches; missing or inaccessible tickets stay unknown. */
+  /** Fetch Jira metadata in bounded batches; missing or inaccessible tickets stay unknown. */
   async function issuesFor(keys, refresh, lookup, includeDetails) {
     const client = getJiraClient();
     if (client !== cachedClient) { cache.clear(); cachedClient = client; }
@@ -62,7 +67,7 @@ function createBugTickets({ getJiraClient }) {
         const page = await client.jiraRequest('/rest/api/3/search/jql', {
           method: 'POST',
           body: {
-            jql: `key IN (${batch.join(', ')})`, fields: includeDetails ? PRIORITY_FIELDS : ['labels'], maxResults: JIRA_BATCH_SIZE,
+            jql: `key IN (${batch.join(', ')})`, fields: includeDetails ? PRIORITY_FIELDS : ISSUE_FIELDS, maxResults: JIRA_BATCH_SIZE,
             ...(token ? { nextPageToken: token } : {})
           }
         });
@@ -81,7 +86,10 @@ function createBugTickets({ getJiraClient }) {
               assignee: issue.fields.assignee === null ? null : issue.fields.assignee?.displayName,
               created: issue.fields.created
             } : undefined;
-            verified.set(key, { eligible, details });
+            const components = issue.fields.components;
+            const eligibleForSummary = Array.isArray(components) && components.every(component => typeof component?.name === 'string')
+              ? !components.some(component => component.name === VALIDATION_COMPONENT) : undefined;
+            verified.set(key, { eligible, eligibleForSummary, details });
           }
         }
         token = page.isLast === true ? null : page.nextPageToken;
@@ -113,12 +121,16 @@ function createBugTickets({ getJiraClient }) {
   /** Resolve a bounded set of runs; never infer Internal scope from RCA category. */
   async function bugTickets(rows, { search, refresh = false, isClosed = () => false, includeKeys = false }) {
     if (!rows.length) return rows;
-    const result = (row, bugTickets, keys) => {
+    const result = (row, bugTickets, keys, decisions) => {
+      if (!includeKeys) return { ...row, bugTickets };
       const complete = bugTickets.status !== 'unavailable';
-      return { ...row, bugTickets, ...(includeKeys ? { bugs: complete ? keys.length : null,
-        hasBugs: keys.length ? true : complete ? false : null, _bugKeys: keys, _bugKeysIncomplete: !complete } : {}) };
+      return { ...row, bugTickets, bugs: complete ? keys.length : null,
+        hasBugs: keys.length ? true : complete ? false : null,
+        _bugKeys: keys.filter(key => decisions?.get(key)?.eligibleForSummary === true),
+        _bugKeysIncomplete: !complete,
+        _summaryBugKeysIncomplete: keys.some(key => decisions?.get(key)?.eligibleForSummary === undefined) };
     };
-    const unavailable = (row, keys = []) => result(row, { status: 'unavailable' }, keys);
+    const unavailable = (row, keys = [], decisions) => result(row, { status: 'unavailable' }, keys, decisions);
     try {
       const executionRows = await readAll(search, 'workflow-executions', {
         query: { bool: { should: rows.map(row => ({ bool: { filter: [
@@ -166,11 +178,11 @@ function createBugTickets({ getJiraClient }) {
       return rows.map(row => {
         const scope = scopes.get(identity(row));
         const eligible = [...scope.keys].filter(key => decisions.get(key)?.eligible).sort();
-        if (!scope.workflows.size || scope.unknown || [...scope.keys].some(key => !decisions.has(key))) return unavailable(row, eligible);
+        if (!scope.workflows.size || scope.unknown || [...scope.keys].some(key => !decisions.has(key))) return unavailable(row, eligible, decisions);
         if (!eligible.length) return result(row, { status: 'empty' }, []);
         const url = bugSearchUrl(host, eligible);
         if (!url) return unavailable(row);
-        return result(row, { status: 'ready', url }, eligible);
+        return result(row, { status: 'ready', url }, eligible, decisions);
       });
     } catch { return rows.map(row => unavailable(row)); }
   }

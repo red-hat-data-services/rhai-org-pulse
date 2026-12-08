@@ -91,13 +91,13 @@ async function mockTrendSuites(page) {
 test.describe('Workflow Validation module @workflow-validation', () => {
   const ciStates = [
     ['running', 'CI running'],
-    ['success', 'CI passed'],
-    ['failed', 'CI failed'],
+    ['success', 'Completed'],
+    ['failed', 'Completed'],
     ['canceled', 'CI canceled']
   ]
 
   for (const [state, label] of ciStates) {
-    test(`shows ${label} for an announced GitLab run`, async ({ page }) => {
+    test(`shows ${label} for an announced GitLab run with state ${state}`, async ({ page }) => {
       const suite = 'ci-status-lab', invocationId = '100-200-single-version'
       const url = 'https://gitlab.cee.redhat.com/workflow-validation/rhoai-customer-workflows/-/jobs/200'
       await mockRecentData(page, [{
@@ -113,6 +113,8 @@ test.describe('Workflow Validation module @workflow-validation', () => {
       const row = page.getByRole('row', { name: `Open run ${invocationId}` })
       await expect(row.getByTestId('ci-status')).toHaveText(label)
       await expect(row.getByTestId('ci-status')).toHaveAttribute('href', url)
+      await expect(row.getByTestId('ci-status')).toHaveCSS('cursor', 'pointer')
+      if (label === 'Completed') await expect(row.getByTestId('ci-status')).toHaveClass(/bg-emerald-700/)
       await expect(row.getByTestId('run-workflows-missing')).toHaveText('1 without a result')
     })
   }
@@ -144,10 +146,10 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await page.goto('/#/workflow-validation/recent-runs?recentSuites=%5B%5D')
 
     const badge = page.getByRole('row', { name: `Open run ${invocationId}` }).getByTestId('ci-status')
-    await expect(badge).toHaveText('CI passed')
+    await expect(badge).toHaveText('Completed')
     await page.getByRole('main').getByRole('button', { name: 'Refresh', exact: true }).click()
     await expect(page.getByRole('alert')).toContainText('Recent runs unavailable')
-    await expect(badge).toHaveText('CI passed')
+    await expect(badge).toHaveText('Completed')
   })
 
   test('gives each CI status batch its own deadline', async ({ page }) => {
@@ -162,7 +164,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
       await route.fulfill({ json: { statuses: runs.map(() => ({ state: 'success' })) } })
     })
     await page.goto('/#/workflow-validation/recent-runs?recentSuites=%5B%5D')
-    await expect(page.getByTestId('ci-status').filter({ hasText: 'CI passed' })).toHaveCount(20, { timeout: 10_000 })
+    await expect(page.getByTestId('ci-status').filter({ hasText: 'Completed' })).toHaveCount(20, { timeout: 10_000 })
   })
 
   test('shows missing results beside recorded workflow outcomes and separate task totals', async ({ page }, testInfo) => {
@@ -399,13 +401,16 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await page.goto('/#/workflow-validation/recent-runs')
     const table = page.getByRole('table', { name: 'Recent Workflow Validation runs. Select a run to open its details.' })
     const open = table.getByRole('button', { name: 'View FBC', exact: true })
+    await expect(open).toHaveCSS('cursor', 'pointer')
     await expect(table.getByText('FBC not recorded', { exact: true })).toBeVisible()
     await open.press('Enter')
     const dialog = page.getByRole('dialog', { name: 'FBC fragment' })
     await expect(dialog).toBeVisible()
     await expect(dialog.getByText('Observed catalog', { exact: true })).toBeVisible()
     await expect(dialog.getByText(reference, { exact: true })).toBeVisible()
-    await dialog.getByRole('button', { name: 'Copy reference' }).click()
+    const copy = dialog.getByRole('button', { name: 'Copy reference' })
+    await expect(copy).toHaveCSS('cursor', 'pointer')
+    await copy.click()
     await expect(dialog.getByRole('status')).toHaveText('Copied')
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(reference)
     await dialog.press('Escape')
@@ -1968,19 +1973,22 @@ test.describe('Workflow Validation module @workflow-validation', () => {
 
   test('shows Jira-linked RFEs and future issue categories', async ({ page }) => {
     await page.route('**/api/modules/workflow-validation/bugs?**', (route) => route.fulfill({ json: {
-      total: 2, size: 50, nextCursor: null,
-      kpis: { total: 2, opened: 1, distinctJira: 2 },
+      total: 3, size: 50, nextCursor: null,
+      kpis: { total: 3, opened: 2, distinctJira: 3 },
       byCategory: [{ category: 'FEATURE_REQUEST', count: 1 }, { category: 'FUTURE_CATEGORY', count: 1 }],
-      byAction: [{ action: 'FILED', count: 1 }, { action: 'EXISTING', count: 1 }],
+      byAction: [{ action: 'FILED', count: 2 }, { action: 'EXISTING', count: 1 }],
       bugs: [
         { id: 'rfe', category: 'FEATURE_REQUEST', action: 'FILED', opened: true, bug_key: 'RHAIRFE-123', error_summary: 'Requested workflow enhancement' },
-        { id: 'future', category: 'FUTURE_CATEGORY', action: 'EXISTING', opened: false, bug_key: 'RHOAIENG-234', error_summary: 'Future issue category' }
+        { id: 'future', category: 'FUTURE_CATEGORY', action: 'EXISTING', opened: false, bug_key: 'RHOAIENG-234', error_summary: 'Future issue category' },
+        { id: 'jira-123', source: 'jira', action: 'FILED', opened: true, bug_key: 'RHAI-123', error_summary: 'Imported Jira filing' }
       ]
     } }))
     await page.goto('/#/workflow-validation/activity')
 
     await expect(page.getByText('RHAIRFE-123')).toBeVisible()
     await expect(page.getByText('RHOAIENG-234')).toBeVisible()
+    await expect(page.getByText('RHAI-123')).toBeVisible()
+    await expect(page.getByText('Run link unavailable', { exact: true })).toBeVisible()
     await expect(page.getByText('Category: FEATURE REQUEST')).toBeVisible()
     await expect(page.getByText('Category: FUTURE CATEGORY')).toBeVisible()
     await expect(page.getByText('New Jira issue opened')).toBeVisible()

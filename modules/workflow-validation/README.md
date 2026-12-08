@@ -44,10 +44,11 @@ Task counts come from execution counters. A missing counter makes that total
 unavailable. The task outcome chart requires complete task outcome counts.
 
 Bug totals count distinct linked Jira issues across the matching runs.
-Per-run counts deduplicate tickets within that run. Both use the existing Jira
-association rules and exclude issues labelled `rca-scope-internal`. A bug seen
-in multiple runs counts once in the summary. Unverified associations or labels
-show an unavailable count. The bug filter includes a run with any verified
+Per-run counts deduplicate tickets within that run. Both use the Jira
+association rules and exclude issues labelled `rca-scope-internal`. The
+summary count and its Jira link also exclude tickets assigned to
+**AI Testing + Workflow Validation**. A bug seen in multiple runs counts once
+in the summary. The bug filter includes a run with any verified
 eligible issue, even when other keys in that run remain unresolved. Its exact
 count stays unavailable in that case. The filter runs before pagination and
 reports incomplete coverage.
@@ -235,6 +236,9 @@ Important rules:
   occurrences. The checkbox switches to every occurrence; its state is shareable
   in the URL. Distinct pages are ordered by Jira key and use OpenSearch composite
   aggregation cursors. KPI cards continue to summarize all matching occurrences.
+- Jira filings imported from Jira use `source: jira`. They contribute a filing
+  occurrence and show **Run link unavailable** until their test execution is known.
+  The open priority bugs panel uses findings with run evidence.
 - Trends defaults to Release Gate when it is available and the URL does not
   specify a suite. Otherwise it uses the most recently active test suite across
   all RHOAI versions. It charts pass rate, test volume, newly opened Jira issues,

@@ -764,7 +764,8 @@ module.exports = function registerRoutes(router, context) {
             }
             const byRun = new Map(enriched.map(row => [JSON.stringify([row.suite, row.invocationId]), row]));
             rows = sourceRows.map(row => byRun.get(JSON.stringify([row.suite, row.invocationId])) || row);
-            if (recentGroupsCache?.rows === sourceRows && enriched.every(row => !row._bugKeysIncomplete && (!recent.includeSummary || !row._skippedCoverage || row.skipped != null))) {
+            if (recentGroupsCache?.rows === sourceRows && enriched.every(row => !row._bugKeysIncomplete
+              && (!recent.includeSummary || (!row._summaryBugKeysIncomplete && (!row._skippedCoverage || row.skipped != null))))) {
               recentRunCountsCache = { sourceRows, filterScope, rows, includeSummary: recent.includeSummary, expiresAt: Date.now() + 10_000 };
             }
           }
@@ -1294,7 +1295,8 @@ module.exports = function registerRoutes(router, context) {
     const q = req.query;
     const isClosed = () => Boolean(res.destroyed);
     const summary = await readOpenPriorityBugs(osSearch, {
-      findingQuery: visibleJiraIssues(bugFilters({ ...q, version: '', testSuite: '' })),
+      findingQuery: addFilter(visibleJiraIssues(bugFilters({ ...q, version: '', testSuite: '' })),
+        { bool: { must_not: [{ term: { source: 'jira' } }] } }),
       executionQuery: runFilters({ ...q, q: '' }),
       lookup: enrichBugTickets.lookupPriorityIssues,
       refresh: q.refresh === 'true', isClosed

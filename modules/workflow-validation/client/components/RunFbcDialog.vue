@@ -37,7 +37,7 @@ const props = defineProps({ fragment: { type: Object, required: true } })
 const emit = defineEmits(['close'])
 const dialog = ref(null), copyStatus = ref('')
 const titleId = useId()
-const buttonClass = 'rounded-lg border border-gray-300 px-3 py-1.5 text-sm hover:bg-gray-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 dark:border-gray-600 dark:hover:bg-gray-700'
+const buttonClass = 'cursor-pointer rounded-lg border border-gray-300 px-3 py-1.5 text-sm hover:bg-gray-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 dark:border-gray-600 dark:hover:bg-gray-700'
 const reasons = {
   catalog_source_not_found: 'Catalog source not found.',
   subscription_not_found: 'RHOAI operator subscription not found.',
