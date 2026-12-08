@@ -201,7 +201,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     const enrich = createBugTickets({ getJiraClient: () => ({ JIRA_HOST: 'https://redhat.atlassian.net',
       jiraRequest: async (_path, { body }) => {
         if (++requests === 2) throw new Error('Later Jira batch failed')
-        return { issues: body.jql.match(/RHOAIENG-\d+/g).map(key => ({ key, fields: { labels: [] } })), isLast: true }
+        return { issues: body.jql.match(/RHOAIENG-\d+/g).map(key => ({ key, fields: { labels: [], components: [] } })), isLast: true }
       }
     }) })
     const findings = [
@@ -308,7 +308,9 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     const popup = await popupPromise
     await expect(popup).toHaveURL(/redhat\.atlassian\.net\/issues\/\?jql=/)
     expect(new URL(popup.url()).searchParams.get('jql')).toBe(
-      'key IN (RHOAIENG-90010, RHOAIENG-90100, RHOAIENG-90101, RHOAIENG-90102) AND (labels IS EMPTY OR labels NOT IN ("rca-scope-internal"))')
+      'key IN (RHOAIENG-90010, RHOAIENG-90100, RHOAIENG-90101, RHOAIENG-90102)' +
+      ' AND (labels IS EMPTY OR labels NOT IN ("rca-scope-internal"))' +
+      ' AND (component IS EMPTY OR component NOT IN ("AI Testing + Workflow Validation"))')
     await popup.close()
     await page.getByRole('button', { name: 'Clear filters', exact: true }).click()
     await expect(page.getByRole('table').locator('tbody tr')).toHaveCount(9)
