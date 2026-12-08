@@ -45,13 +45,16 @@ async function readScopedWorkflows(search, executionQuery, findings, isClosed) {
 async function readOpenPriorityBugs(search, { findingQuery, executionQuery, lookup, refresh, isClosed }) {
   const findings = await readAll(search, BUGS_INDEX, {
     query: findingQuery, sort: [{ timestamp: 'desc' }, { root_cause_id: 'asc' }],
-    _source: ['bug_key', 'run_id', 'workflow', 'impacted_workflows']
+    _source: ['bug_key', 'run_id', 'workflow', 'impacted_workflows', 'source']
   }, isClosed);
   const scopes = await readScopedWorkflows(search, executionQuery, findings, isClosed);
   const workflowsByKey = new Map();
   let incomplete = false;
   for (const finding of findings) {
-    if (!text(finding.run_id)) { incomplete = true; continue; }
+    if (!text(finding.run_id)) {
+      if (finding.source !== 'jira') incomplete = true;
+      continue;
+    }
     const scope = scopes.get(finding.run_id);
     if (!scope) continue;
     const workflows = [finding.workflow, ...(Array.isArray(finding.impacted_workflows) ? finding.impacted_workflows : [])]

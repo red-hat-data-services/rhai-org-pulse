@@ -106,7 +106,7 @@
                 <span v-else title="No verified RHOAI operator image build time is recorded for this run.">unavailable</span>
                 <div class="mt-1 text-xs">
                   <button v-if="run.fbcFragment" type="button" aria-haspopup="dialog"
-                    class="rounded font-medium text-primary-700 underline hover:text-primary-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 dark:text-primary-300"
+                    class="cursor-pointer rounded font-medium text-primary-700 underline hover:text-primary-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 dark:text-primary-300"
                     @click.stop="openFbc(run.fbcFragment, $event.currentTarget)" @keydown.enter.stop>{{ run.fbcFragment.status === 'unavailable' ? 'FBC unavailable' : 'View FBC' }}</button>
                   <span v-else class="text-gray-500 dark:text-gray-400">FBC not recorded</span>
                 </div>

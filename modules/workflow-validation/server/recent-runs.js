@@ -174,7 +174,8 @@ module.exports = function createRecentRuns({ parseVersion, normalizeVersion, nor
         ...(row.suiteRun === true ? Object.fromEntries(['suiteName', 'workflowsExpected', 'workflowsRan', 'workflowsMissing'].map(key => [key, row[key] ?? null])) : {}),
         ...(row.bugTickets ? { bugTickets: row.bugTickets } : {}) };
     }),
-      ...(request.includeSummary ? { summary: summarizeRuns(rows, jiraHost, bugsIncomplete) } : {}),
+      ...(request.includeSummary ? { summary: summarizeRuns(rows, jiraHost,
+        bugsIncomplete || rows.some(row => row._summaryBugKeysIncomplete)) } : {}),
       ...(filters.bugsOnly ? { bugFilterIncomplete: bugsIncomplete } : {}),
       total: rows.length, pageSize, start: start < 0 ? 0 : start + 1, end: start < 0 ? 0 : end,
       nextCursor: page.length && end < rows.length ? encode(page.at(-1), 'after') : null,

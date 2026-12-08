@@ -72,6 +72,11 @@ const props = defineProps({
 defineEmits(['open-test'])
 
 const issueOutcome = computed(() => {
+  if (props.bug.source === 'jira' && !props.bug.execution_id) return {
+    label: 'Run link unavailable',
+    detail: 'The Jira ticket was filed from a test finding. Its run link is unavailable.',
+    tone: 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300'
+  }
   if (!hasJiraId(props.bug)) return {
     label: {
       SPEC_DEFECT: 'Test specification defect'

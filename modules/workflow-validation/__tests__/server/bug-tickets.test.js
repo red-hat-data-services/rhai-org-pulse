@@ -5,7 +5,7 @@ const row = { suite: 'release_gate', invocationId: 'run-1', rhoaiVersion: '3.6',
 const execution = { telemetry_suite: row.suite, invocation_id: row.invocationId, workflow: 'workflow-a' }
 const finding = { run_id: row.invocationId, workflow: 'workflow-a', bug_key: 'RHOAIENG-1' }
 const hit = source => ({ _source: source })
-const issue = (key, labels = []) => ({ key, fields: { labels } })
+const issue = (key, labels = [], components = []) => ({ key, fields: { labels, components } })
 
 /** Exercise the real association and label resolver against explicit service responses. */
 function setup({ executions = [execution], findings = [finding], issues = [issue('RHOAIENG-1')] } = {}) {
@@ -60,8 +60,21 @@ describe('recent-run bug ticket links', () => {
     expect(new URL(result.bugTickets.url).searchParams.get('jql')).toBe(
       'key IN (RHOAIENG-1, RHOAIENG-2) AND (labels IS EMPTY OR labels NOT IN ("rca-scope-internal"))')
     expect(test.client.jiraRequest).toHaveBeenCalledTimes(1)
-    expect(test.client.jiraRequest.mock.calls[0][1].body).toMatchObject({ fields: ['labels'], jql: 'key IN (RHOAIENG-1, RHOAIENG-2, RHOAIENG-3)' })
+    expect(test.client.jiraRequest.mock.calls[0][1].body).toMatchObject({ fields: ['labels', 'components'], jql: 'key IN (RHOAIENG-1, RHOAIENG-2, RHOAIENG-3)' })
     expect(JSON.stringify(test.search.mock.calls)).not.toMatch(/category|opened|rhoai_version/)
+  })
+
+  it('excludes the Workflow Validation component from the summary and preserves the run link', async () => {
+    const test = setup({
+      findings: [finding, { ...finding, bug_key: 'RHOAIENG-2' }, { ...finding, bug_key: 'RHOAIENG-3' }],
+      issues: [issue('RHOAIENG-1'), issue('RHOAIENG-2', [], [
+        { name: 'Dashboard' }, { name: 'AI Testing + Workflow Validation' }
+      ]), { key: 'RHOAIENG-3', fields: { labels: [] } }]
+    })
+    const [rowWithBugs] = await test.enrich([row], { ...test, includeKeys: true })
+    expect(rowWithBugs).toMatchObject({ bugs: 3, hasBugs: true, _bugKeys: ['RHOAIENG-1'],
+      _summaryBugKeysIncomplete: true, bugTickets: { status: 'ready' } })
+    expect(new URL(rowWithBugs.bugTickets.url).searchParams.get('jql')).toMatch(/^key IN \(RHOAIENG-1, RHOAIENG-2, RHOAIENG-3\)/)
   })
 
   it('keeps two suites sharing an invocation separate and honors impacted workflows', async () => {

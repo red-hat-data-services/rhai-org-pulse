@@ -58,6 +58,24 @@ describe('Open Blocker and Critical bugs', () => {
       .toMatchObject({ total: 1, blocker: 1, incomplete: true, issues: [{ key: 'RHAI-1' }] })
     expect(await setup({ findings: [left], pages: [{ issues: [jiraIssue('RHAI-1', { status: {} })], isLast: true }] }).get())
       .toMatchObject({ total: null, incomplete: true, issues: [] })
+    expect(await setup({ findings: [{ bug_key: 'RHAI-3' }] }).get())
+      .toMatchObject({ total: null, incomplete: true, issues: [] })
+  })
+
+  it('counts linked Jira imports and skips Jira imports with no run ID', async () => {
+    const { get, jiraRequest, search } = setup({
+      findings: [
+        { ...finding('RHAI-1', 'run-a', 'workflow-a'), source: 'jira' },
+        { bug_key: 'RHAI-2', source: 'jira' },
+        { ...finding('RHAI-3', ' ', 'workflow-a'), source: 'jira' }
+      ],
+      pages: [{ issues: [jiraIssue('RHAI-1', { priority: { name: 'Critical' } })], isLast: true }]
+    })
+
+    expect(await get()).toMatchObject({ total: 1, critical: 1, incomplete: false,
+      issues: [{ key: 'RHAI-1', workflows: ['Deploy a model'] }] })
+    expect(jiraRequest.mock.calls[0][1].body.jql).toBe('key IN (RHAI-1)')
+    expect(search.mock.calls[0][1]._source).toContain('source')
   })
 
   it('stops before verifying Jira when OpenSearch returns an incomplete result', async () => {

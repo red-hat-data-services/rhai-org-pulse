@@ -48,7 +48,7 @@ function setup({ missingIssue = false, partial = false, partialImages = {}, lega
     requests.push({ url, body })
     if (url.includes('/rest/api/3/search/jql')) return json({ issues: ['RHOAIENG-1', 'RHOAIENG-2', 'RHOAIENG-4']
       .filter(key => body.jql.includes(key) && (!missingIssue || key !== 'RHOAIENG-1'))
-      .map(key => ({ key, fields: { labels: key === 'RHOAIENG-2' ? ['rca-scope-internal'] : [] } })), isLast: true })
+      .map(key => ({ key, fields: { labels: key === 'RHOAIENG-2' ? ['rca-scope-internal'] : [], components: [] } })), isLast: true })
     if (url.includes('_field_caps')) return json({ fields: { invocation_id: { keyword: { searchable: true, aggregatable: true } } } })
     if (url.includes('/workflow-execution-images/')) return json({ ...partialImages, aggregations: { builds: { buckets: [{ key: 'run-a',
       latestImage: hits([{ operator_image: { version: 'v3.7.0-ea.1' } }])
@@ -108,7 +108,7 @@ describe('Recent Runs version summary API', () => {
     expect(first.body.summary).toMatchObject({ suiteRuns: 3, workflows: 5, tasks: 17, passed: 10, failed: 3, skipped: 4, bugs: 2 })
     expect(first.body.summary.workflowOutcomes).toEqual({ passed: 2, failed: 1, skipped: 1, errors: 1, unknown: 0 })
     expect(new URL(first.body.summary.bugUrl).searchParams.get('jql')).toBe(
-      'key IN (RHOAIENG-1, RHOAIENG-4) AND (labels IS EMPTY OR labels NOT IN ("rca-scope-internal"))')
+      'key IN (RHOAIENG-1, RHOAIENG-4) AND (labels IS EMPTY OR labels NOT IN ("rca-scope-internal")) AND (component IS EMPTY OR component NOT IN ("AI Testing + Workflow Validation"))')
     expect(first.body.rows[0]).toMatchObject({ invocationId: 'run-a', rhoaiVersion: '3.7.0-ea.1', workflows: 3, tasks: 12, passed: 6, failed: 3, skipped: 3, bugs: 2 })
     expect(first.body.rows[0]).not.toHaveProperty('_bugKeys')
     const second = await get({ cursor: first.body.nextCursor })
@@ -290,5 +290,5 @@ it('offers the full Jira query separately if its encoded link exceeds the URL li
   const result = summarizeRuns([{ _bugKeys: keys }], 'https://jira.example.test', false)
   expect(result.bugs).toBe(keys.length)
   expect(result.bugUrl).toBe('https://jira.example.test/issues/')
-  expect(result.bugJql).toBe(`key IN (${keys.join(', ')}) AND (labels IS EMPTY OR labels NOT IN ("rca-scope-internal"))`)
+  expect(result.bugJql).toBe(`key IN (${keys.join(', ')}) AND (labels IS EMPTY OR labels NOT IN ("rca-scope-internal")) AND (component IS EMPTY OR component NOT IN ("AI Testing + Workflow Validation"))`)
 })
