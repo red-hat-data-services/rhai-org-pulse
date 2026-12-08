@@ -614,6 +614,14 @@ test.describe('AI Catalyst feed sync (local stub) @ai-catalyst', () => {
     await expect(page.locator('[data-testid="feasibility-reason"]')).toHaveCount(0);
     await expect(page.locator('[data-testid="feasibility-verdict"]')).toHaveCount(0);
 
+    // Tier-2 fallback: detail shows the full classification reason the card clipped.
+    await page.getByRole('button', { name: 'Mid Impact Candidate', exact: true }).click();
+    await expect(page.locator('main h1')).toHaveText('Mid Impact Candidate');
+    await expect(page.locator('main')).toContainText('Classification Reason');
+    await expect(page.locator('main')).toContainText('Agent framework candidate with a verified demo.');
+    await page.getByRole('button', { name: 'Back', exact: true }).click();
+    await expect(page).toHaveURL(/\/board\?month=2026-07$/);
+
     // Open the producer-ID candidate, then go back.
     const candidateButton = page.getByRole('button', { name: 'Top Impact Candidate', exact: true });
     await candidateButton.focus();

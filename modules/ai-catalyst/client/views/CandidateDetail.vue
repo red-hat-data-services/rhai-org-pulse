@@ -54,8 +54,8 @@ const decisionMeta = computed(() => getDecisionMeta(decisionStatus.value))
 const feasibilityMeta = computed(() => getFeasibilityMeta(candidate.value?.feasible))
 const feasibilityReason = computed(() => cleanText(candidate.value?.feasibilityReason))
 const gateNote = computed(() => {
-  const text = String(candidate.value?.boardGateReason || '').trim()
-  if (text === feasibilityReason.value || /^Repo feasibility -?\d+(?:\.\d+)? (?:meets|is below) the >= -?\d+ monthly board gate\.$/i.test(text)) return ''
+  const text = cleanText(candidate.value?.boardGateReason)
+  if (!text || text === feasibilityReason.value || /^Repo feasibility -?\d+(?:\.\d+)? (?:meets|is below) the >= -?\d+ monthly board gate\.$/i.test(text)) return ''
   return text
 })
 
@@ -80,6 +80,7 @@ const isRepoProject = computed(() => {
 
 /** Generated content fields, filtered through the shared placeholder helper. */
 const problemStatement = computed(() => cleanText(candidate.value?.problemStatement))
+const classificationReason = computed(() => cleanText(candidate.value?.classificationReason))
 const proposedPoc = computed(() => cleanText(candidate.value?.proposedPoc))
 const expectedOutcome = computed(() => cleanText(candidate.value?.expectedOutcome))
 const customerRelevance = computed(() => cleanText(candidate.value?.customerRelevance))
@@ -215,10 +216,14 @@ function goBack() {
       </div>
 
       <!-- Generated content -->
-      <div v-if="problemStatement || proposedPoc || expectedOutcome || customerRelevance" class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4 space-y-4">
+      <div v-if="problemStatement || classificationReason || proposedPoc || expectedOutcome || customerRelevance" class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4 space-y-4">
         <div v-if="problemStatement">
           <h3 class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1">Problem Statement</h3>
           <p class="text-sm text-gray-700 dark:text-gray-300">{{ problemStatement }}</p>
+        </div>
+        <div v-if="!problemStatement && classificationReason">
+          <h3 class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1">Classification Reason</h3>
+          <p class="text-sm text-gray-700 dark:text-gray-300">{{ classificationReason }}</p>
         </div>
         <div v-if="proposedPoc">
           <h3 class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1">Proposed POC</h3>

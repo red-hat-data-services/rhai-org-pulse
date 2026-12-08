@@ -201,8 +201,6 @@ test.describe('AI Catalyst Module @ai-catalyst', () => {
 
   test('should render problem statements on the June board', async ({ page }) => {
     await page.goto('/#/ai-catalyst/board?month=2026-06');
-    await page.waitForLoadState('networkidle');
-    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
 
     await expect(page.locator('select').first()).toHaveValue('2026-06');
 
