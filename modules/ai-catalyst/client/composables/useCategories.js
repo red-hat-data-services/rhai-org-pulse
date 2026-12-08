@@ -28,6 +28,19 @@ const FALLBACK_COLORS = [
   '#3b82f6', '#a855f7', '#22c55e', '#f59e0b', '#06b6d4', '#ec4899', '#ef4444', '#14b8a6', '#f97316', '#6366f1'
 ]
 
+const PLACEHOLDER_RE = /^(none|n\/a|null|-)$/i
+
+/** Treat blank and placeholder cells (none, n/a, null, -) as absent. */
+export function hasValue(val) {
+  const text = String(val ?? '').trim()
+  return text !== '' && !PLACEHOLDER_RE.test(text)
+}
+
+/** Trim a string, returning '' for non-strings, blanks, and placeholders. */
+export function cleanText(val) {
+  return typeof val === 'string' && hasValue(val) ? val.trim() : ''
+}
+
 const COLOR_NAMES = {
   blue: '#3b82f6',
   purple: '#a855f7',
@@ -200,6 +213,8 @@ export function useCategories() {
     CATEGORY_KEYS,
     DECISION_STATUSES,
     SOURCE_LABELS,
+    hasValue,
+    cleanText,
     normalizePillar,
     getPillarRegistry,
     colorWithAlpha,

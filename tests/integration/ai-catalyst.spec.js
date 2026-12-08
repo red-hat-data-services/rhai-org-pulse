@@ -22,7 +22,7 @@ for (const [path, heading] of [
     await page.locator('main select').first().selectOption('2026-09');
     await expect(page).toHaveURL(/month=2026-09$/);
     await expect(page.getByText('Board for 2026-08 is unavailable.')).toHaveCount(0);
-    await expect(page.getByTestId(heading === 'Monthly Board' ? 'feasibility-verdict' : 'highlight-card').first()).toBeVisible();
+    await expect(page.locator(heading === 'Monthly Board' ? 'main .grid h3' : '[data-testid="highlight-card"]').first()).toBeVisible();
   });
 
   test(`@ai-catalyst ${heading} waits for the index and finishes loading an empty list`, async ({ page }) => {
@@ -73,6 +73,41 @@ test('@ai-catalyst incomplete candidate links lead to the requested board', asyn
   await page.getByRole('button', { name: 'Open Monthly Board' }).click();
   await expect(page.getByRole('heading', { name: 'Monthly Board' })).toBeVisible();
   await expect(page.locator('main select').first()).toHaveValue('2026-06');
+});
+
+test.describe('AI Catalyst candidate detail fields @ai-catalyst', () => {
+  test.beforeEach(async ({ page }) => {
+    setupErrorTracking(page);
+  });
+
+  test.afterEach(async ({ page }, testInfo) => {
+    logCapturedErrors(page, testInfo);
+  });
+
+  test('hides a placeholder problem statement but keeps customer relevance', async ({ page }) => {
+    await page.route('**/api/modules/ai-catalyst/candidates/*', route => route.fulfill({
+      json: {
+        title: 'Placeholder Candidate',
+        category: 'model-inference',
+        source: 'github',
+        problemStatement: 'n/a',
+        proposedPoc: 'n/a',
+        expectedOutcome: 'none',
+        customerRelevance: 'Relevant for OpenShift AI inference.',
+      },
+    }));
+
+    await page.goto('/#/ai-catalyst/candidate-detail?id=org%2Fplaceholder&month=2026-09');
+    await expect(page.getByRole('heading', { name: 'Placeholder Candidate' })).toBeVisible();
+    await expect(page.getByText('Problem Statement')).toHaveCount(0);
+    await expect(page.getByText('Proposed POC')).toHaveCount(0);
+    await expect(page.getByText('Expected Outcome')).toHaveCount(0);
+    await expect(page.getByText('Customer Relevance')).toBeVisible();
+    await expect(page.getByText('Relevant for OpenShift AI inference.')).toBeVisible();
+
+    const appErrors = page.errors.filter(e => !/status of (429|404)/.test(e.message));
+    expect(appErrors).toHaveLength(0);
+  });
 });
 
 /**
@@ -152,10 +187,27 @@ test.describe('AI Catalyst Module @ai-catalyst', () => {
 
     const dataScienceFilter = page.locator('button').filter({ hasText: 'Data Science' }).first();
     await expect(dataScienceFilter).toBeVisible();
+    await expect(page.locator('[data-testid="feasibility-reason"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="feasibility-verdict"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="candidate-summary"]')).toHaveCount(5);
     await dataScienceFilter.click();
 
     const cards = page.locator('main .grid h3');
     await expect(cards).toHaveCount(18);
+
+    const appErrors = page.errors.filter(e => !/status of (429|404)/.test(e.message));
+    expect(appErrors).toHaveLength(0);
+  });
+
+  test('should render problem statements on the June board', async ({ page }) => {
+    await page.goto('/#/ai-catalyst/board?month=2026-06');
+
+    await expect(page.locator('select').first()).toHaveValue('2026-06');
+
+    const vllmCard = page.locator('main .grid > div').filter({ has: page.locator('h3', { hasText: 'vLLM Attention Surgeon' }) });
+    await expect(vllmCard.locator('[data-testid="candidate-summary"]')).toContainText('Large language models waste compute on redundant attention heads.');
+    await expect(page.locator('[data-testid="candidate-summary"]')).toHaveCount(14);
+    await expect(page.locator('[data-testid="feasibility-verdict"]')).toHaveCount(0);
 
     const appErrors = page.errors.filter(e => !/status of (429|404)/.test(e.message));
     expect(appErrors).toHaveLength(0);

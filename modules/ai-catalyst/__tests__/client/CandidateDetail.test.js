@@ -157,6 +157,128 @@ describe('CandidateDetail feed-field rendering', () => {
     expect(wrapper.text()).toContain('Confirmed feasibility 2 weeks ago. The required hardware is now unavailable.')
   })
 
+  it('renders a trimmed problem statement', async () => {
+    const wrapper = mountWith({
+      title: 'Project',
+      category: 'agentic-ai',
+      problemStatement: '  Teams cannot evaluate vLLM throughput.  ',
+    })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Problem Statement')
+    const paragraph = wrapper.findAll('p').find(p => p.text().includes('Teams cannot evaluate'))
+    expect(paragraph?.exists()).toBe(true)
+    expect(paragraph.element.textContent).toBe('Teams cannot evaluate vLLM throughput.')
+  })
+
+  it.each(['', '   ', 'N/A', 'n/a', 'none', '-', 'null', {}])('omits a placeholder problem statement (%j)', async value => {
+    const wrapper = mountWith({
+      title: 'Project',
+      category: 'agentic-ai',
+      problemStatement: value,
+    })
+    await flushPromises()
+
+    expect(wrapper.findAll('h3').map(h => h.text())).not.toContain('Problem Statement')
+    expect(wrapper.text()).not.toContain('[object Object]')
+  })
+
+  it('omits every placeholder field in the generated content card', async () => {
+    const wrapper = mountWith({
+      title: 'Project',
+      category: 'agentic-ai',
+      problemStatement: 'n/a',
+      proposedPoc: 'n/a',
+      expectedOutcome: 'none',
+      customerRelevance: 'n/a',
+    })
+    await flushPromises()
+
+    const headings = wrapper.findAll('h3').map(h => h.text())
+    for (const heading of ['Problem Statement', 'Proposed POC', 'Expected Outcome', 'Customer Relevance']) {
+      expect(headings).not.toContain(heading)
+    }
+    expect(wrapper.text()).not.toContain('n/a')
+    expect(wrapper.text()).not.toContain('none')
+  })
+
+  it('omits a placeholder feasibility reason and gate note while keeping the verdict pill', async () => {
+    const wrapper = mountWith({
+      title: 'Project',
+      category: 'agentic-ai',
+      feasible: true,
+      feasibilityReason: 'n/a',
+      boardGateReason: 'n/a',
+    })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="feasibility-verdict"]').text()).toBe('Feasible')
+    expect(wrapper.find('[data-testid="feasibility-reason"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('n/a')
+  })
+
+  it('renders the full classification reason when the problem statement is absent', async () => {
+    const wrapper = mountWith({
+      title: 'Project',
+      category: 'agentic-ai',
+      classificationReason: '  Structured attention pruning library with Python API and benchmarks.  ',
+    })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Classification Reason')
+    expect(wrapper.findAll('p').map(p => p.text())).toContain('Structured attention pruning library with Python API and benchmarks.')
+  })
+
+  it('renders the classification reason when the problem statement is a placeholder', async () => {
+    const wrapper = mountWith({
+      title: 'Project',
+      category: 'agentic-ai',
+      problemStatement: 'n/a',
+      classificationReason: 'Inference serving candidate.',
+    })
+    await flushPromises()
+
+    expect(wrapper.text()).not.toContain('Problem Statement')
+    expect(wrapper.text()).toContain('Classification Reason')
+    expect(wrapper.text()).toContain('Inference serving candidate.')
+  })
+
+  it('hides the classification reason when the problem statement is present or the reason is a placeholder', async () => {
+    const withProblem = mountWith({
+      title: 'Project',
+      category: 'agentic-ai',
+      problemStatement: 'Teams need faster inference.',
+      classificationReason: 'Inference serving candidate.',
+    })
+    await flushPromises()
+    expect(withProblem.text()).toContain('Problem Statement')
+    expect(withProblem.text()).not.toContain('Classification Reason')
+
+    const placeholder = mountWith({
+      title: 'Project',
+      category: 'agentic-ai',
+      classificationReason: 'none',
+    })
+    await flushPromises()
+    expect(placeholder.text()).not.toContain('Classification Reason')
+    expect(placeholder.text()).not.toContain('none')
+  })
+
+  it('keeps customer relevance when the problem statement is a placeholder', async () => {
+    const wrapper = mountWith({
+      title: 'Project',
+      category: 'agentic-ai',
+      problemStatement: 'n/a',
+      customerRelevance: 'Relevant for OpenShift AI inference.',
+    })
+    await flushPromises()
+
+    expect(wrapper.text()).not.toContain('Problem Statement')
+    expect(wrapper.text()).not.toContain('n/a')
+    expect(wrapper.text()).toContain('Customer Relevance')
+    expect(wrapper.text()).toContain('Relevant for OpenShift AI inference.')
+  })
+
   it('reloads when route month changes and ignores stale out-of-order responses', async () => {
     const requests = []
     apiRequest.mockImplementation(url => new Promise(resolve => {

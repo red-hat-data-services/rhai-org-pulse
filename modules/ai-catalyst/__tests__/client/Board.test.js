@@ -185,7 +185,7 @@ describe('Board', () => {
     expect(wrapper.text()).toContain('Data Science')
   })
 
-  it('renders feasibility verdicts, clamped reasons, distinct gate labels, and remaining sort options', async () => {
+  it('removes the feasibility verdict pill from board cards while keeping summaries, gate labels, and sort options', async () => {
     const navigateTo = vi.fn()
     apiRequest
       .mockResolvedValueOnce({ boards: [{ month: '2026-09', candidateCount: 3 }] })
@@ -243,27 +243,32 @@ describe('Board', () => {
     await flushPromises()
 
     expect(wrapper.text()).not.toContain('Feasibility')
+    expect(wrapper.text()).not.toContain('Feasible')
+    expect(wrapper.text()).not.toContain('Not feasible')
 
     const cards = wrapper.findAllComponents({ name: 'CandidateCard' })
     const cardByTitle = title => cards.find(c => c.find('h3').text() === title)
+    expect(wrapper.findAll('[data-testid="feasibility-verdict"]')).toHaveLength(0)
 
     const runnableCard = cardByTitle('Runnable POC')
-    expect(runnableCard.find('[data-testid="feasibility-verdict"]').text()).toBe('Feasible')
-    expect(runnableCard.find('[data-testid="feasibility-reason"]').text()).toBe('Runs locally via containerfile and demo script.')
-    expect(runnableCard.find('[data-testid="feasibility-reason"]').classes()).toContain('line-clamp-2')
+    expect(runnableCard.find('[data-testid="feasibility-verdict"]').exists()).toBe(false)
+    expect(runnableCard.find('[data-testid="candidate-summary"]').text()).toBe('Runs locally via containerfile and demo script.')
+    expect(runnableCard.find('[data-testid="candidate-summary"]').classes()).toContain('line-clamp-3')
     expect(runnableCard.text()).toContain('Gate: Fail')
 
     const conflictCard = cardByTitle('Conflicting Verdict')
-    expect(conflictCard.find('[data-testid="feasibility-verdict"]').text()).toBe('Not feasible')
-    expect(conflictCard.find('[data-testid="feasibility-reason"]').text()).toBe('Needs proprietary weights that cannot be packaged.')
-    expect(conflictCard.find('[data-testid="feasibility-reason"]').classes()).toContain('line-clamp-2')
+    expect(conflictCard.find('[data-testid="feasibility-verdict"]').exists()).toBe(false)
+    expect(conflictCard.find('[data-testid="candidate-summary"]').text()).toBe('Needs proprietary weights that cannot be packaged.')
+    expect(conflictCard.find('[data-testid="candidate-summary"]').classes()).toContain('line-clamp-3')
     expect(conflictCard.text()).toContain('Gate: Pass')
 
     const unassessedCard = cardByTitle('Legacy Unassessed')
-    expect(unassessedCard.find('[data-testid="feasibility-verdict"]').text()).toBe('Unassessed')
-    expect(unassessedCard.find('[data-testid="feasibility-reason"]').text()).toBe('Pending manual build check.')
-    expect(unassessedCard.find('[data-testid="feasibility-reason"]').classes()).toContain('line-clamp-2')
+    expect(unassessedCard.find('[data-testid="feasibility-verdict"]').exists()).toBe(false)
+    expect(unassessedCard.find('[data-testid="candidate-summary"]').text()).toBe('Pending manual build check.')
+    expect(unassessedCard.find('[data-testid="candidate-summary"]').classes()).toContain('line-clamp-3')
     expect(unassessedCard.text()).toContain('Gate: Pass')
+
+    expect(wrapper.find('[data-testid="feasibility-reason"]').exists()).toBe(false)
 
     const sortOptions = wrapper.findAll('select').at(-1).findAll('option').map(o => o.element.value)
     expect(sortOptions).toEqual(['impact', 'stars', 'newest'])
@@ -273,6 +278,102 @@ describe('Board', () => {
 
     await unassessedCard.find('h3').trigger('click')
     expect(navigateTo).toHaveBeenCalledWith('candidate-detail', { id: 'https://github.com/org/legacy-unassessed', month: '2026-09' })
+  })
+
+  it('renders the board summary from problem statement, classification reason, then feasibility reason', async () => {
+    apiRequest
+      .mockResolvedValueOnce({ boards: [{ month: '2026-09', candidateCount: 6 }] })
+      .mockResolvedValueOnce({
+        candidates: [
+          {
+            uniqueId: 'org/problem',
+            title: 'Problem Statement Wins',
+            category: 'model-inference',
+            source: 'github',
+            impactScore: 9,
+            problemStatement: '  Enterprises need faster attention.  ',
+            classificationReason: 'Classification text',
+            feasibilityReason: 'Feasibility text',
+          },
+          {
+            uniqueId: 'org/whitespace',
+            title: 'Whitespace Problem Statement',
+            category: 'model-inference',
+            source: 'github',
+            impactScore: 8.5,
+            problemStatement: '   ',
+            classificationReason: '  Falls back to classification.  ',
+            feasibilityReason: 'Feasibility text',
+          },
+          {
+            uniqueId: 'org/placeholder',
+            title: 'Placeholder Problem Statement',
+            category: 'model-inference',
+            source: 'github',
+            impactScore: 8,
+            problemStatement: 'none',
+            classificationReason: '  Falls back to classification.  ',
+            feasibilityReason: 'Feasibility text',
+          },
+          {
+            uniqueId: 'org/non-string',
+            title: 'Non-string Fallbacks',
+            category: 'model-inference',
+            source: 'github',
+            impactScore: 7.5,
+            problemStatement: null,
+            classificationReason: {},
+            feasibilityReason: '  Falls back to feasibility.  ',
+          },
+          {
+            uniqueId: 'org/missing',
+            title: 'Missing Fallbacks',
+            category: 'model-inference',
+            source: 'github',
+            impactScore: 7,
+            feasibilityReason: '  Falls back to feasibility.  ',
+          },
+          {
+            uniqueId: 'org/empty',
+            title: 'No Summary',
+            category: 'model-inference',
+            source: 'github',
+            impactScore: 6,
+            problemStatement: '   ',
+            classificationReason: 'n/a',
+            feasibilityReason: '-',
+          },
+        ],
+        pillars: [],
+        total: 6,
+      })
+
+    const wrapper = mount(Board, {
+      global: {
+        provide: {
+          moduleNav: { navigateTo: vi.fn(), goBack: vi.fn(), params: { value: {} } },
+        },
+      },
+    })
+
+    await flushPromises()
+
+    const cards = wrapper.findAllComponents({ name: 'CandidateCard' })
+    const cardByTitle = title => cards.find(c => c.find('h3').text() === title)
+
+    const problemSummary = cardByTitle('Problem Statement Wins').find('[data-testid="candidate-summary"]')
+    expect(problemSummary.text()).toBe('Enterprises need faster attention.')
+    expect(problemSummary.classes()).toContain('line-clamp-3')
+    expect(problemSummary.classes()).toContain('break-words')
+
+    expect(cardByTitle('Whitespace Problem Statement').find('[data-testid="candidate-summary"]').text()).toBe('Falls back to classification.')
+    expect(cardByTitle('Placeholder Problem Statement').find('[data-testid="candidate-summary"]').text()).toBe('Falls back to classification.')
+    expect(cardByTitle('Non-string Fallbacks').find('[data-testid="candidate-summary"]').text()).toBe('Falls back to feasibility.')
+    expect(cardByTitle('Missing Fallbacks').find('[data-testid="candidate-summary"]').text()).toBe('Falls back to feasibility.')
+
+    const emptyCard = cardByTitle('No Summary')
+    expect(emptyCard.find('h3').text()).toBe('No Summary')
+    expect(emptyCard.find('[data-testid="candidate-summary"]').exists()).toBe(false)
   })
 
   it('restores selected month from route params and syncs month changes back to the URL', async () => {

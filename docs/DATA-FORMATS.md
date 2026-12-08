@@ -3654,6 +3654,8 @@ registry below.
     "category": "data-science-engineering",
     "capabilityLabels": ["feature-store", "mlops"],
     "impactScore": 8.8,
+    "problemStatement": "Teams need a feature store that runs on OpenShift without a separate managed service",
+    "classificationReason": "Feature store for ML pipelines",
     "feasible": true,
     "feasibilityReason": "Dockerfile and quickstart run cleanly without proprietary dependencies",
     "feasibilityScore": 8.2,
@@ -3666,6 +3668,12 @@ registry below.
 ]
 ```
 
+The example combines the feed's current prose fields with the feasibility verdict
+fields. Some fixtures and caches, such as
+`fixtures/ai-catalyst/boards/2026-09.json`, omit `problemStatement` and
+`classificationReason`, while others, such as
+`fixtures/ai-catalyst/boards/2026-06.json`, include both.
+
 | Field | Type | Description |
 |-------|------|-------------|
 | `title` | string | Candidate display title |
@@ -3677,8 +3685,10 @@ registry below.
 | `category` | string | Stable strategy-pillar key; must match a pillar key when metadata is available |
 | `capabilityLabels` | string[] | Capability labels parsed from the board feed row |
 | `impactScore` | number/null | Impact score from the board evaluation |
-| `feasible` | boolean/null | Concrete POC feasibility verdict parsed strictly from feed `feasible` (`"yes"` -> `true`, `"no"` -> `false`, blank/missing/`null` -> `null` unassessed). Defaults to `null` at read time on legacy caches |
-| `feasibilityReason` | string | Trimmed plain-text explanation from feed `feasibility_reason` (empty string `""` when absent, blank, or `null`). Defaults to `""` at read time on legacy caches |
+| `problemStatement` | string \| null \| undefined | Optional trimmed plain-text problem statement from feed `problem_statement`; `null` when the feed sends `null`, absent on legacy caches. Not defaulted by read-time normalization; blank, non-string, and placeholder (`none`, `n/a`, `null`, `-`) values are ignored client-side in both the 3-line board summary and the detail view |
+| `classificationReason` | string \| null \| undefined | Optional trimmed plain-text classification reason from feed `classification_reason`; `null` when the feed sends `null`, absent on legacy caches. Used as the board summary fallback after `problemStatement`; blank, non-string, and placeholder (`none`, `n/a`, `null`, `-`) values are ignored client-side just like `problemStatement`, falling back to `feasibilityReason`. The candidate detail view shows it under `Classification Reason` when `problemStatement` is absent |
+| `feasible` | boolean/null | Concrete POC feasibility verdict parsed strictly from feed `feasible` (`"yes"` -> `true`, `"no"` -> `false`, blank/missing/`null` -> `null` unassessed). Defaults to `null` at read time on legacy caches. The feasibility verdict pill appears only on the candidate detail view; Monthly Board cards omit it for all three states |
+| `feasibilityReason` | string | Trimmed plain-text explanation from feed `feasibility_reason` (empty string `""` when absent, blank, or `null`). Defaults to `""` at read time on legacy caches. Last fallback for the board summary after `problemStatement` and `classificationReason` |
 | `feasibilityScore` | number/null | Legacy numeric feasibility score kept for API compatibility; never used to infer `feasible` |
 | `boardFeasibilityScore` | number/null | Legacy board feasibility score kept for API compatibility (`sort=feasibility`, `/stats`); never used to infer `feasible` |
 | `boardFeasibilityEstimated` | boolean/null | Legacy flag indicating whether `boardFeasibilityScore` was estimated; `null` when unknown or blank |

@@ -11,12 +11,15 @@ const props = defineProps({
 
 const emit = defineEmits(['select'])
 
-const { getDecisionStatus, getDecisionMeta, getFeasibilityMeta, getSourceLabel } = useCategories()
+const { getDecisionStatus, getDecisionMeta, getSourceLabel, cleanText } = useCategories()
 
 const decisionStatus = computed(() => getDecisionStatus(props.candidate))
 const decisionMeta = computed(() => getDecisionMeta(decisionStatus.value))
-const feasibilityMeta = computed(() => getFeasibilityMeta(props.candidate.feasible))
-const feasibilityReason = computed(() => String(props.candidate.feasibilityReason || '').trim())
+const candidateSummary = computed(() =>
+  cleanText(props.candidate.problemStatement) ||
+  cleanText(props.candidate.classificationReason) ||
+  cleanText(props.candidate.feasibilityReason)
+)
 const sourceLabel = computed(() => getSourceLabel(props.candidate.source))
 const starsDisplay = computed(() => {
   const s = props.candidate.stars
@@ -27,7 +30,7 @@ const starsDisplay = computed(() => {
 
 <template>
   <div
-    class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4 hover:border-primary-400 dark:hover:border-primary-500 transition-colors cursor-pointer"
+    class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4 hover:border-primary-400 dark:hover:border-primary-500 transition-colors cursor-pointer flex flex-col"
     @click="emit('select', candidate)"
   >
     <!-- Header -->
@@ -50,18 +53,10 @@ const starsDisplay = computed(() => {
       </div>
     </div>
 
-    <!-- Scores & feasibility verdict -->
+    <!-- Impact & stars -->
     <div class="flex flex-wrap items-center gap-3 mb-3">
       <ScoreGauge :score="candidate.impactScore" label="Impact" />
-      <div class="min-w-0 flex-1">
-        <span
-          data-testid="feasibility-verdict"
-          :class="['inline-block text-xs font-medium px-2 py-0.5 rounded', feasibilityMeta.bgClass, feasibilityMeta.textClass]"
-        >
-          {{ feasibilityMeta.label }}
-        </span>
-      </div>
-      <div class="text-right shrink-0">
+      <div class="text-right shrink-0 ml-auto">
         <div class="flex items-center justify-end gap-1 text-xs text-gray-500 dark:text-gray-400">
           <svg class="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 16 16"><path d="M8 .25a.75.75 0 01.673.418l1.882 3.815 4.21.612a.75.75 0 01.416 1.279l-3.046 2.97.719 4.192a.75.75 0 01-1.088.791L8 12.347l-3.766 1.98a.75.75 0 01-1.088-.79l.72-4.194L.818 6.374a.75.75 0 01.416-1.28l4.21-.611L7.327.668A.75.75 0 018 .25z"/></svg>
           {{ starsDisplay }}
@@ -71,15 +66,15 @@ const starsDisplay = computed(() => {
     </div>
 
     <p
-      v-if="feasibilityReason"
-      data-testid="feasibility-reason"
-      class="text-xs text-gray-600 dark:text-gray-400 line-clamp-2 break-words mb-3"
+      v-if="candidateSummary"
+      data-testid="candidate-summary"
+      class="text-xs text-gray-600 dark:text-gray-400 line-clamp-3 break-words mb-3"
     >
-      {{ feasibilityReason }}
+      {{ candidateSummary }}
     </p>
 
     <!-- Gate & decision -->
-    <div class="flex items-center gap-2 text-xs">
+    <div class="flex items-center gap-2 text-xs mt-auto">
       <span
         v-if="candidate.boardPassesGate != null"
         :class="[
