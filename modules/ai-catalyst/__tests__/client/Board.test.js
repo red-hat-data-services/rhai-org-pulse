@@ -185,7 +185,7 @@ describe('Board', () => {
     expect(wrapper.text()).toContain('Data Science')
   })
 
-  it('hides the green Feasible verdict, keeps Not feasible and Unassessed, clamps candidate summaries, and keeps gate labels and sort options', async () => {
+  it('removes the feasibility verdict pill from board cards while keeping summaries, gate labels, and sort options', async () => {
     const navigateTo = vi.fn()
     apiRequest
       .mockResolvedValueOnce({ boards: [{ month: '2026-09', candidateCount: 3 }] })
@@ -242,25 +242,30 @@ describe('Board', () => {
 
     await flushPromises()
 
+    expect(wrapper.text()).not.toContain('Feasibility')
+    expect(wrapper.text()).not.toContain('Feasible')
+    expect(wrapper.text()).not.toContain('Not feasible')
+
     const cards = wrapper.findAllComponents({ name: 'CandidateCard' })
     const cardByTitle = title => cards.find(c => c.find('h3').text() === title)
+    expect(wrapper.findAll('[data-testid="feasibility-verdict"]')).toHaveLength(0)
 
     const runnableCard = cardByTitle('Runnable POC')
     expect(runnableCard.find('[data-testid="feasibility-verdict"]').exists()).toBe(false)
     expect(runnableCard.find('[data-testid="candidate-summary"]').text()).toBe('Runs locally via containerfile and demo script.')
-    expect(runnableCard.find('[data-testid="candidate-summary"]').classes()).toContain('line-clamp-2')
+    expect(runnableCard.find('[data-testid="candidate-summary"]').classes()).toContain('line-clamp-3')
     expect(runnableCard.text()).toContain('Gate: Fail')
 
     const conflictCard = cardByTitle('Conflicting Verdict')
-    expect(conflictCard.find('[data-testid="feasibility-verdict"]').text()).toBe('Not feasible')
+    expect(conflictCard.find('[data-testid="feasibility-verdict"]').exists()).toBe(false)
     expect(conflictCard.find('[data-testid="candidate-summary"]').text()).toBe('Needs proprietary weights that cannot be packaged.')
-    expect(conflictCard.find('[data-testid="candidate-summary"]').classes()).toContain('line-clamp-2')
+    expect(conflictCard.find('[data-testid="candidate-summary"]').classes()).toContain('line-clamp-3')
     expect(conflictCard.text()).toContain('Gate: Pass')
 
     const unassessedCard = cardByTitle('Legacy Unassessed')
-    expect(unassessedCard.find('[data-testid="feasibility-verdict"]').text()).toBe('Unassessed')
+    expect(unassessedCard.find('[data-testid="feasibility-verdict"]').exists()).toBe(false)
     expect(unassessedCard.find('[data-testid="candidate-summary"]').text()).toBe('Pending manual build check.')
-    expect(unassessedCard.find('[data-testid="candidate-summary"]').classes()).toContain('line-clamp-2')
+    expect(unassessedCard.find('[data-testid="candidate-summary"]').classes()).toContain('line-clamp-3')
     expect(unassessedCard.text()).toContain('Gate: Pass')
 
     expect(wrapper.find('[data-testid="feasibility-reason"]').exists()).toBe(false)
@@ -358,7 +363,7 @@ describe('Board', () => {
 
     const problemSummary = cardByTitle('Problem Statement Wins').find('[data-testid="candidate-summary"]')
     expect(problemSummary.text()).toBe('Enterprises need faster attention.')
-    expect(problemSummary.classes()).toContain('line-clamp-2')
+    expect(problemSummary.classes()).toContain('line-clamp-3')
     expect(problemSummary.classes()).toContain('break-words')
 
     expect(cardByTitle('Whitespace Problem Statement').find('[data-testid="candidate-summary"]').text()).toBe('Falls back to classification.')

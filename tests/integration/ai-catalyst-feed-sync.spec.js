@@ -602,16 +602,17 @@ test.describe('AI Catalyst feed sync (local stub) @ai-catalyst', () => {
       'Low Impact High Legacy',
     ]);
     const cardFor = title => page.locator('main .grid > div').filter({ has: page.locator('h3', { hasText: title }) });
-    await expect(cardFor('Top Impact Candidate').locator('[data-testid="feasibility-verdict"]')).toHaveText('Not feasible');
+    await expect(cardFor('Top Impact Candidate').locator('[data-testid="feasibility-verdict"]')).toHaveCount(0);
     await expect(cardFor('Top Impact Candidate')).toContainText('Gate: Pass');
     await expect(cardFor('Top Impact Candidate').locator('[data-testid="candidate-summary"]')).toHaveText('Customers need a runnable inference stack without proprietary weights.');
     await expect(cardFor('Mid Impact Candidate').locator('[data-testid="feasibility-verdict"]')).toHaveCount(0);
     await expect(cardFor('Mid Impact Candidate')).toContainText('Gate: Fail');
     await expect(cardFor('Mid Impact Candidate').locator('[data-testid="candidate-summary"]')).toHaveText('Agent framework candidate with a verified demo.');
-    await expect(cardFor('Low Impact High Legacy').locator('[data-testid="feasibility-verdict"]')).toHaveText('Unassessed');
+    await expect(cardFor('Low Impact High Legacy').locator('[data-testid="feasibility-verdict"]')).toHaveCount(0);
     await expect(cardFor('Low Impact High Legacy')).toContainText('Gate: Pass');
     await expect(cardFor('Low Impact High Legacy').locator('[data-testid="candidate-summary"]')).toHaveText('Still waiting on test run.');
     await expect(page.locator('[data-testid="feasibility-reason"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="feasibility-verdict"]')).toHaveCount(0);
 
     // Open the producer-ID candidate, then go back.
     const candidateButton = page.getByRole('button', { name: 'Top Impact Candidate', exact: true });
@@ -635,7 +636,7 @@ test.describe('AI Catalyst feed sync (local stub) @ai-catalyst', () => {
     await expect(page.locator('main .grid h3')).toHaveText(['Flag Only Runnable', 'Flag Only Unassessed']);
     await expect(cardFor('Flag Only Runnable').locator('[data-testid="feasibility-verdict"]')).toHaveCount(0);
     await expect(cardFor('Flag Only Runnable').locator('[data-testid="candidate-summary"]')).toHaveText('Clean container build with reproducible demo.');
-    await expect(cardFor('Flag Only Unassessed').locator('[data-testid="feasibility-verdict"]')).toHaveText('Unassessed');
+    await expect(cardFor('Flag Only Unassessed').locator('[data-testid="feasibility-verdict"]')).toHaveCount(0);
 
     await page.getByRole('button', { name: 'Flag Only Runnable', exact: true }).click();
     await expect(page.locator('main h1')).toHaveText('Flag Only Runnable');
@@ -648,7 +649,7 @@ test.describe('AI Catalyst feed sync (local stub) @ai-catalyst', () => {
     // and Back returns directly to 2026-05.
     await page.locator('select').first().selectOption('2026-05');
     await expect(page.locator('main .grid h3')).toHaveText(['Legacy Link Candidate', 'Top Impact Candidate']);
-    await expect(cardFor('Top Impact Candidate').locator('[data-testid="feasibility-verdict"]')).toHaveText('Unassessed');
+    await expect(cardFor('Top Impact Candidate').locator('[data-testid="feasibility-verdict"]')).toHaveCount(0);
     await page.locator('main .grid h3').filter({ hasText: 'Top Impact Candidate' }).click();
     await expect(page.locator('main h1')).toHaveText('Top Impact Candidate');
     await expect(page.locator('[data-testid="feasibility-verdict"]')).toHaveText('Unassessed');

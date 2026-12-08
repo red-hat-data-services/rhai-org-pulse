@@ -22,7 +22,7 @@ for (const [path, heading] of [
     await page.locator('main select').first().selectOption('2026-09');
     await expect(page).toHaveURL(/month=2026-09$/);
     await expect(page.getByText('Board for 2026-08 is unavailable.')).toHaveCount(0);
-    await expect(page.getByTestId(heading === 'Monthly Board' ? 'feasibility-verdict' : 'highlight-card').first()).toBeVisible();
+    await expect(page.locator(heading === 'Monthly Board' ? 'main .grid h3' : '[data-testid="highlight-card"]').first()).toBeVisible();
   });
 
   test(`@ai-catalyst ${heading} waits for the index and finishes loading an empty list`, async ({ page }) => {
@@ -188,6 +188,7 @@ test.describe('AI Catalyst Module @ai-catalyst', () => {
     const dataScienceFilter = page.locator('button').filter({ hasText: 'Data Science' }).first();
     await expect(dataScienceFilter).toBeVisible();
     await expect(page.locator('[data-testid="feasibility-reason"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="feasibility-verdict"]')).toHaveCount(0);
     await expect(page.locator('[data-testid="candidate-summary"]')).toHaveCount(5);
     await dataScienceFilter.click();
 
@@ -208,6 +209,7 @@ test.describe('AI Catalyst Module @ai-catalyst', () => {
     const vllmCard = page.locator('main .grid > div').filter({ has: page.locator('h3', { hasText: 'vLLM Attention Surgeon' }) });
     await expect(vllmCard.locator('[data-testid="candidate-summary"]')).toContainText('Large language models waste compute on redundant attention heads.');
     await expect(page.locator('[data-testid="candidate-summary"]')).toHaveCount(14);
+    await expect(page.locator('[data-testid="feasibility-verdict"]')).toHaveCount(0);
 
     const appErrors = page.errors.filter(e => !/status of (429|404)/.test(e.message));
     expect(appErrors).toHaveLength(0);

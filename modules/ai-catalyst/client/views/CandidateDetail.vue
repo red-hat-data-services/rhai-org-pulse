@@ -9,7 +9,7 @@ import ScoreBreakdown from '../components/ScoreBreakdown.vue'
 const nav = inject('moduleNav')
 const MODULE_API = '/modules/ai-catalyst'
 
-const { getDecisionStatus, getDecisionMeta, getFeasibilityMeta, getSourceLabel } = useCategories()
+const { getDecisionStatus, getDecisionMeta, getFeasibilityMeta, getSourceLabel, hasValue, cleanText } = useCategories()
 
 const candidate = ref(null)
 const loading = ref(true)
@@ -52,7 +52,7 @@ watch([candidateId, candidateMonth], () => {
 const decisionStatus = computed(() => candidate.value ? getDecisionStatus(candidate.value) : 'pending')
 const decisionMeta = computed(() => getDecisionMeta(decisionStatus.value))
 const feasibilityMeta = computed(() => getFeasibilityMeta(candidate.value?.feasible))
-const feasibilityReason = computed(() => String(candidate.value?.feasibilityReason || '').trim())
+const feasibilityReason = computed(() => cleanText(candidate.value?.feasibilityReason))
 const gateNote = computed(() => {
   const text = String(candidate.value?.boardGateReason || '').trim()
   if (text === feasibilityReason.value || /^Repo feasibility -?\d+(?:\.\d+)? (?:meets|is below) the >= -?\d+ monthly board gate\.$/i.test(text)) return ''
@@ -78,16 +78,7 @@ const isRepoProject = computed(() => {
   return src === 'github'
 })
 
-/** Treat blank and placeholder cells (none, n/a, null, -) as absent. */
-function hasValue(val) {
-  const text = String(val ?? '').trim()
-  return text !== '' && !/^(none|n\/a|null|-)$/i.test(text)
-}
-
-function cleanText(val) {
-  return typeof val === 'string' && hasValue(val) ? val.trim() : ''
-}
-
+/** Generated content fields, filtered through the shared placeholder helper. */
 const problemStatement = computed(() => cleanText(candidate.value?.problemStatement))
 const proposedPoc = computed(() => cleanText(candidate.value?.proposedPoc))
 const expectedOutcome = computed(() => cleanText(candidate.value?.expectedOutcome))

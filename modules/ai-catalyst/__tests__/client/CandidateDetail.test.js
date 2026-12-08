@@ -202,6 +202,20 @@ describe('CandidateDetail feed-field rendering', () => {
     expect(wrapper.text()).not.toContain('none')
   })
 
+  it('omits a placeholder feasibility reason while keeping the verdict pill', async () => {
+    const wrapper = mountWith({
+      title: 'Project',
+      category: 'agentic-ai',
+      feasible: true,
+      feasibilityReason: 'n/a',
+    })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="feasibility-verdict"]').text()).toBe('Feasible')
+    expect(wrapper.find('[data-testid="feasibility-reason"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('n/a')
+  })
+
   it('keeps customer relevance when the problem statement is a placeholder', async () => {
     const wrapper = mountWith({
       title: 'Project',
