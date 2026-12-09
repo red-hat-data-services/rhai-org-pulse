@@ -483,6 +483,42 @@ test.describe('AI Impact Build & Release @ai-impact', () => {
 
     expect(page.errors).toHaveLength(0);
   });
+
+  test('persists status and version filters in the URL across reload', async ({ page }) => {
+    const statusButton = page.getByRole('button', { name: /All statuses/ });
+    await statusButton.click();
+    const statusMenu = page.getByTestId('status-filter-menu');
+    await statusMenu.locator('input[type="checkbox"][value="in-progress"]').check();
+    await statusMenu.locator('input[type="checkbox"][value="in_queue"]').check();
+    await statusMenu.getByRole('button', { name: 'Done' }).click();
+
+    await page.getByRole('button', { name: /All versions/ }).nth(1).click();
+    const versionMenu = page.getByTestId('version-filter-menu');
+    const versionCheckboxes = versionMenu.locator('input[type="checkbox"]');
+    expect(await versionCheckboxes.count()).toBeGreaterThan(0);
+    const firstVersionValue = await versionCheckboxes.first().getAttribute('value');
+    await versionCheckboxes.first().check();
+    await versionMenu.getByRole('button', { name: 'Done' }).click();
+
+    await expect.poll(() => {
+      const hash = page.url().split('#')[1] || '';
+      const query = hash.includes('?') ? hash.split('?')[1] : '';
+      const params = new URLSearchParams(query);
+      return [params.get('coStatus'), params.get('coVersions')];
+    }).toEqual([
+      JSON.stringify(['in-progress', 'in_queue']),
+      JSON.stringify([firstVersionValue])
+    ]);
+
+    await page.reload();
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    await expect(page.getByRole('button', { name: 'Remove In Progress' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Remove In Queue' })).toBeVisible();
+
+    expect(page.errors).toHaveLength(0);
+  });
 });
 
 /**
