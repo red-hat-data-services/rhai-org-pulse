@@ -100,6 +100,25 @@ history and missing wheel classifications are displayed as supplied by the
 dashboard. The catalog update date does not guarantee every package index
 was refreshed successfully.
 
+### System Health promotion gates
+
+Set `PROMOTION_GATES_API_URL` in `.env`, or the Promotion gates dashboard API
+URL in **Settings → System Health**, to the AIPCC Dashboard API base URL.
+There is no default URL. Restart the Express server after changing `.env`.
+
+The base URL must be the prefix that makes these upstream paths valid:
+`GET /promotion-gates/latest`, `GET /promotion-gates/jobs`,
+`GET /promotion-gates/jobs/{prNumber}`, and `GET /promotion-gates/summary`.
+For example, if the latest endpoint is
+`https://dashboard.example.com/promotion-gates/latest`, set the base URL to
+`https://dashboard.example.com`. If the dashboard serves its API under an
+`/api` prefix, include that prefix in the base URL.
+
+A URL saved in Settings takes precedence over `PROMOTION_GATES_API_URL`.
+The setting is non-secret and has no API-token configuration; the module
+server proxies requests to the dashboard so the browser does not need CORS
+access to it.
+
 ### 4. Configure roster sync (first run)
 
 On first launch, a yellow banner will appear directing you to **Settings**. There you can configure:
