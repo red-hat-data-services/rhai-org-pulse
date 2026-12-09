@@ -7,13 +7,13 @@ function applyLinks(data, links) {
     for (const epic of group.epics || []) {
       const epicLinks = links[epic.key]
       if (epicLinks) {
-        epic.merge_requests = epicLinks.merge_requests
+        epic.pull_requests = epicLinks.pull_requests
         epic.pipeline_runs = epicLinks.pipeline_runs
       }
       for (const child of epic.children || []) {
         const childLinks = links[child.key]
         if (childLinks) {
-          child.merge_requests = childLinks.merge_requests
+          child.pull_requests = childLinks.pull_requests
           child.pipeline_run = childLinks.pipeline_run
         }
       }

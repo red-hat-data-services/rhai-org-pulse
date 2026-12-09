@@ -11,9 +11,9 @@ const RHELAI_CONFIGS = [
 const RELEASE_PROJECT = 'RHAI';
 const FEATURE_PROJECT = 'RHAISTRAT';
 const JIRA_HOST_DEFAULT = 'https://redhat.atlassian.net';
-const GITLAB_HOST_DEFAULT = 'https://gitlab.com';
+const PMC_REPOSITORY_DEFAULT = 'red-hat-data-services/aipcc-product-management-configs';
 const pmcSnapshotCache = new Map();
-const pmcMergeRequestCache = new Map();
+const pmcPullRequestCache = new Map();
 const triggerOptionsCache = new Map();
 const TRIGGER_OPTIONS_CACHE_TTL = 30_000;
 const VERSION_TAG_PATTERN = /^(?:\d+\.\d+\.\d+)(?:-(?:ea|fast)\.\d+)?$/;
@@ -370,7 +370,7 @@ function checklistPlan(input, components) {
   if (bumpEligible) cards.push({
     kind: 'checklist', labels: [],
     summary: `Bump ${input.product} ${input.version} version tags for next z-stream`,
-    text: 'After the production release succeeds, the automated post-release version-bump workflow updates the PMC tags, generates the KRD changes with PMT, opens MRs in both repositories, and closes this card after both MRs are created.',
+    text: 'After the production release succeeds, the automated post-release version-bump workflow updates the PMC tags, generates the KRD changes with PMT, opens a PMC PR and a KRD MR, and closes this card after both are created.',
   });
   else notCreated.push({
     summary: `Bump ${input.product} ${input.version} version tags for next z-stream`,
@@ -517,12 +517,17 @@ function assertAuthorized(files, product, kerberosId) {
   }
 }
 
-function createGitlabClient({ baseUrl = GITLAB_HOST_DEFAULT, project, token, fetchFn = fetch }) {
-  if (!token) throw new Error('PMC GitLab read token is not configured (set PMC_GITLAB_TOKEN)');
-  if (!project) throw new Error('PMC GitLab project is not configured (set PMC_GITLAB_PROJECT)');
-  const host = baseUrl.replace(/\/$/, '');
-  const projectId = /%2f/i.test(project) ? project : encodeURIComponent(project);
+function createGithubClient({ repository = PMC_REPOSITORY_DEFAULT, getToken, fetchFn = fetch }) {
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repository)) throw new Error('Invalid PMC_GITHUB_REPOSITORY (expected owner/repo)');
+  const [owner, repo] = repository.split('/');
+  const repoPath = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
+  const cacheScope = `github|${repository}`;
   const cacheTtl = 300000;
+  function tokenForRequest() {
+    const token = getToken?.();
+    if (!token) throw new Error('PMC GitHub read token is not configured (set GITHUB_APP_* or GITHUB_TOKEN)');
+    return token;
+  }
   async function fetchResponse(url, options) {
     let lastError;
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -533,49 +538,49 @@ function createGitlabClient({ baseUrl = GITLAB_HOST_DEFAULT, project, token, fet
         lastError = error;
         if (attempt === 2) {
           const cause = error.cause?.message || error.message;
-          throw new Error(`PMC GitLab request failed for ${url}: ${cause}`, { cause: error });
+          throw new Error(`PMC GitHub request failed for ${url}: ${cause}`, { cause: error });
         }
       }
       await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1)));
     }
     throw lastError;
   }
-  async function request(path) {
-    const url = `${host}/api/v4${path}`;
+  async function request(path, accept = 'application/vnd.github+json') {
+    const token = tokenForRequest();
+    const url = `https://api.github.com${repoPath}${path}`;
     const response = await fetchResponse(url, {
-      headers: { Accept: 'application/json', 'PRIVATE-TOKEN': token },
+      headers: {
+        Accept: accept,
+        Authorization: `Bearer ${token}`,
+        'X-GitHub-Api-Version': '2022-11-28',
+        'User-Agent': 'org-pulse',
+      },
     });
-    if (!response.ok) throw new Error(`PMC GitLab API returned HTTP ${response.status}`);
-    return response.json();
-  }
-  async function listTree(path, ref, recursive = false) {
-    const entries = [];
-    for (let page = 1; ; page++) {
-      const params = new URLSearchParams({ ref, per_page: '100', page: String(page) });
-      if (path) params.set('path', path);
-      if (recursive) params.set('recursive', 'true');
-      const pageEntries = await request(`/projects/${projectId}/repository/tree?${params}`);
-      entries.push(...(Array.isArray(pageEntries) ? pageEntries : []));
-      if (!Array.isArray(pageEntries) || pageEntries.length < 100) break;
+    if (!response.ok) {
+      const error = new Error(`PMC GitHub API returned HTTP ${response.status} for ${path}`);
+      error.status = response.status;
+      throw error;
     }
+    return accept === 'application/vnd.github.raw+json' ? response.text() : response.json();
+  }
+  const encodePath = path => path.split('/').map(encodeURIComponent).join('/');
+  async function listTree(path, sha) {
+    const entries = await request(`/contents${path ? `/${encodePath(path)}` : ''}?ref=${sha}`);
+    if (!Array.isArray(entries)) throw new Error(`PMC GitHub directory listing failed for ${path || '/'}`);
     return entries;
   }
-  async function readFile(path, ref) {
-    const url = `${host}/api/v4/projects/${projectId}/repository/files/${encodeURIComponent(path)}/raw?ref=${encodeURIComponent(ref)}`;
-    const response = await fetchResponse(url, {
-      headers: { Accept: 'text/plain', 'PRIVATE-TOKEN': token },
-    });
-    if (!response.ok) throw new Error(`Unable to read PMC file ${path} at ${ref}: HTTP ${response.status}`);
-    return response.text();
+  async function readFile(path, sha) {
+    return request(`/contents/${encodePath(path)}?ref=${sha}`, 'application/vnd.github.raw+json');
   }
   async function resolveRef(ref, forceRefresh = false) {
-    const cacheKey = `${host}|${projectId}|commit|${ref}`;
+    tokenForRequest();
+    const cacheKey = `${cacheScope}|commit|${ref}`;
     if (forceRefresh) pmcSnapshotCache.delete(cacheKey);
     const cached = pmcSnapshotCache.get(cacheKey);
     if (cached?.value && cached.expiresAt > Date.now()) return cached.value;
     if (cached?.promise) return cached.promise;
-    const pending = request(`/projects/${projectId}/repository/commits/${encodeURIComponent(ref)}`).then(commit => {
-      const sha = commit.id || commit.sha;
+    const pending = request(`/commits/${encodeURIComponent(ref)}`).then(commit => {
+      const sha = commit.sha;
       if (!sha) throw new Error(`PMC ref ${ref} did not resolve to a commit SHA`);
       return sha;
     });
@@ -583,7 +588,7 @@ function createGitlabClient({ baseUrl = GITLAB_HOST_DEFAULT, project, token, fet
     try {
       const sha = await pending;
       pmcSnapshotCache.set(cacheKey, { value: sha, expiresAt: Date.now() + cacheTtl });
-      pmcSnapshotCache.set(`${host}|${projectId}|commit|${sha}`, { value: sha, expiresAt: Date.now() + cacheTtl });
+      pmcSnapshotCache.set(`${cacheScope}|commit|${sha}`, { value: sha, expiresAt: Date.now() + cacheTtl });
       return sha;
     } catch (error) {
       pmcSnapshotCache.delete(cacheKey);
@@ -592,20 +597,20 @@ function createGitlabClient({ baseUrl = GITLAB_HOST_DEFAULT, project, token, fet
   }
   async function repositoryCatalog(ref, forceRefresh = false) {
     const sha = await resolveRef(ref, forceRefresh);
-    const cacheKey = `${host}|${projectId}|catalog|${sha}`;
+    const cacheKey = `${cacheScope}|catalog|${sha}`;
     if (forceRefresh) pmcSnapshotCache.delete(cacheKey);
     const cached = pmcSnapshotCache.get(cacheKey);
     if (cached?.value && cached.expiresAt > Date.now()) return { sha, ...cached.value };
     if (cached?.promise) return { sha, ...(await cached.promise) };
     const pending = (async () => {
-      const root = await listTree('', sha, false);
+      const root = await listTree('', sha);
       const products = [];
-      const productDirectories = new Set(root.filter(entry => entry.type === 'tree').map(entry => entry.path));
+      const productDirectories = new Set(root.filter(entry => entry.type === 'dir').map(entry => entry.path));
       for (const product of PRODUCTS.filter(value => productDirectories.has(value))) {
-        const entries = await listTree(product, sha, false);
-        if (!entries.some(entry => entry.type === 'blob' && entry.path === `${product}/owners.yaml`)) continue;
+        const entries = await listTree(product, sha);
+        if (!entries.some(entry => entry.type === 'file' && entry.path === `${product}/owners.yaml`)) continue;
         const branches = entries
-          .filter(entry => entry.type === 'tree')
+          .filter(entry => entry.type === 'dir')
           .map(entry => entry.path.slice(`${product}/`.length))
           .filter(Boolean);
         products.push({
@@ -631,7 +636,7 @@ function createGitlabClient({ baseUrl = GITLAB_HOST_DEFAULT, project, token, fet
   async function selective(ref, paths, forceRefresh = false) {
     const sha = await resolveRef(ref, forceRefresh);
     const uniquePaths = [...new Set(paths)].sort();
-    const cacheKey = `${host}|${projectId}|files|${sha}|${uniquePaths.join(',')}`;
+    const cacheKey = `${cacheScope}|files|${sha}|${uniquePaths.join(',')}`;
     if (forceRefresh) pmcSnapshotCache.delete(cacheKey);
     const cached = pmcSnapshotCache.get(cacheKey);
     if (cached?.value && cached.expiresAt > Date.now()) return { sha, files: cached.value };
@@ -646,7 +651,7 @@ function createGitlabClient({ baseUrl = GITLAB_HOST_DEFAULT, project, token, fet
           files[path] = await readFile(path, sha);
         } catch (error) {
           const optionalFamily = /^rhelai\/[^/]+\/config-(?:containers|disk-images|disk-image-containers)\.yaml$/.test(path);
-          if (!(error.message.includes('HTTP 404') && optionalFamily)) throw error;
+          if (!(error.status === 404 && optionalFamily)) throw error;
         }
         return readNext();
       }
@@ -670,64 +675,62 @@ function createGitlabClient({ baseUrl = GITLAB_HOST_DEFAULT, project, token, fet
       paths.add(`${product.key}/owners.yaml`);
       for (const branch of product.branches) for (const path of branch.config_paths) paths.add(path);
     }
-    const files = await selective(ref, [...paths], false);
+    const files = await selective(catalog.sha, [...paths], false);
     return { sha: catalog.sha, files: files.files };
   }
-  async function listMergeRequests() {
-    const cacheKey = `${host}|${projectId}|merge-requests`;
-    const cached = pmcMergeRequestCache.get(cacheKey);
+  async function listPullRequests() {
+    tokenForRequest();
+    const cacheKey = `${cacheScope}|pull-requests`;
+    const cached = pmcPullRequestCache.get(cacheKey);
     if (cached?.value && cached.expiresAt > Date.now()) return cached.value;
     if (cached?.promise) return cached.promise;
     const pending = (async () => {
-      const mergeRequests = [];
+      const pullRequests = [];
       for (let page = 1; page <= 10; page++) {
         const params = new URLSearchParams({
-          state: 'all', order_by: 'updated_at', sort: 'desc', per_page: '100', page: String(page),
+          state: 'all', sort: 'updated', direction: 'desc', per_page: '100', page: String(page),
         });
-        const pageItems = await request(`/projects/${projectId}/merge_requests?${params}`);
-        mergeRequests.push(...(Array.isArray(pageItems) ? pageItems : []));
+        const pageItems = await request(`/pulls?${params}`);
+        pullRequests.push(...(Array.isArray(pageItems) ? pageItems : []));
         if (!Array.isArray(pageItems) || pageItems.length < 100) break;
       }
-      return mergeRequests.map(mr => ({
-        iid: mr.iid,
-        title: mr.title || '',
-        state: mr.state || '',
-        web_url: mr.web_url || '',
-        source_branch: mr.source_branch || '',
-        created_at: mr.created_at || null,
-        updated_at: mr.updated_at || null,
+      return pullRequests.map(pr => ({
+        number: pr.number,
+        title: pr.title || '',
+        state: pr.merged_at ? 'merged' : pr.state || '',
+        url: pr.html_url || '',
+        source_branch: pr.head?.ref || '',
+        created_at: pr.created_at || null,
+        updated_at: pr.updated_at || null,
       }));
     })();
-    pmcMergeRequestCache.set(cacheKey, { promise: pending, expiresAt: Date.now() + cacheTtl });
+    pmcPullRequestCache.set(cacheKey, { promise: pending, expiresAt: Date.now() + cacheTtl });
     try {
       const value = await pending;
-      pmcMergeRequestCache.set(cacheKey, { value, expiresAt: Date.now() + cacheTtl });
+      pmcPullRequestCache.set(cacheKey, { value, expiresAt: Date.now() + cacheTtl });
       return value;
     } catch (error) {
-      pmcMergeRequestCache.delete(cacheKey);
+      pmcPullRequestCache.delete(cacheKey);
       throw error;
     }
   }
-  return { snapshot, selective, repositoryCatalog, resolveRef, listMergeRequests };
+  return { snapshot, selective, repositoryCatalog, resolveRef, listPullRequests };
 }
 
-function gitlabFor(context, deps = {}) {
-  const secrets = context.secrets || {};
-  return deps.gitlab || createGitlabClient({
-    baseUrl: secrets.PMC_GITLAB_BASE_URL || GITLAB_HOST_DEFAULT,
-    project: secrets.PMC_GITLAB_PROJECT,
-    token: secrets.PMC_GITLAB_TOKEN || secrets.GITLAB_TOKEN,
+function githubFor(context, deps = {}) {
+  return deps.github || createGithubClient({
+    repository: context.secrets?.PMC_GITHUB_REPOSITORY || PMC_REPOSITORY_DEFAULT,
+    getToken: () => context.secrets?.GITHUB_TOKEN,
     fetchFn: deps.fetchFn,
   });
 }
 
 function pmcRef(context) {
-  return context.secrets?.PMC_GITLAB_REF || 'main';
+  return context.secrets?.PMC_GITHUB_REF || 'main';
 }
 
-async function loadPmcBranches(context, deps, candidates, forceRefresh = false) {
-  const ref = pmcRef(context);
-  const client = gitlabFor(context, deps);
+async function loadPmcBranches(context, deps, candidates, forceRefresh = false, ref = pmcRef(context)) {
+  const client = githubFor(context, deps);
   const selected = candidates.map(candidate => ({
     ...candidate,
     branch: String(candidate.branch).trim(),
@@ -751,7 +754,7 @@ async function loadPmcBranch(context, deps, product, branch, forceRefresh = fals
 }
 
 async function loadReleaseEpicOptions(context, deps, product, branch) {
-  const client = gitlabFor(context, deps);
+  const client = githubFor(context, deps);
   const ref = pmcRef(context);
   const catalog = await client.repositoryCatalog(ref);
   const products = catalog.products.map(item => ({
@@ -760,14 +763,14 @@ async function loadReleaseEpicOptions(context, deps, product, branch) {
   }));
   if (!product && !branch) return { sha: catalog.sha, ref, products };
   if (!product || !branch) throw new Error('product and branch must be selected together');
-  const selected = await loadPmcBranch(context, deps, product, branch);
+  const selected = await loadPmcBranches(context, deps, [{ product, branch }], false, catalog.sha);
   const selectedProduct = selected.products[0];
   const selectedBranch = selectedProduct.branches[0];
   const productEntry = products.find(item => item.key === product);
   if (productEntry) {
     productEntry.branches = productEntry.branches.map(item => item.branch === selectedBranch.branch ? selectedBranch : item);
   }
-  return { sha: selected.sha, ref: selected.ref, products };
+  return { sha: selected.sha, ref, products };
 }
 
 async function findFeatures(jira, input) {
@@ -1525,7 +1528,7 @@ async function loadTriggerOptions(jira, context, req, deps = {}) {
       return null;
     }
   }).filter(item => item && PRODUCTS.includes(item.epic.product) && item.epic.branch && item.epic.version);
-  const client = gitlabFor(context, deps);
+  const client = githubFor(context, deps);
   const ref = pmcRef(context);
   const products = [...new Set(parsed.map(({ epic }) => epic.product))];
   const owners = await client.selective(ref, ['owners-groups.yaml', ...products.map(product => `${product}/owners.yaml`)]);
@@ -2163,7 +2166,7 @@ function registerReleaseEpicRoutes(router, context, deps = {}) {
       }
        const result = await mutateTriggerRelease(getJira(), pmc, issue, req.body || {});
       invalidateTriggerOptionsCache();
-      pmcMergeRequestCache.clear();
+      pmcPullRequestCache.clear();
       require('./release-status').invalidateReleaseStatusCaches();
       res.json(result);
     } catch (err) {
@@ -2291,12 +2294,14 @@ function registerReleaseEpicRoutes(router, context, deps = {}) {
 }
 
 module.exports = registerReleaseEpicRoutes;
-module.exports.gitlabFor = gitlabFor;
+module.exports.githubFor = githubFor;
 module.exports._testExports = {
   PRODUCTS, RHELAI_CONFIGS, branchApplication, inferReleaseType, inferReleaseTypeForProduct,
   parseBranch, parsePmcSnapshot, validateReleaseInput, filterComponents, buildEpicAdf,
   buildReadinessAdf, checklistPlan, isZStream, featureSuffix, featureJql, duplicateJql,
-  callerKerberosId, authorizedUsers, createGitlabClient, findFeatures, findDuplicates, resolveFeature,
+  callerKerberosId, authorizedUsers, createGithubClient, findFeatures, findDuplicates, resolveFeature,
+  clearPmcCaches: () => { pmcSnapshotCache.clear(); pmcPullRequestCache.clear(); },
+  loadReleaseEpicOptions,
   createReleaseEpic, buildEpicFields, buildTaskFields,
   verifyCreatedEpic,
   releaseState, parseEpicIssue, parseReadinessCard, repositoryAndReference,

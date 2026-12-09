@@ -37,6 +37,24 @@ function filesForBase() {
 }
 
 describe('release epic workflow', () => {
+  it('pins selected release options to the catalog SHA', async () => {
+    const sha = 'a'.repeat(40)
+    const github = {
+      repositoryCatalog: vi.fn(async () => ({
+        sha,
+        products: [{ key: 'rhaiis', branches: [{ branch: '3.6-fast1' }] }],
+      })),
+      selective: vi.fn(async ref => ({ sha: ref, files: filesForBase() })),
+    }
+    const result = await workflow.loadReleaseEpicOptions({ secrets: { PMC_GITHUB_REF: 'main' } }, { github }, 'rhaiis', '3.6-fast1')
+    expect(github.selective).toHaveBeenCalledWith(sha, [
+      'owners-groups.yaml',
+      'rhaiis/owners.yaml',
+      'rhaiis/3.6-fast1/config.yaml',
+    ], false)
+    expect(result).toMatchObject({ sha, ref: 'main', products: [{ key: 'rhaiis', branches: [{ branch: '3.6-fast1' }] }] })
+  })
+
   it('parses branch applications, variants, and fast-channel inference', () => {
     const product = workflow.parsePmcSnapshot(filesForBase()).find(item => item.key === 'rhaiis')
     const branch = product.branches[0]
@@ -1022,12 +1040,12 @@ describe('release epic workflow', () => {
       }]),
     }
     const files = filesForBase()
-    const gitlab = {
+    const github = {
       repositoryCatalog: vi.fn(async () => ({ sha: 'd'.repeat(40), products: [{ key: 'rhaiis', branches: [{ branch: '3.6-fast1', config_paths: ['rhaiis/3.6-fast1/config.yaml'] }] }] })),
       selective: vi.fn(async () => ({ sha: 'd'.repeat(40), files })),
     }
 
-    const result = await workflow.loadTriggerOptions(jira, { secrets: {} }, { userEmail: 'alice@redhat.com' }, { gitlab })
+    const result = await workflow.loadTriggerOptions(jira, { secrets: {} }, { userEmail: 'alice@redhat.com' }, { github })
 
     expect(jira.fetchAllJqlResults).toHaveBeenCalledTimes(2)
     expect(jira.fetchAllJqlResults.mock.calls[1][0]).toContain('parent in (AIPCC-40)')
