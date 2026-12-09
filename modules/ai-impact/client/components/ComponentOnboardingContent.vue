@@ -27,7 +27,7 @@ const props = defineProps({
 const emit = defineEmits(['loadDetail', 'retry'])
 
 const moduleNav = inject('moduleNav', null)
-const chartsExpanded = ref(hydrateChartsExpandedFromParams(moduleNav?.params?.value || {}))
+const chartsExpanded = ref(true)
 let applyingChartsFromUrl = false
 // Empty = all versions; otherwise match any selected version.
 const versionFilter = ref([])

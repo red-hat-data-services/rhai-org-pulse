@@ -66,30 +66,35 @@ function filterAllowed(values, allowed) {
   return values.filter((value) => set.has(value))
 }
 
+function serializeSearch(search) {
+  if (typeof search !== 'string' || !search.length) return undefined
+  return search.slice(0, MAX_STRING_LEN)
+}
+
 /**
  * @param {Record<string, string>} params
  * @param {{ statusOptions: string[], activityOptions: string[], productOptions: string[] }} allowed
  */
 export function hydrateTableFiltersFromParams(params = {}, allowed) {
-  let error = ''
+  const errors = []
 
   let statusParsed = parseOnboardingJsonArrayParam(params[ONBOARDING_URL_KEYS.status])
   if (params[ONBOARDING_URL_KEYS.status] && statusParsed === null) {
-    error = 'Saved status filters are invalid.'
+    errors.push('Saved status filters are invalid.')
     statusParsed = []
   }
   const status = filterAllowed(statusParsed ?? [], allowed.statusOptions)
 
   let activityParsed = parseOnboardingJsonArrayParam(params[ONBOARDING_URL_KEYS.activity])
   if (params[ONBOARDING_URL_KEYS.activity] && activityParsed === null) {
-    error = 'Saved activity filters are invalid.'
+    errors.push('Saved activity filters are invalid.')
     activityParsed = []
   }
   const activity = filterAllowed(activityParsed ?? [], allowed.activityOptions)
 
   let versionsParsed = parseOnboardingJsonArrayParam(params[ONBOARDING_URL_KEYS.versions])
   if (params[ONBOARDING_URL_KEYS.versions] && versionsParsed === null) {
-    error = 'Saved version filters are invalid.'
+    errors.push('Saved version filters are invalid.')
     versionsParsed = []
   }
   const versions = versionsParsed ?? []
@@ -98,7 +103,7 @@ export function hydrateTableFiltersFromParams(params = {}, allowed) {
   const productParam = params[ONBOARDING_URL_KEYS.product]
   if (typeof productParam === 'string' && productParam) {
     product = allowed.productOptions.includes(productParam) ? productParam : 'all'
-    if (productParam !== product) error = 'Saved product filter is invalid.'
+    if (productParam !== product) errors.push('Saved product filter is invalid.')
   }
 
   let search = ''
@@ -117,7 +122,7 @@ export function hydrateTableFiltersFromParams(params = {}, allowed) {
     highlight = params[ONBOARDING_HIGHLIGHT_PARAM].slice(0, MAX_STRING_LEN)
   }
 
-  return { status, activity, versions, product, search, sort, sortDir, highlight, error }
+  return { status, activity, versions, product, search, sort, sortDir, highlight, error: errors.join(' ') }
 }
 
 /** @param {Record<string, string>} params */
@@ -138,7 +143,7 @@ export function hydrateChartsExpandedFromParams(params = {}, defaultExpanded = t
 }
 
 function serializeArray(values) {
-  return values?.length ? JSON.stringify(values) : ''
+  return values?.length ? JSON.stringify(values) : undefined
 }
 
 /**
@@ -159,14 +164,16 @@ export function buildTableFilterUrlPatch(state) {
   const defaultSort = sort === 'created' && sortDir === 'desc'
 
   return {
-    [ONBOARDING_URL_KEYS.search]: state.search?.trim() ? state.search.trim().slice(0, MAX_STRING_LEN) : '',
+    [ONBOARDING_URL_KEYS.search]: serializeSearch(state.search),
     [ONBOARDING_URL_KEYS.status]: serializeArray(state.status),
     [ONBOARDING_URL_KEYS.activity]: serializeArray(state.activity),
-    [ONBOARDING_URL_KEYS.product]: state.product && state.product !== 'all' ? state.product : '',
+    [ONBOARDING_URL_KEYS.product]: state.product && state.product !== 'all' ? state.product : undefined,
     [ONBOARDING_URL_KEYS.versions]: serializeArray(state.versions),
-    [ONBOARDING_URL_KEYS.sort]: defaultSort ? '' : sort,
-    [ONBOARDING_URL_KEYS.sortDir]: defaultSort ? '' : sortDir,
-    [ONBOARDING_HIGHLIGHT_PARAM]: state.highlight?.trim() ? state.highlight.trim().slice(0, MAX_STRING_LEN) : ''
+    [ONBOARDING_URL_KEYS.sort]: defaultSort ? undefined : sort,
+    [ONBOARDING_URL_KEYS.sortDir]: defaultSort ? undefined : sortDir,
+    [ONBOARDING_HIGHLIGHT_PARAM]: state.highlight?.trim()
+      ? state.highlight.trim().slice(0, MAX_STRING_LEN)
+      : undefined
   }
 }
 
@@ -180,19 +187,14 @@ export function buildScopeVersionsUrlPatch(versions) {
 /** @param {boolean} expanded */
 export function buildChartsUrlPatch(expanded) {
   return {
-    [ONBOARDING_URL_KEYS.charts]: expanded ? '' : 'collapsed'
+    [ONBOARDING_URL_KEYS.charts]: expanded ? undefined : 'collapsed'
   }
-}
-
-/** Merge onboarding view patches for a single navigation update. */
-export function buildOnboardingUrlPatch(...patches) {
-  return Object.assign({}, ...patches)
 }
 
 /** @param {import('vue').Ref | { value: object } | null} nav */
 export function syncOnboardingUrlParams(nav, patch) {
-  nav?.updateParams?.(
-    Object.fromEntries(Object.entries(patch).map(([key, value]) => [key, value ?? ''])),
-    { push: false }
+  const normalized = Object.fromEntries(
+    Object.entries(patch).map(([key, value]) => [key, value === '' || value == null ? undefined : value])
   )
+  nav?.updateParams?.(normalized, { push: false })
 }
