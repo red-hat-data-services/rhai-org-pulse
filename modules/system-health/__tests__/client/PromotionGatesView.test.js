@@ -6,6 +6,7 @@ vi.mock('@shared/client/services/api', () => ({
 }))
 
 import { apiRequest } from '@shared/client/services/api'
+import { Line } from 'vue-chartjs'
 import PromotionGatesView from '../../client/views/PromotionGatesView.vue'
 
 function makeJob() {
@@ -249,6 +250,41 @@ describe('PromotionGatesView', () => {
     const diffLink = wrapper.findAll('a').find((a) => a.text() === 'main → stable')
     expect(diffLink).toBeDefined()
     expect(diffLink.attributes('href')).toBe('https://github.com/red-hat-data-services/odh-dashboard/compare/stable...main')
+  })
+
+  it('plots the failure-rate chart left to right, oldest day first', async () => {
+    // the API returns runs newest first, like the summary service does
+    const summary = {
+      runs: [
+        { pr_number: 80, date: '2026-11-05', attempts: 1, attempt_prs: [80], state: 'MERGED', release: '3.7 EA1', components: 2, passed: 1, failed: 1, pending: 0, blocked: 1, classes: { build_failure: 1 }, repos: [{ repo: 'odh-dashboard', class: null }, { repo: 'odh-model-controller', class: 'build_failure' }], creator_issues: 0, all_passed: false, gates_passed: false, links: {} },
+        { pr_number: 75, date: '2026-11-03', attempts: 1, attempt_prs: [75], state: 'MERGED', release: '3.7 EA1', components: 1, passed: 1, failed: 0, pending: 0, blocked: 0, classes: {}, repos: [{ repo: 'odh-dashboard', class: null }], creator_issues: 0, all_passed: true, gates_passed: true, links: {} }
+      ],
+      components: [{ repo: 'odh-model-controller', runs: 1, blocks: 1, top_class: 'build_failure' }],
+      classes: [{ class: 'build_failure', label: 'Build failure', count: 1 }],
+      releases: [{ release: '3.7 EA1', runs: 2 }],
+      totals: { runs: 2, runs_all_passed: 1, components: 3, passed: 2, failed: 1, pending: 0, blocked: 1, creator_issues: 0 }
+    }
+    vi.mocked(apiRequest).mockImplementation((url) =>
+      Promise.resolve(String(url).includes('/summary') ? summary : makeJob())
+    )
+    const wrapper = await mountView()
+
+    await wrapper.findAll('button').find((b) => b.text() === 'Trends').trigger('click')
+    let chart
+    await vi.waitFor(() => {
+      chart = wrapper.findComponent(Line)
+      expect(chart.exists()).toBe(true)
+    })
+
+    // oldest on the left, newest on the right
+    expect(chart.props('data').labels).toEqual(['11/03', '11/05'])
+    const blocked = chart.props('data').datasets.find((d) => d.label === 'Blocked components')
+    expect(blocked.data).toEqual([0, 50])
+
+    // the heatmap day headers and the rollup table run oldest first too
+    const dayHeaders = wrapper.findAll('th[title^="Leader PR #"]')
+    expect(dayHeaders.map((th) => th.attributes('title'))).toEqual(['Leader PR #75', 'Leader PR #80'])
+    expect(wrapper.text().indexOf('2026-11-03')).toBeLessThan(wrapper.text().indexOf('2026-11-05'))
   })
 })
 

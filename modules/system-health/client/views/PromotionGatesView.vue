@@ -350,6 +350,10 @@ const TREND_PERIODS = [
 const trendDays = ref(30)
 
 const trendRuns = computed(() => (trendSummary.value && trendSummary.value.runs) || [])
+/** The API returns runs newest first; every time-ordered presentation — the
+ * failure-rate chart, the heatmap columns and the rollup table — reads time
+ * left to right, so they all read them oldest first. */
+const displayRuns = computed(() => [...trendRuns.value].reverse())
 const trendComponents = computed(() => (trendSummary.value && trendSummary.value.components) || [])
 const trendTotals = computed(
   () => (trendSummary.value && trendSummary.value.totals) || { runs: 0, runs_all_passed: 0, components: 0, passed: 0, failed: 0, blocked: 0, creator_issues: 0 }
@@ -451,7 +455,7 @@ function repoBlockedValue(run, repo) {
 
 /** Share of blocked components per run — the "how often does it fail" chart. */
 const failureRateChart = computed(() => {
-  const labels = trendRuns.value.map((run) => shortDate(run.date))
+  const labels = displayRuns.value.map((run) => shortDate(run.date))
   const repo = chartRepoFilter.value
   if (repo) {
     return {
@@ -459,7 +463,7 @@ const failureRateChart = computed(() => {
       datasets: [
         {
           label: `Blocked — ${repo}`,
-          data: trendRuns.value.map((run) => repoBlockedValue(run, repo)),
+          data: displayRuns.value.map((run) => repoBlockedValue(run, repo)),
           borderColor: 'rgb(239, 68, 68)',
           backgroundColor: 'rgba(239, 68, 68, 0.15)',
           pointBackgroundColor: 'rgb(239, 68, 68)',
@@ -477,7 +481,7 @@ const failureRateChart = computed(() => {
     datasets: [
       {
         label: 'Blocked components',
-        data: trendRuns.value.map((run) => (run.components ? pct(run.failed, run.components) : null)),
+        data: displayRuns.value.map((run) => (run.components ? pct(run.failed, run.components) : null)),
         borderColor: 'rgb(239, 68, 68)',
         backgroundColor: 'rgba(239, 68, 68, 0.15)',
         pointBackgroundColor: 'rgb(239, 68, 68)',
@@ -489,7 +493,7 @@ const failureRateChart = computed(() => {
       },
       {
         label: 'Fully promoted',
-        data: trendRuns.value.map((run) => (run.all_passed ? 100 : 0)),
+        data: displayRuns.value.map((run) => (run.all_passed ? 100 : 0)),
         borderColor: 'rgb(16, 185, 129)',
         backgroundColor: 'rgba(16, 185, 129, 0.15)',
         pointBackgroundColor: 'rgb(16, 185, 129)',
@@ -515,7 +519,7 @@ const failureRateOptions = computed(() => ({
     tooltip: {
       callbacks: {
         label: (item) => {
-          const run = trendRuns.value[item.dataIndex]
+          const run = displayRuns.value[item.dataIndex]
           if (chartRepoFilter.value) {
             return item.raw === 100
               ? `Blocked (${shortDate(run && run.date)})`
@@ -574,7 +578,7 @@ const compactHeatmap = computed(() => trendDays.value > 7)
 /** Month spans for the compact header, one per consecutive month of runs. */
 const heatmapMonths = computed(() => {
   const groups = []
-  for (const run of trendRuns.value) {
+  for (const run of displayRuns.value) {
     const [year, month] = (run.date || '').split('-')
     if (!year || !month) continue
     const key = `${year}-${month}`
@@ -616,7 +620,7 @@ function fillClass(cell) {
  * Cells for a failed repo link to the Jira the GAP bot filed for it.
  */
 const heatmapRows = computed(() => {
-  const runs = trendRuns.value
+  const runs = displayRuns.value
   const rows = trendComponents.value.slice(0, 12).map((row) => {
     const cells = runs.map((run) => {
       const entry = (run.repos || []).find((repo) => repo.repo === row.repo)
@@ -1429,7 +1433,7 @@ onMounted(loadLatest)
                     </tr>
                     <tr>
                       <th
-                        v-for="run in trendRuns"
+                        v-for="run in displayRuns"
                         :key="run.pr_number"
                         class="min-w-[1.1rem] px-0.5 py-1 text-center text-[10px] font-normal text-gray-400 dark:text-gray-500"
                         :title="`Leader PR #${run.pr_number}`"
@@ -1439,7 +1443,7 @@ onMounted(loadLatest)
                   <tr v-else>
                     <th class="sticky left-0 bg-white px-2 py-1 text-left font-medium text-gray-500 dark:bg-gray-800 dark:text-gray-400">Repository</th>
                     <th
-                      v-for="run in trendRuns"
+                      v-for="run in displayRuns"
                       :key="run.pr_number"
                       class="px-1 py-1 text-center font-medium text-gray-400 dark:text-gray-500"
                       :title="`Leader PR #${run.pr_number}`"
@@ -1560,7 +1564,7 @@ onMounted(loadLatest)
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
-                  <tr v-for="run in trendRuns" :key="run.pr_number">
+                  <tr v-for="run in displayRuns" :key="run.pr_number">
                     <td class="px-4 py-2 text-gray-500 dark:text-gray-400">{{ run.date }}</td>
                     <td class="px-4 py-2">
                       <a
