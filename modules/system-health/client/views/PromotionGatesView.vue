@@ -895,10 +895,10 @@ onMounted(loadLatest)
                   :href="job.source_url"
                   target="_blank"
                   rel="noopener noreferrer"
-                  class="font-medium text-gray-900 dark:text-gray-100 hover:underline"
-                >Leader PR #{{ job.pr_number }}</a>
+                  class="inline-flex items-center gap-1.5 rounded-full border border-primary-200 bg-primary-50 px-3 py-1 text-xs font-semibold text-primary-700 shadow-sm hover:bg-primary-100 hover:border-primary-300 dark:border-primary-400/30 dark:bg-primary-400/10 dark:text-primary-300 dark:hover:bg-primary-400/20"
+                >Leader PR #{{ job.pr_number }} <span aria-hidden="true">↗</span></a>
                 <template v-else>
-                  <span class="font-medium text-gray-900 dark:text-gray-100">Leader PR #{{ job.pr_number }}</span>
+                  <span class="font-semibold text-gray-900 dark:text-gray-100">Leader PR #{{ job.pr_number }}</span>
                 </template>
                 <span
                   class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium"
@@ -909,8 +909,10 @@ onMounted(loadLatest)
                   class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-purple-100 text-purple-800 dark:bg-purple-900/40 dark:text-purple-300"
                 >Test run</span>
               </div>
+              <p v-if="job.source_url" class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                For more information, check the leader PR.
+              </p>
             </div>
-
             <template v-if="earlyGateFailed">
               <a
                 v-if="earlyBuild.pipeline_url"
