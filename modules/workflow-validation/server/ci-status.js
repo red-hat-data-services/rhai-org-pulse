@@ -22,6 +22,7 @@ async function hasCompletionTag(fetchImpl, jobId, options, signal) {
     }
     const tag = `WFV_CI_COMPLETE job=${jobId}`;
     const trace = await response.text();
+    // GitLab identifies timestamped stdout with a stream prefix such as 01O.
     return trace.split(/\r?\n/).some(line => line.replace(/^\d{4}-\d{2}-\d{2}T\S+Z \d{2}O /, '') === tag);
   } catch {
     return false;
