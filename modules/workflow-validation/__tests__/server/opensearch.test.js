@@ -6,6 +6,7 @@ const {
   RUNS_INDEX,
   TASKS_INDEX,
   BUGS_INDEX,
+  CATALOG_INDEX,
   IMAGES_INDEX,
   SUITE_RUNS_INDEX,
   getOpenSearchConfig,
@@ -180,6 +181,63 @@ describe('OpenSearch runtime client', () => {
 })
 
 describe('workflow-validation live schema routes', () => {
+  it('looks up catalog text by workflow ID or by an unambiguous legacy name', async () => {
+    const runs = [
+      { workflow: 'legacy-name', workflow_id: 'stable-id' },
+      { workflow: 'legacy-name' },
+      { workflow: 'legacy-name', workflow_id: 'missing-id' },
+      { workflow: 'shared-name' },
+      { workflow: 'uncataloged' }
+    ]
+    const catalog = [
+      { workflow_id: 'stable-id', workflow: 'renamed', summary: 'Stable summary', description: 'Stable description' },
+      { workflow_id: 'legacy-id', workflow: 'legacy-name', summary: 'Legacy summary', description: 'Legacy description' },
+      { workflow_id: 'shared-id-1', workflow: 'shared-name', description: 'First shared workflow' },
+      { workflow_id: 'shared-id-2', workflow: 'shared-name', description: 'Second shared workflow' }
+    ]
+    const fetchMock = vi.fn((url) => {
+      if (url.includes(`/${RUNS_INDEX}/`)) {
+        return Promise.resolve(jsonResponse({ hits: { hits: runs.map((_source) => ({ _source })) } }))
+      }
+      return Promise.resolve(jsonResponse({ hits: { hits: catalog.map((_source) => ({ _source })) } }))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const response = makeResponse()
+
+    await register()['/runs'].at(-1)({ query: {} }, response)
+
+    const catalogCalls = fetchMock.mock.calls.filter(([url]) => url.includes(`/${CATALOG_INDEX}/`))
+    expect(catalogCalls).toHaveLength(1)
+    expect(JSON.parse(catalogCalls[0][1].body).query.bool.should).toEqual([
+      { terms: { workflow_id: ['stable-id', 'missing-id'] } },
+      { terms: { workflow: ['legacy-name', 'shared-name', 'uncataloged'] } }
+    ])
+    expect(response.body.runs.map((run) => run.workflowCatalog)).toEqual([
+      { summary: 'Stable summary', description: 'Stable description' },
+      { summary: 'Legacy summary', description: 'Legacy description' },
+      undefined, undefined, undefined
+    ])
+  })
+
+  it.each([
+    ['missing index', 404, {}],
+    ['partial search', 200, { _shards: { failed: 1 } }]
+  ])('preserves execution results when the catalog has a %s', async (_reason, status, body) => {
+    vi.stubGlobal('fetch', vi.fn((url) => {
+      if (url.includes(`/${CATALOG_INDEX}/`)) return Promise.resolve(jsonResponse(body, status))
+      return Promise.resolve(jsonResponse({ hits: { hits: [{
+        _id: 'execution-1', _source: { workflow: 'workflow-a', verdict: 'PASS' }
+      }] } }))
+    }))
+    const response = makeResponse()
+
+    await register()['/runs'].at(-1)({ query: {} }, response)
+
+    expect(response.statusCode).toBe(200)
+    expect(response.body.runs).toMatchObject([{ id: 'execution-1', verdict: 'PASS' }])
+    expect(response.body.runs[0].workflowCatalog).toBeUndefined()
+  })
+
   it('adds verified-empty ticket states only for the selected page when requested', async () => {
     const searches = []
     stubFetchWithoutAnnouncements(vi.fn((url, options) => {

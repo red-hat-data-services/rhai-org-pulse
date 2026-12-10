@@ -8,13 +8,15 @@ const STATES = new Set(['running', 'success', 'failed', 'canceled']);
 const CACHE_MS = 10_000;
 const CACHE_LIMIT = 200;
 const TRACE_TAIL_BYTES = 65_536;
+const GITLAB_REQUEST_TIMEOUT_MS = 4_000;
+const RCA_COMPLETION_LINE = '[workflow-reporter] RCA agent completed';
 
 async function hasCompletionTag(fetchImpl, jobId, options, signal) {
   try {
     const response = await fetchImpl(`${JOB_API}${jobId}/trace`, {
       ...options,
       headers: { ...options.headers, Accept: 'text/plain', 'Accept-Encoding': 'identity', Range: `bytes=-${TRACE_TAIL_BYTES}` },
-      signal: AbortSignal.any([signal, AbortSignal.timeout(2_000)])
+      signal: AbortSignal.any([signal, AbortSignal.timeout(GITLAB_REQUEST_TIMEOUT_MS)])
     });
     const length = response.headers.get('Content-Length');
     const smallFullTrace = response.status === 200 && length && Number(length) <= TRACE_TAIL_BYTES;
@@ -25,7 +27,10 @@ async function hasCompletionTag(fetchImpl, jobId, options, signal) {
     const tag = `WFV_CI_COMPLETE job=${jobId}`;
     const trace = await response.text();
     // GitLab identifies timestamped stdout with a stream prefix such as 01O.
-    return trace.split(/\r?\n/).some(line => line.replace(/^\d{4}-\d{2}-\d{2}T\S+Z \d{2}O /, '') === tag);
+    return trace.split(/\r?\n/).some(line => {
+      const message = line.replace(/^\d{4}-\d{2}-\d{2}T\S+Z \d{2}O /, '');
+      return message === tag || message === RCA_COMPLETION_LINE;
+    });
   } catch {
     return false;
   }
@@ -63,7 +68,7 @@ function createCiStatusLookup(getToken, fetchImpl = gitlabFetch) {
       };
       const response = await fetchImpl(`${JOB_API}${job.id}`, {
         ...options,
-        signal: AbortSignal.any([signal, AbortSignal.timeout(2_000)])
+        signal: AbortSignal.any([signal, AbortSignal.timeout(GITLAB_REQUEST_TIMEOUT_MS)])
       });
       if (!response.ok) {
         await response.body?.cancel();

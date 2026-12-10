@@ -1,4 +1,11 @@
 const { test, expect } = require('@playwright/test')
+const { createCiStatusLookup } = require('../../server/ci-status')
+
+const workflowCatalog = {
+  summary: 'Deploy a model and send it an inference request.',
+  description: 'Validates model deployment and checks that the inference endpoint returns a response.'
+}
+
 const summaryRows = require('../../__tests__/fixtures/version-summary-runs.json')
 const suiteRunRows = require('../../__tests__/fixtures/recent-run-suite-runs.json').rows
 
@@ -92,12 +99,12 @@ test.describe('Workflow Validation module @workflow-validation', () => {
   const ciStates = [
     ['running', 'In progress'],
     ['success', 'Completed'],
-    ['completed', 'Completed'],
+    ['failed', 'Completed', '[workflow-reporter] RCA agent completed\n'],
     ['failed', 'Error'],
     ['canceled', 'Canceled']
   ]
 
-  for (const [state, label] of ciStates) {
+  for (const [state, label, trace] of ciStates) {
     test(`shows ${label} for an announced GitLab run with state ${state}`, async ({ page }) => {
       const suite = 'ci-status-lab', invocationId = '100-200-single-version'
       const url = 'https://gitlab.cee.redhat.com/workflow-validation/rhoai-customer-workflows/-/jobs/200'
@@ -106,9 +113,13 @@ test.describe('Workflow Validation module @workflow-validation', () => {
         announcedAt: '2026-12-06T01:00:00Z', workflowsExpected: 1, workflowsRan: 0,
         workflowsMissing: [{ workflowId: 'ci-status-lab', title: 'CI status test' }]
       }])
-      await page.route('**/api/modules/workflow-validation/ci-status', route => {
+      const lookup = createCiStatusLookup(() => 'test-token', async request => request.endsWith('/trace')
+        ? new Response(trace, { status: 206 })
+        : Response.json({ id: 200, status: state, pipeline: { id: 100, project_id: 387270 } }))
+      await page.route('**/api/modules/workflow-validation/ci-status', async route => {
         expect(route.request().postDataJSON()).toEqual({ runs: [{ suite, invocationId }], refresh: false })
-        return route.fulfill({ json: { statuses: [{ state, url }] } })
+        const status = await lookup({ id: '200', pipelineId: '100', url }, { signal: new AbortController().signal })
+        return route.fulfill({ json: { statuses: [status] } })
       })
       await page.goto('/#/workflow-validation/recent-runs?recentSuites=%5B%5D')
       const row = page.getByRole('row', { name: `Open run ${invocationId}` })
@@ -161,11 +172,11 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await page.route('**/api/modules/workflow-validation/ci-status', async route => {
       const { runs } = route.request().postDataJSON()
       expect(runs).toHaveLength(10)
-      await new Promise(resolve => setTimeout(resolve, 2100))
+      await new Promise(resolve => setTimeout(resolve, 4600))
       await route.fulfill({ json: { statuses: runs.map(() => ({ state: 'success' })) } })
     })
     await page.goto('/#/workflow-validation/recent-runs?recentSuites=%5B%5D')
-    await expect(page.getByTestId('ci-status').filter({ hasText: 'Completed' })).toHaveCount(20, { timeout: 10_000 })
+    await expect(page.getByTestId('ci-status').filter({ hasText: 'Completed' })).toHaveCount(20, { timeout: 15_000 })
   })
 
   test('shows missing results beside recorded workflow outcomes and separate task totals', async ({ page }, testInfo) => {
@@ -712,7 +723,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
           error_summary: 'API key form hides subscription model scope'
         }], knownProductBugs: [],
         tests: [
-          { execution_id: 'opaque-id', invocation_id: 'invocation-1', workflow: 'live-workflow', workflow_label: 'Live workflow', verdict: 'PASS', tasks_passed: 1, tasks_total: 1, productBugs: [] },
+          { execution_id: 'opaque-id', invocation_id: 'invocation-1', workflow: 'live-workflow', workflow_label: 'Live workflow', workflowCatalog, verdict: 'PASS', tasks_passed: 1, tasks_total: 1, productBugs: [] },
           { execution_id: 'ux-id', invocation_id: 'invocation-1', workflow: 'ux-workflow', workflow_label: 'UX workflow', verdict: 'FAIL', tasks_passed: 0, tasks_failed: 1, tasks_total: 1, productBugs: [{
             id: 'ux-finding-1', run_id: 'invocation-1', workflow: 'ux-workflow', category: 'UX_DEFECT',
             action: 'FILED', opened: true, bug_key: 'RHOAIENG-99762',
@@ -721,7 +732,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
         ]
       }
       if (path.endsWith('/runs')) {
-        body = { total: 1, size: 8, nextCursor: null, runs: [{ execution_id: 'opaque-id', workflow: 'live-workflow', workflow_label: 'Live workflow', verdict: 'PASS', tasks_passed: 1, tasks_total: 1, cost_usd: 1, productBugs: [] }] }
+        body = { total: 1, size: 8, nextCursor: null, runs: [{ execution_id: 'opaque-id', workflow: 'live-workflow', workflow_label: 'Live workflow', workflowCatalog, verdict: 'PASS', tasks_passed: 1, tasks_total: 1, cost_usd: 1, productBugs: [] }] }
       }
       if (path.endsWith('/bugs')) {
         body = { total: 0, size: 50, nextCursor: null, kpis: { total: 0, opened: 0, distinctJira: 0 }, byCategory: [], byAction: [], bugs: [] }
@@ -737,7 +748,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
       }
       if (path.endsWith('/runs/opaque-id')) {
         body = {
-          run: { execution_id: 'opaque-id', workflow: 'live-workflow', workflow_label: 'Live workflow', verdict: 'PASS', tasks_failed: 1, summary_text: '**Rendered summary**\n\n- List item' },
+          run: { execution_id: 'opaque-id', workflow: 'live-workflow', workflow_label: 'Live workflow', workflowCatalog, verdict: 'PASS', tasks_failed: 1, summary_text: '**Rendered summary**\n\n- List item' },
           tasks: [{ task_execution_id: 'task-1', task: 'AI judged task', status: 'FAIL', passed: false }],
           bugs: [{
             id: 'finding-1', category: 'SPEC_DEFECT', action: 'NONE',
@@ -767,7 +778,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
         }
       }
       if (path.endsWith('/workflow-history')) {
-        body = { workflow: 'live-workflow', workflowLabel: 'Live workflow', summary: { runs: 1, passed: 1, failed: 0, passRate: 1, latestVerdict: 'PASS' }, runs: [{ id: 'different-opensearch-id', execution_id: 'opaque-id', run_id: 'run-1', workflow: 'live-workflow', workflow_label: 'Live workflow', rhoai_version: '3.6', verdict: 'PASS', timestamp: '2026-09-15T10:00:00Z', tasks_passed: 1, tasks_total: 1 }], bugs: [] }
+        body = { workflow: 'live-workflow', workflowLabel: 'Live workflow', workflowCatalog, summary: { runs: 1, passed: 1, failed: 0, passRate: 1, latestVerdict: 'PASS' }, runs: [{ id: 'different-opensearch-id', execution_id: 'opaque-id', run_id: 'run-1', workflow: 'live-workflow', workflow_label: 'Live workflow', rhoai_version: '3.6', verdict: 'PASS', timestamp: '2026-09-15T10:00:00Z', tasks_passed: 1, tasks_total: 1 }], bugs: [] }
       }
       if (path.endsWith('/test-suites') && new URL(route.request().url()).searchParams.has('pageSize')) body = recentPage(body.rows)
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
@@ -1479,6 +1490,30 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(resultsTable.locator('tbody tr').first().getByRole('cell')).toHaveCount(5)
     expect(requests.some((url) => url.includes('/overview'))).toBe(true)
     expect(requests.every((url) => !url.includes('opensearch-workflow-validation'))).toBe(true)
+  })
+
+  test('shows catalog summaries on focus and descriptions in test details', async ({ page }) => {
+    await page.goto('/#/workflow-validation/overview?version=3.6&testSuite=productization&invocationId=invocation-1')
+
+    const matchedRow = page.getByRole('row', { name: /Live workflow/ })
+    const summaryButton = matchedRow.getByRole('button', { name: 'Test summary' })
+    await summaryButton.focus()
+    const tooltip = page.getByRole('tooltip').filter({ hasText: workflowCatalog.summary })
+    await expect(tooltip).toBeVisible()
+    await summaryButton.press('Escape')
+    await expect(tooltip).toBeHidden()
+    await summaryButton.hover()
+    await expect(tooltip).toBeVisible()
+    const unmatchedRow = page.getByRole('row', { name: /UX workflow/ })
+    await expect(unmatchedRow.getByRole('button', { name: 'Test summary' })).toHaveCount(0)
+
+    await matchedRow.getByRole('button', { name: 'Live workflow', exact: true }).click()
+    await expect(page.getByText(workflowCatalog.description)).toBeVisible()
+    await page.getByRole('button', { name: /View test trend/ }).click()
+    await expect(page.getByText(workflowCatalog.description)).toBeVisible()
+
+    await page.goto('/#/workflow-validation/run-detail?runKey=ux-id')
+    await expect(page.getByText('Description unavailable')).toBeVisible()
   })
 
   test('links an invocation-scoped UX defect from the dashboard to its test execution', async ({ page }) => {
