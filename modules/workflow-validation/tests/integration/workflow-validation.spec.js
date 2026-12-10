@@ -90,10 +90,11 @@ async function mockTrendSuites(page) {
 
 test.describe('Workflow Validation module @workflow-validation', () => {
   const ciStates = [
-    ['running', 'CI running'],
+    ['running', 'In progress'],
     ['success', 'Completed'],
-    ['failed', 'Completed'],
-    ['canceled', 'CI canceled']
+    ['completed', 'Completed'],
+    ['failed', 'Error'],
+    ['canceled', 'Canceled']
   ]
 
   for (const [state, label] of ciStates) {
