@@ -133,6 +133,36 @@ describe('NightlyHealthTable', () => {
     expect(items[0].textContent).toContain('#22')
   })
 
+  it('shows Leader PR link in day popup when the run has leader_pr', async () => {
+    const leaderPr = 'https://github.com/red-hat-data-services/gated-artifacts-promoter/pull/194'
+    const payload = {
+      schema_version: 1,
+      days: [{
+        date: '2026-11-01',
+        latest_run_id: 'run-lp',
+        runs: [{
+          run_id: 'run-lp',
+          build_number: 7,
+          promotion_gate: { leader_pr: leaderPr },
+          gates: [],
+          components: []
+        }]
+      }]
+    }
+    wrapper = mount(NightlyHealthTable, { props: { payload }, ...mountOptions })
+    await nextTick()
+
+    const headerBtn = wrapper.findAll('.date-header-btn').find((b) => b.text().includes('Nov 1'))
+    expect(headerBtn).toBeTruthy()
+    await headerBtn.trigger('click')
+    await nextTick()
+
+    expect(document.body.textContent).toContain('Leader PR:')
+    const link = document.body.querySelector('a.run-inline-link')
+    expect(link?.getAttribute('href')).toBe(leaderPr)
+    expect(link?.textContent).toContain('#194')
+  })
+
   it('shows Jenkins job filter when multiple stream_key values are present', async () => {
     const payload = {
       schema_version: 1,
