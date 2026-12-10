@@ -41,6 +41,7 @@ npm run dev:full       # Starts Vite (5173) + Express (3001)
 | `AUTH_EMAIL_DOMAIN` | Override email domain for role matching (e.g. `cluster.local`). When set, role assignments normalize emails to this domain. Env var takes precedence over `authEmailDomain` in site-config.json. |
 | `PRODUCT_BUILDS_API_URL` | Base URL of the AIPCC Dashboard API server. Can also be configured via Settings UI. |
 | `DEMO_MODE` / `VITE_DEMO_MODE` | Set both to `true` for fixture data (no credentials needed). |
+| `PROMOTION_GATES_API_URL` | Base URL of the AIPCC Dashboard API for Promotion Gates. Can also be configured via Settings → System Health. |
 
 ## Key Concepts
 
