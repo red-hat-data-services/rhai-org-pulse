@@ -15,18 +15,34 @@ describe('GitLab job status', () => {
     expect(ciJobReference({ ...announcement, ci_job_url: url.replace('/200', '/201') })).toBeNull()
   })
 
-  it('shows the first failed result directly and bypasses the cache on refresh', async () => {
+  it.each([
+    ['2026-12-09T02:26:06.358040Z 01O WFV_CI_COMPLETE job=200\r\n', 'completed'],
+    ['$ printf "WFV_CI_COMPLETE job=200"\nWFV_CI_COMPLETE job=201\n', 'failed']
+  ])('classifies a failed job from its trace and bypasses the cache on refresh (%s)', async (trace, state) => {
     const payload = { id: 200, status: 'failed', pipeline: { id: 100, project_id: 387270 } }
-    const fetch = vi.fn().mockImplementation(() => Promise.resolve(Response.json(payload)))
+    const fetch = vi.fn().mockImplementation(async request => request.endsWith('/trace')
+      ? new Response(trace, { status: 206 })
+      : Response.json(payload))
+    const lookup = createCiStatusLookup(() => 'test-secret', fetch)
+
+    await expect(lookup(job, { signal })).resolves.toEqual({ state, url })
+    await lookup(job, { signal })
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(fetch.mock.calls[0][0]).toBe('https://gitlab.cee.redhat.com/api/v4/projects/387270/jobs/200')
+    expect(fetch.mock.calls[0][1]).toMatchObject({ redirect: 'error' })
+    expect(fetch.mock.calls[1][0]).toBe('https://gitlab.cee.redhat.com/api/v4/projects/387270/jobs/200/trace')
+    expect(fetch.mock.calls[1][1].headers.Range).toBe('bytes=-65536')
+    await lookup(job, { signal, refresh: true })
+    expect(fetch).toHaveBeenCalledTimes(4)
+  })
+
+  it('keeps a failed job failed when the trace cannot be read', async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json({ id: 200, status: 'failed', pipeline: { id: 100, project_id: 387270 } }))
+      .mockRejectedValueOnce(new TypeError('trace request failed'))
     const lookup = createCiStatusLookup(() => 'test-secret', fetch)
 
     await expect(lookup(job, { signal })).resolves.toEqual({ state: 'failed', url })
-    await lookup(job, { signal })
-    expect(fetch).toHaveBeenCalledTimes(1)
-    expect(fetch.mock.calls[0][0]).toBe('https://gitlab.cee.redhat.com/api/v4/projects/387270/jobs/200')
-    expect(fetch.mock.calls[0][1]).toMatchObject({ redirect: 'error' })
-    await lookup(job, { signal, refresh: true })
-    expect(fetch).toHaveBeenCalledTimes(2)
   })
 
   it('shows Unknown for an unavailable response or a job from a different pipeline', async () => {

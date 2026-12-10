@@ -74,8 +74,9 @@ Recent Runs and the selected run show a GitLab CI badge for announcements
 linked to a job in `workflow-validation/rhoai-customer-workflows`. The backend
 reads the job status on page load and refresh. The badge links to the GitLab
 job. It describes the job, including its setup and reporting phases. Workflow
-counts and individual results come from OpenSearch. A linked job with an
-unavailable status shows **Unknown**.
+counts and individual results come from OpenSearch. A failed job shows
+**Completed** when its log contains the CI completion tag for that job. Other
+failed jobs show **Error**. An unavailable job status shows **Unknown**.
 
 Configure the `WORKFLOW_VALIDATION_GITLAB_TOKEN` module secret with read-only
 access to the GitLab Jobs API for this project. The request respects the
