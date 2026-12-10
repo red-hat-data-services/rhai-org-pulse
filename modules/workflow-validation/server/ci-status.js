@@ -13,10 +13,12 @@ async function hasCompletionTag(fetchImpl, jobId, options, signal) {
   try {
     const response = await fetchImpl(`${JOB_API}${jobId}/trace`, {
       ...options,
-      headers: { ...options.headers, Accept: 'text/plain', Range: `bytes=-${TRACE_TAIL_BYTES}` },
+      headers: { ...options.headers, Accept: 'text/plain', 'Accept-Encoding': 'identity', Range: `bytes=-${TRACE_TAIL_BYTES}` },
       signal: AbortSignal.any([signal, AbortSignal.timeout(2_000)])
     });
-    if (response.status !== 206) {
+    const length = response.headers.get('Content-Length');
+    const smallFullTrace = response.status === 200 && length && Number(length) <= TRACE_TAIL_BYTES;
+    if (response.status !== 206 && !smallFullTrace) {
       await response.body?.cancel();
       return false;
     }

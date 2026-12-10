@@ -16,12 +16,14 @@ describe('GitLab job status', () => {
   })
 
   it.each([
-    ['2026-12-09T02:26:06.358040Z 01O WFV_CI_COMPLETE job=200\r\n', 'completed'],
-    ['$ printf "WFV_CI_COMPLETE job=200"\nWFV_CI_COMPLETE job=201\n', 'failed']
-  ])('classifies a failed job from its trace and bypasses the cache on refresh (%s)', async (trace, state) => {
+    ['2026-12-09T02:26:06.358040Z 01O WFV_CI_COMPLETE job=200\r\n', 'completed', { status: 206 }],
+    ['WFV_CI_COMPLETE job=200\n', 'completed', { status: 200, headers: { 'Content-Length': '24' } }],
+    ['WFV_CI_COMPLETE job=200\n', 'failed', { status: 200, headers: { 'Content-Length': '65537' } }],
+    ['$ printf "WFV_CI_COMPLETE job=200"\nWFV_CI_COMPLETE job=201\n', 'failed', { status: 206 }]
+  ])('classifies a failed job from its trace and bypasses the cache on refresh (%s)', async (trace, state, traceOptions) => {
     const payload = { id: 200, status: 'failed', pipeline: { id: 100, project_id: 387270 } }
     const fetch = vi.fn().mockImplementation(async request => request.endsWith('/trace')
-      ? new Response(trace, { status: 206 })
+      ? new Response(trace, traceOptions)
       : Response.json(payload))
     const lookup = createCiStatusLookup(() => 'test-secret', fetch)
 
