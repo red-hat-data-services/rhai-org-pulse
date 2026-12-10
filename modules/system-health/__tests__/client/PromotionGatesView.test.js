@@ -142,6 +142,74 @@ describe('PromotionGatesView', () => {
     expect(wrapper.text()).toContain('eg-80-abc')
   })
 
+  it('shows failed test components with their Jira tickets', async () => {
+    const job = makeJob()
+    job.early_gate.test = {
+      status: 'failed',
+      summary: {
+        failure_reason: 'RHOAI Health Check failed',
+        failed_components: [
+          {
+            name: 'testops',
+            status: null,
+            jira: 'RHAI-150604',
+            jira_url: 'https://redhat.atlassian.net/browse/RHAI-150604'
+          },
+          { name: 'kserve', status: 'NotReady', jira: null, jira_url: null }
+        ],
+        log_links: [{ label: 'Pod logs', url: 'https://example.com/logs' }],
+        jira_issues: [
+          // same ticket as testops' row: must not repeat in the footer
+          { key: 'RHAI-150604', url: 'https://redhat.atlassian.net/browse/RHAI-150604', action: 'created' }
+        ]
+      }
+    }
+    vi.mocked(apiRequest).mockResolvedValue(job)
+    const wrapper = await mountView()
+
+    // a section separate from the build-failure table, both can coexist
+    expect(wrapper.text()).toContain('Test failures')
+    expect(wrapper.text()).toContain('testops')
+    expect(wrapper.text()).toContain('kserve')
+    expect(wrapper.text()).toContain('Not ready')
+    // exactly one RHAI-150604 badge: on the component row, not the footer
+    expect(
+      wrapper.findAll('a').filter((a) => a.text() === 'RHAI-150604').length
+    ).toBe(1)
+    const jiraLink = wrapper.findAll('a').find((a) => a.text() === 'RHAI-150604')
+    expect(jiraLink).toBeDefined()
+    expect(jiraLink.attributes('href')).toBe(
+      'https://redhat.atlassian.net/browse/RHAI-150604'
+    )
+    const logLink = wrapper.findAll('a').find((a) => a.text() === 'Pod logs')
+    expect(logLink).toBeDefined()
+  })
+
+  it('shows the failure reason even when no component failed', async () => {
+    const job = makeJob()
+    job.early_gate.test = {
+      status: 'failed',
+      summary: {
+        failure_reason: 'RHOAI Health Check failed',
+        failed_components: [],
+        jira_issues: [
+          { key: 'RHAI-148349', url: 'https://redhat.atlassian.net/browse/RHAI-148349', action: 'created' }
+        ],
+        log_links: [{ label: 'Pod logs', url: 'https://example.com/logs' }]
+      }
+    }
+    vi.mocked(apiRequest).mockResolvedValue(job)
+    const wrapper = await mountView()
+
+    // the section survives with just the reason, ticket and log links
+    expect(wrapper.text()).toContain('Test failures')
+    expect(wrapper.text()).toContain('RHOAI Health Check failed')
+    const ticket = wrapper.findAll('a').find((a) => a.text() === 'RHAI-148349')
+    expect(ticket).toBeDefined()
+    expect(ticket.attributes('href')).toBe('https://redhat.atlassian.net/browse/RHAI-148349')
+    expect(wrapper.findAll('a').some((a) => a.text() === 'Pod logs')).toBe(true)
+  })
+
   it('hints the early gates even when state.json omits the gates block', async () => {
     const job = makeJob()
     delete job.state_json['promotion-gates']

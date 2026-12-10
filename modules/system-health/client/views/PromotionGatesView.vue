@@ -339,6 +339,39 @@ const earlyGateDetail = computed(() => {
 })
 
 
+// --- Early gate test failures ---
+
+/** Failed business components from the promotion-gate test summary YAML,
+ * stored by the dashboard collector when the early gate test failed. */
+const testFailures = computed(() => {
+  const test = earlyTest.value
+  const summary = test && test.summary
+  if (!summary || test.status !== 'failed') return null
+  const components = summary.failed_components || []
+  // A ticket already shown on a component row is not repeated here
+  const perComponent = new Set(
+    components.map((component) => component.jira_url).filter(Boolean)
+  )
+  return {
+    reason: summary.failure_reason || null,
+    components,
+    jiraIssues: (summary.jira_issues || []).filter(
+      (issue) => issue && issue.url && !perComponent.has(issue.url)
+    ),
+    logLinks: summary.log_links || []
+  }
+})
+
+const TEST_STATUS_BADGES = {
+  NotReady: { label: 'Not ready', class: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300' },
+  Unknown: { label: 'Unknown', class: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300' }
+}
+
+function testStatusBadge(status) {
+  return TEST_STATUS_BADGES[status] || null
+}
+
+
 // --- Trends ---
 
 const TREND_PERIODS = [
@@ -1130,6 +1163,89 @@ onMounted(loadLatest)
           <span class="h-1.5 w-1.5 rounded-full bg-green-500" />
           All {{ summary.total }} components passed — nothing is blocking the promotion.
         </p>
+
+        <!-- Early gate test failures: business components, separate from
+             the build-failure table above; both can be up at once. -->
+        <section
+          v-if="testFailures && (testFailures.components.length || testFailures.reason || testFailures.logLinks.length || testFailures.jiraIssues.length)"
+          class="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 dark:border-gray-700 px-4 py-3">
+            <div class="flex items-center gap-2">
+              <h2 class="text-sm font-semibold text-gray-900 dark:text-gray-100">Test failures</h2>
+              <span
+                v-if="testFailures.components.length"
+                class="inline-flex items-center rounded-full bg-red-100 px-2 py-0.5 text-xs font-medium text-red-800 dark:bg-red-900/40 dark:text-red-300"
+              >
+                {{ testFailures.components.length }}
+              </span>
+            </div>
+            <span
+              class="max-w-[34rem] truncate text-xs text-gray-500 dark:text-gray-400"
+              :title="testFailures.reason || ''"
+            >Early gate test failures — showing business components, not build images.</span>
+          </div>
+
+          <ul
+            v-if="testFailures.components.length"
+            class="divide-y divide-gray-100 dark:divide-gray-700"
+          >
+            <li
+              v-for="component in testFailures.components"
+              :key="component.name"
+              class="px-4 py-2 hover:bg-gray-50 dark:hover:bg-gray-700/40"
+            >
+              <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-red-500" />
+                <span
+                  class="w-56 shrink-0 truncate text-sm font-medium text-gray-900 dark:text-gray-100"
+                  :title="component.name"
+                >{{ component.name }}</span>
+                <a
+                  v-if="component.jira_url"
+                  :href="component.jira_url"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="inline-flex items-center rounded-md bg-blue-50 px-1.5 py-0.5 text-xs font-medium text-blue-700 ring-1 ring-inset ring-blue-200 hover:bg-blue-100 dark:bg-blue-900/30 dark:text-blue-300 dark:ring-blue-800 dark:hover:bg-blue-900/50"
+                >{{ component.jira }}</a>
+                <span
+                  v-if="testStatusBadge(component.status)"
+                  class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium"
+                  :class="testStatusBadge(component.status).class"
+                >{{ testStatusBadge(component.status).label }}</span>
+                <span class="min-w-0 flex-1" />
+              </div>
+            </li>
+          </ul>
+
+          <p
+            v-if="testFailures.reason || testFailures.logLinks.length || testFailures.jiraIssues.length"
+            class="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-gray-100 dark:border-gray-700 px-4 py-2 text-xs text-gray-500 dark:text-gray-400"
+          >
+            <template v-if="testFailures.reason">
+              <span class="font-medium text-gray-600 dark:text-gray-300">Reason</span>
+              <span class="min-w-0 flex-1 truncate" :title="testFailures.reason">{{ testFailures.reason }}</span>
+            </template>
+            <template v-for="issue in testFailures.jiraIssues" :key="issue.url">
+              <span class="text-gray-300 dark:text-gray-600">·</span>
+              <a
+                :href="issue.url"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="inline-flex items-center rounded-md bg-blue-50 px-1.5 py-0.5 font-medium text-blue-700 ring-1 ring-inset ring-blue-200 hover:bg-blue-100 dark:bg-blue-900/30 dark:text-blue-300 dark:ring-blue-800 dark:hover:bg-blue-900/50"
+              >{{ issue.key }}</a>
+            </template>
+            <template v-for="link in testFailures.logLinks" :key="link.url">
+              <span class="text-gray-300 dark:text-gray-600">·</span>
+              <a
+                :href="link.url"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="text-primary-600 dark:text-primary-400 hover:underline"
+              >{{ link.label }}</a>
+            </template>
+          </p>
+        </section>
 
         <!-- Succeeded components -->
         <section
