@@ -1923,7 +1923,25 @@ function buildPromotionGatesJob() {
         raw: '',
         updated_at: '2026-11-05T09:25:43Z'
       },
-      test: { status: 'unknown', pipeline_url: null, ephemeral_branch: null, comment_url: null, raw: null, updated_at: null }
+      test: {
+        status: 'failed',
+        pipeline_url: 'https://jenkins.rh-ods.com/job/devops/job/promotion-gate-tests/11/',
+        ephemeral_branch: null,
+        comment_url: null,
+        raw: null,
+        summary_url: 'https://github.com/opendatahub-io/odh-build-metadata/blob/deadbeef/rhoai-3.7-ea.1/eg/promotion-gate-test-summary.yaml',
+        summary: {
+          yaml_url: 'https://github.com/opendatahub-io/odh-build-metadata/blob/deadbeef/rhoai-3.7-ea.1/eg/promotion-gate-test-summary.yaml',
+          failure_reason: 'RHOAI Health Check failed',
+          failed_components: [
+            { name: 'testops', status: null, jira: 'RHAI-150604', jira_url: 'https://redhat.atlassian.net/browse/RHAI-150604' },
+            { name: 'kserve', status: 'NotReady', jira: null, jira_url: null }
+          ],
+          jira_issues: [{ key: 'RHAI-150604', url: 'https://redhat.atlassian.net/browse/RHAI-150604', action: 'created' }],
+          log_links: [{ label: 'Pod logs', url: 'https://example.com/pod-logs.log.gz' }]
+        },
+        updated_at: '2026-11-05T11:30:00Z'
+      }
     },
     synced_at: '2026-11-06T08:30:00Z'
   };
@@ -2052,7 +2070,13 @@ test.describe('Promotion Gates @system-health', () => {
     for (const stage of ['Child PRs', 'Builds', 'Early gate build', 'Early gate test', 'Merge']) {
       await expect(page.locator('text=' + stage).first()).toBeVisible();
     }
-    await expect(page.locator('text=Not run')).toBeVisible();
+    await expect(page.locator('text=Not run')).toHaveCount(0);
+    // The test-gate stage shows the failure, and the components it named
+    // get their own section, separate from the build-failure table
+    await expect(page.locator('h2', { hasText: 'Test failures' })).toBeVisible();
+    await expect(page.locator('text=testops')).toBeVisible();
+    await expect(page.locator('text=kserve').first()).toBeVisible();
+    await expect(page.getByRole('link', { name: 'RHAI-150604' }).first()).toBeVisible();
     await expect(page.locator('text=eg-80-test')).toBeVisible();
 
     expectNoBenignConsoleErrors(page);
