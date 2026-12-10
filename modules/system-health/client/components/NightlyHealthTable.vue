@@ -309,6 +309,14 @@
                 </template>
                 <template v-else>{{ runJiraSummary(run).emptyText }}</template>
               </div>
+              <div v-if="runLeaderPr(run)" class="run-line">
+                Leader PR: <a
+                  class="run-inline-link"
+                  :href="runLeaderPr(run).href"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >{{ runLeaderPr(run).label }}</a>
+              </div>
               <div v-if="runFooterLinks(run).length" class="run-line">
                 <template v-for="(link, idx) in runFooterLinks(run)" :key="link.key">
                   <span v-if="idx > 0"> · </span>
@@ -703,6 +711,14 @@ function runJenkinsRow(run) {
   const s3 = runS3ArtifactsInlineLink(run)
   const showJenkins = Boolean(safeHttpUrl(run?.jenkins_url) || runJenkinsBuildNumberDisplay(run))
   return { showJenkins, s3 }
+}
+
+/** @returns {{ href: string, label: string } | null} */
+function runLeaderPr(run) {
+  const href = safeHttpUrl(run?.promotion_gate?.leader_pr)
+  if (!href) return null
+  const match = href.match(/\/pull\/(\d+)(?:\b|\/|$)/i)
+  return { href, label: match ? `#${match[1]}` : 'Open' }
 }
 
 function runTimestampLine(run) {
