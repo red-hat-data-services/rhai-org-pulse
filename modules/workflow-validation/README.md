@@ -75,8 +75,9 @@ linked to a job in `workflow-validation/rhoai-customer-workflows`. The backend
 reads the job status on page load and refresh. The badge links to the GitLab
 job. It describes the job, including its setup and reporting phases. Workflow
 counts and individual results come from OpenSearch. A failed job shows
-**Completed** when its log contains the CI completion tag for that job. Other
-failed jobs show **Error**. An unavailable job status shows **Unknown**.
+**Completed** when its log contains either the CI completion tag for that job
+or `[workflow-reporter] RCA agent completed`. Other failed jobs show **Error**.
+An unavailable job status shows **Unknown**.
 
 Configure the `WORKFLOW_VALIDATION_GITLAB_TOKEN` module secret with read-only
 access to the GitLab Jobs API for this project. The request respects the

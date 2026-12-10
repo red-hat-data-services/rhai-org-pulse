@@ -1,4 +1,5 @@
 const { test, expect } = require('@playwright/test')
+const { createCiStatusLookup } = require('../../server/ci-status')
 
 const workflowCatalog = {
   summary: 'Deploy a model and send it an inference request.',
@@ -98,12 +99,12 @@ test.describe('Workflow Validation module @workflow-validation', () => {
   const ciStates = [
     ['running', 'In progress'],
     ['success', 'Completed'],
-    ['completed', 'Completed'],
+    ['failed', 'Completed', '[workflow-reporter] RCA agent completed\n'],
     ['failed', 'Error'],
     ['canceled', 'Canceled']
   ]
 
-  for (const [state, label] of ciStates) {
+  for (const [state, label, trace] of ciStates) {
     test(`shows ${label} for an announced GitLab run with state ${state}`, async ({ page }) => {
       const suite = 'ci-status-lab', invocationId = '100-200-single-version'
       const url = 'https://gitlab.cee.redhat.com/workflow-validation/rhoai-customer-workflows/-/jobs/200'
@@ -112,9 +113,13 @@ test.describe('Workflow Validation module @workflow-validation', () => {
         announcedAt: '2026-12-06T01:00:00Z', workflowsExpected: 1, workflowsRan: 0,
         workflowsMissing: [{ workflowId: 'ci-status-lab', title: 'CI status test' }]
       }])
-      await page.route('**/api/modules/workflow-validation/ci-status', route => {
+      const lookup = createCiStatusLookup(() => 'test-token', async request => request.endsWith('/trace')
+        ? new Response(trace, { status: 206 })
+        : Response.json({ id: 200, status: state, pipeline: { id: 100, project_id: 387270 } }))
+      await page.route('**/api/modules/workflow-validation/ci-status', async route => {
         expect(route.request().postDataJSON()).toEqual({ runs: [{ suite, invocationId }], refresh: false })
-        return route.fulfill({ json: { statuses: [{ state, url }] } })
+        const status = await lookup({ id: '200', pipelineId: '100', url }, { signal: new AbortController().signal })
+        return route.fulfill({ json: { statuses: [status] } })
       })
       await page.goto('/#/workflow-validation/recent-runs?recentSuites=%5B%5D')
       const row = page.getByRole('row', { name: `Open run ${invocationId}` })

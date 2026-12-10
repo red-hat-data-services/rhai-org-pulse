@@ -19,6 +19,8 @@ describe('GitLab job status', () => {
     ['2026-12-09T02:26:06.358040Z 01O WFV_CI_COMPLETE job=200\r\n', 'completed', { status: 206 }],
     ['WFV_CI_COMPLETE job=200\n', 'completed', { status: 200, headers: { 'Content-Length': '24' } }],
     ['WFV_CI_COMPLETE job=200\n', 'failed', { status: 200, headers: { 'Content-Length': '65537' } }],
+    ['2026-12-09T02:26:06.358040Z 01O [workflow-reporter] RCA agent completed\r\n', 'completed', { status: 206 }],
+    ['$ echo "[workflow-reporter] RCA agent completed"\nRCA agent completed\n', 'failed', { status: 206 }],
     ['$ printf "WFV_CI_COMPLETE job=200"\nWFV_CI_COMPLETE job=201\n', 'failed', { status: 206 }]
   ])('classifies a failed job from its trace and bypasses the cache on refresh (%s)', async (trace, state, traceOptions) => {
     const payload = { id: 200, status: 'failed', pipeline: { id: 100, project_id: 387270 } }
