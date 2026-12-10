@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createServer } from 'node:http'
+import { setTimeout as delay } from 'node:timers/promises'
 
 const { ciJobReference, createCiStatusLookup } = require('../../server/ci-status')
 
@@ -47,6 +48,18 @@ describe('GitLab job status', () => {
     const lookup = createCiStatusLookup(() => 'test-secret', fetch)
 
     await expect(lookup(job, { signal })).resolves.toEqual({ state: 'failed', url })
+  })
+
+  it('reads the RCA completion line from a slow GitLab trace', async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json({ id: 200, status: 'failed', pipeline: { id: 100, project_id: 387270 } }))
+      .mockImplementationOnce(async (_url, options) => {
+        await delay(2200, undefined, { signal: options.signal })
+        return new Response('[workflow-reporter] RCA agent completed\n', { status: 206 })
+      })
+    const lookup = createCiStatusLookup(() => 'test-secret', fetch)
+
+    await expect(lookup(job, { signal })).resolves.toEqual({ state: 'completed', url })
   })
 
   it('shows Unknown for an unavailable response or a job from a different pipeline', async () => {

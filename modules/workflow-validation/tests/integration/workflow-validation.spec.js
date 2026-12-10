@@ -172,11 +172,11 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await page.route('**/api/modules/workflow-validation/ci-status', async route => {
       const { runs } = route.request().postDataJSON()
       expect(runs).toHaveLength(10)
-      await new Promise(resolve => setTimeout(resolve, 2100))
+      await new Promise(resolve => setTimeout(resolve, 4600))
       await route.fulfill({ json: { statuses: runs.map(() => ({ state: 'success' })) } })
     })
     await page.goto('/#/workflow-validation/recent-runs?recentSuites=%5B%5D')
-    await expect(page.getByTestId('ci-status').filter({ hasText: 'Completed' })).toHaveCount(20, { timeout: 10_000 })
+    await expect(page.getByTestId('ci-status').filter({ hasText: 'Completed' })).toHaveCount(20, { timeout: 15_000 })
   })
 
   test('shows missing results beside recorded workflow outcomes and separate task totals', async ({ page }, testInfo) => {

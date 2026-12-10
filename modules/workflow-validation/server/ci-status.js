@@ -8,6 +8,7 @@ const STATES = new Set(['running', 'success', 'failed', 'canceled']);
 const CACHE_MS = 10_000;
 const CACHE_LIMIT = 200;
 const TRACE_TAIL_BYTES = 65_536;
+const GITLAB_REQUEST_TIMEOUT_MS = 4_000;
 const RCA_COMPLETION_LINE = '[workflow-reporter] RCA agent completed';
 
 async function hasCompletionTag(fetchImpl, jobId, options, signal) {
@@ -15,7 +16,7 @@ async function hasCompletionTag(fetchImpl, jobId, options, signal) {
     const response = await fetchImpl(`${JOB_API}${jobId}/trace`, {
       ...options,
       headers: { ...options.headers, Accept: 'text/plain', 'Accept-Encoding': 'identity', Range: `bytes=-${TRACE_TAIL_BYTES}` },
-      signal: AbortSignal.any([signal, AbortSignal.timeout(2_000)])
+      signal: AbortSignal.any([signal, AbortSignal.timeout(GITLAB_REQUEST_TIMEOUT_MS)])
     });
     const length = response.headers.get('Content-Length');
     const smallFullTrace = response.status === 200 && length && Number(length) <= TRACE_TAIL_BYTES;
@@ -67,7 +68,7 @@ function createCiStatusLookup(getToken, fetchImpl = gitlabFetch) {
       };
       const response = await fetchImpl(`${JOB_API}${job.id}`, {
         ...options,
-        signal: AbortSignal.any([signal, AbortSignal.timeout(2_000)])
+        signal: AbortSignal.any([signal, AbortSignal.timeout(GITLAB_REQUEST_TIMEOUT_MS)])
       });
       if (!response.ok) {
         await response.body?.cancel();
