@@ -1,5 +1,10 @@
 <script setup>
-import { ref, computed, inject } from 'vue'
+import { ref, computed, inject, watch, nextTick } from 'vue'
+import {
+  buildTableFilterUrlPatch,
+  hydrateTableFiltersFromParams,
+  syncOnboardingUrlParams
+} from '../utils/component-onboarding-url-filters.js'
 import { useModuleLink } from '@shared/client/composables/useModuleLink'
 import MultiSelectDropdown from './MultiSelectDropdown.vue'
 import { extractVersionGroup, collectVersionGroups, matchesVersionGroups, formatVersionGroupLabel } from '../utils/version-group.js'
@@ -50,6 +55,9 @@ const completionFilter = ref([])
 const activityFilter = ref([])
 const productFilter = ref('all')
 const targetVersionFilter = ref([])
+const selectedKey = ref(null)
+const filterRestoreError = ref('')
+let applyingTableFiltersFromUrl = false
 
 const STATUS_OPTIONS = [
   { value: 'completed', label: 'Completed' },
@@ -126,6 +134,84 @@ function clearAllFilters() {
   targetVersionFilter.value = []
 }
 
+const TABLE_FILTER_ALLOWED = {
+  statusOptions: STATUS_OPTIONS.map((option) => option.value),
+  activityOptions: ACTIVITY_OPTIONS.map((option) => option.value),
+  productOptions: ['all', 'RHOAI', 'ODH']
+}
+
+function applyTableFiltersFromUrl() {
+  applyingTableFiltersFromUrl = true
+  const hydrated = hydrateTableFiltersFromParams(moduleNav?.params?.value || {}, TABLE_FILTER_ALLOWED)
+  filterRestoreError.value = hydrated.error || ''
+  search.value = hydrated.search
+  completionFilter.value = hydrated.status
+  activityFilter.value = hydrated.activity
+  productFilter.value = hydrated.product
+  targetVersionFilter.value = hydrated.versions
+  sortKey.value = hydrated.sort
+  sortDir.value = hydrated.sortDir
+  applyHighlightFromKey(hydrated.highlight)
+  nextTick(() => {
+    applyingTableFiltersFromUrl = false
+  })
+}
+
+function applyHighlightFromKey(key) {
+  if (!key) {
+    selectedKey.value = null
+    return
+  }
+  if (!props.components[key]) return
+  selectedKey.value = key
+  if (!props.detailCache[key]) emit('loadDetail', key)
+}
+
+function syncTableFiltersToUrl() {
+  if (applyingTableFiltersFromUrl || !moduleNav?.updateParams) return
+  syncOnboardingUrlParams(
+    moduleNav,
+    buildTableFilterUrlPatch({
+      search: search.value,
+      status: completionFilter.value,
+      activity: activityFilter.value,
+      product: productFilter.value,
+      versions: targetVersionFilter.value,
+      sort: sortKey.value,
+      sortDir: sortDir.value,
+      highlight: selectedKey.value || ''
+    })
+  )
+}
+
+applyTableFiltersFromUrl()
+
+watch(
+  () => moduleNav?.params?.value,
+  () => {
+    if (applyingTableFiltersFromUrl) return
+    applyTableFiltersFromUrl()
+  },
+  { deep: true }
+)
+
+watch(
+  [search, completionFilter, activityFilter, productFilter, targetVersionFilter, sortKey, sortDir, selectedKey],
+  syncTableFiltersToUrl,
+  { deep: true }
+)
+
+watch(
+  () => props.components,
+  () => {
+    const key = moduleNav?.params?.value?.highlight
+    if (typeof key === 'string' && key && selectedKey.value !== key) {
+      applyHighlightFromKey(key)
+    }
+  },
+  { deep: true }
+)
+
 function displayVersion(raw) {
   if (!raw) return null
   const group = extractVersionGroup(raw)
@@ -133,7 +219,6 @@ function displayVersion(raw) {
 }
 
 // ── Derived list ──────────────────────────────────────────────────────────────
-const selectedKey = ref(null)
 
 function daysBetween(start, end) {
   if (!start || !end) return null
@@ -305,6 +390,13 @@ function completionStatusDotClass(status) {
   <div class="flex-1 overflow-auto">
     <!-- Table controls -->
     <div class="px-4 py-3 border-b border-gray-100 dark:border-gray-800 flex flex-col gap-2 bg-white dark:bg-gray-900">
+      <p
+        v-if="filterRestoreError"
+        role="alert"
+        class="text-xs text-amber-700 dark:text-amber-300"
+      >
+        {{ filterRestoreError }}
+      </p>
       <div class="flex flex-wrap items-center gap-3">
         <!-- Search -->
         <div class="relative">

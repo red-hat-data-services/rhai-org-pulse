@@ -1,5 +1,12 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, inject, watch, nextTick } from 'vue'
+import {
+  buildChartsUrlPatch,
+  buildScopeVersionsUrlPatch,
+  hydrateChartsExpandedFromParams,
+  hydrateScopeVersionsFromParams,
+  syncOnboardingUrlParams
+} from '../utils/component-onboarding-url-filters.js'
 import OnboardingMetricsRow from './OnboardingMetricsRow.vue'
 import OnboardingCharts from './OnboardingCharts.vue'
 import ComponentOnboardingTable from './ComponentOnboardingTable.vue'
@@ -19,9 +26,67 @@ const props = defineProps({
 
 const emit = defineEmits(['loadDetail', 'retry'])
 
+const moduleNav = inject('moduleNav', null)
 const chartsExpanded = ref(true)
+let applyingChartsFromUrl = false
 // Empty = all versions; otherwise match any selected version.
 const versionFilter = ref([])
+const scopeVersionRestoreError = ref('')
+let applyingScopeVersionsFromUrl = false
+
+function applyScopeVersionsFromUrl() {
+  applyingScopeVersionsFromUrl = true
+  const hydrated = hydrateScopeVersionsFromParams(moduleNav?.params?.value || {})
+  scopeVersionRestoreError.value = hydrated.error || ''
+  versionFilter.value = hydrated.versions
+  nextTick(() => {
+    applyingScopeVersionsFromUrl = false
+  })
+}
+
+function syncScopeVersionsToUrl() {
+  if (applyingScopeVersionsFromUrl || !moduleNav?.updateParams) return
+  syncOnboardingUrlParams(moduleNav, buildScopeVersionsUrlPatch(versionFilter.value))
+}
+
+applyScopeVersionsFromUrl()
+
+watch(
+  () => moduleNav?.params?.value,
+  () => {
+    if (applyingScopeVersionsFromUrl) return
+    applyScopeVersionsFromUrl()
+  },
+  { deep: true }
+)
+
+watch(versionFilter, syncScopeVersionsToUrl, { deep: true })
+
+function applyChartsFromUrl() {
+  applyingChartsFromUrl = true
+  chartsExpanded.value = hydrateChartsExpandedFromParams(moduleNav?.params?.value || {})
+  nextTick(() => {
+    applyingChartsFromUrl = false
+  })
+}
+
+function syncChartsToUrl() {
+  if (applyingChartsFromUrl || !moduleNav?.updateParams) return
+  syncOnboardingUrlParams(moduleNav, buildChartsUrlPatch(chartsExpanded.value))
+}
+
+applyChartsFromUrl()
+
+watch(
+  () => moduleNav?.params?.value,
+  () => {
+    if (applyingChartsFromUrl) return
+    applyChartsFromUrl()
+  },
+  { deep: true }
+)
+
+watch(chartsExpanded, syncChartsToUrl)
 
 const allComponents = computed(() => props.data?.components ?? {})
 
@@ -171,6 +236,13 @@ const metrics = computed(() => {
         v-if="availableVersions.length"
         class="px-6 py-3 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/50 flex flex-wrap items-center gap-3"
       >
+        <p
+          v-if="scopeVersionRestoreError"
+          role="alert"
+          class="w-full text-xs text-amber-700 dark:text-amber-300"
+        >
+          {{ scopeVersionRestoreError }}
+        </p>
         <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Version Filter</span>
         <MultiSelectDropdown
           v-model="versionFilter"
