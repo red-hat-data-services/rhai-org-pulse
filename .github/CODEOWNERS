@@ -17,7 +17,7 @@
 
 # Functional modules.
 /modules/ai-catalyst/         @natifridman
-/modules/ai-impact/           @accorvin
+/modules/ai-impact/           @accorvin @gnaponie @ederign
 /modules/customer-insights/   @epacific1
 /modules/okr-hub/             @saprabhu05
 /modules/product-builds/      @epacific1 @gnaponie @andre-motta
