@@ -350,8 +350,11 @@ describe('PromotionGatesView', () => {
     expect(blocked.data).toEqual([0, 50])
 
     // the heatmap day headers and the rollup table run oldest first too
-    const dayHeaders = wrapper.findAll('th[title^="Leader PR #"]')
-    expect(dayHeaders.map((th) => th.attributes('title'))).toEqual(['Leader PR #75', 'Leader PR #80'])
+    const dayHeaders = wrapper.findAll('th button[aria-label^="Open attempt for leader PR #"]')
+    expect(dayHeaders.map((b) => b.attributes('aria-label'))).toEqual([
+      'Open attempt for leader PR #75',
+      'Open attempt for leader PR #80'
+    ])
     expect(wrapper.text().indexOf('2026-11-03')).toBeLessThan(wrapper.text().indexOf('2026-11-05'))
   })
 })
@@ -412,5 +415,169 @@ describe('PromotionGatesView failing components', () => {
     const wrapper = await mountView()
 
     expect(wrapper.text()).toContain('build succeeded')
+  })
+})
+
+describe('PromotionGatesView attempt view', () => {
+  // One day, two attempts (78 superseded by 80): both must open their own job view.
+  const summaryWithAttempts = {
+    runs: [
+      {
+        pr_number: 80,
+        date: '2026-11-05',
+        attempts: 2,
+        attempt_prs: [78, 80],
+        state: 'OPEN',
+        release: '3.7 EA1',
+        components: 2,
+        passed: 1,
+        failed: 1,
+        pending: 0,
+        blocked: 1,
+        classes: { build_failure: 1 },
+        repos: [
+          { repo: 'odh-dashboard', class: null },
+          { repo: 'odh-model-controller', class: 'build_failure' }
+        ],
+        creator_issues: 0,
+        all_passed: false,
+        gates_passed: false,
+        links: {}
+      }
+    ],
+    components: [{ repo: 'odh-model-controller', runs: 1, blocks: 1, top_class: 'build_failure' }],
+    classes: [{ class: 'build_failure', label: 'Build failure', count: 1 }],
+    releases: [{ release: '3.7 EA1', runs: 1 }],
+    totals: { runs: 1, runs_all_passed: 0, components: 2, passed: 1, failed: 1, pending: 0, blocked: 1, creator_issues: 0 }
+  }
+
+  // Distinct component data from the latest job (odh-kserve, not
+  // odh-model-controller) so the attempt panel cannot pass on borrowed data.
+  function makeAttemptJob() {
+    const job = makeJob()
+    return {
+      ...job,
+      pr_number: 78,
+      trigger_id: 'gap-attempt-78',
+      source_url: 'https://github.com/red-hat-data-services/gated-artifacts-promoter/pull/78',
+      state_json: {
+        'pull-requests': [
+          {
+            repo: 'odh-kserve',
+            'pr-url': 'https://github.com/red-hat-data-services/kserve/pull/99',
+            'pr-status': 'build-failure',
+            'build-observations': {
+              'gate-reason': 'Required build failed',
+              runs: [
+                { name: 'odh-kserve-run', status: 'failure', reason: 'Step failed', url: 'https://konflux.example.com/runs/9' }
+              ]
+            }
+          }
+        ],
+        'creator-outcomes': [
+          {
+            repo: 'red-hat-data-services/odh-kserve',
+            'source-branch': 'main',
+            'target-branch': 'stable',
+            outcome: 'success',
+            reason: 'Updated pull request #99',
+            'pr-url': 'https://github.com/red-hat-data-services/kserve/pull/99',
+            'workflow-url': 'https://github.com/example/workflow-3'
+          }
+        ],
+        'promotion-gates': [
+          { id: 'component-builds', required: true, status: 'pending' },
+          { id: 'early-gate-build', required: false, status: 'failed' },
+          { id: 'early-gate-test', required: false, status: 'pending' }
+        ]
+      }
+    }
+  }
+
+  function mockRoutes({ attemptError } = {}) {
+    vi.mocked(apiRequest).mockImplementation((url) => {
+      const target = String(url)
+      if (target.includes('/summary')) return Promise.resolve(summaryWithAttempts)
+      if (target.includes('/jobs/78')) {
+        if (attemptError) return Promise.reject(attemptError)
+        return Promise.resolve(makeAttemptJob())
+      }
+      return Promise.resolve(makeJob())
+    })
+  }
+
+  async function openAttempt(wrapper, pr = 78) {
+    await wrapper.findAll('button').find((b) => b.text() === 'Trends').trigger('click')
+    const attemptButton = wrapper
+      .findAll('button')
+      .find((b) => b.attributes('aria-label') === `Open attempt for leader PR #${pr}`)
+    expect(attemptButton).toBeDefined()
+    await attemptButton.trigger('click')
+  }
+
+  it('opens the attempt detail view with the same layout as the latest job', async () => {
+    mockRoutes()
+    const wrapper = await mountView()
+
+    await openAttempt(wrapper)
+
+    await vi.waitFor(() => {
+      expect(wrapper.text()).toContain('gap-attempt-78')
+    })
+    // same layout as the latest job view, pinned to this attempt
+    const attemptPanel = wrapper.find('div[aria-label="Attempt #78"]')
+    expect(attemptPanel.exists()).toBe(true)
+    expect(attemptPanel.text()).toContain('Leader PR #78')
+    expect(attemptPanel.text()).toContain('Blocking components')
+    expect(attemptPanel.text()).toContain('Promotion blocked')
+    // the attempt's own component data, not the latest job's
+    expect(attemptPanel.text()).toContain('odh-kserve')
+    expect(attemptPanel.text()).not.toContain('odh-model-controller')
+    // the attempt tab is visible and the GitHub link points at the attempt
+    expect(wrapper.findAll('button').some((b) => b.text() === 'Attempt #78')).toBe(true)
+  })
+
+  it('renders both superseded attempts as separate links in the rollup', async () => {
+    mockRoutes()
+    const wrapper = await mountView()
+
+    await wrapper.findAll('button').find((b) => b.text() === 'Trends').trigger('click')
+
+    const labels = wrapper.findAll('button').map((b) => b.attributes('aria-label'))
+    expect(labels).toContain('Open attempt for leader PR #78')
+    expect(labels).toContain('Open attempt for leader PR #80')
+  })
+
+  it('shows an attempt-specific empty state when the stored job is missing', async () => {
+    const err = new Error('HTTP 404')
+    err.status = 404
+    mockRoutes({ attemptError: err })
+    const wrapper = await mountView()
+
+    await openAttempt(wrapper)
+
+    await vi.waitFor(() => {
+      expect(wrapper.text()).toContain('Attempt #78 is not in the dashboard data')
+    })
+    // the latest job view still works after a missing attempt
+    await wrapper.findAll('button').find((b) => b.text() === 'Latest job').trigger('click')
+    expect(wrapper.text()).toContain('gap-d7deac')
+  })
+
+  it('returns to the trends tab from the attempt view', async () => {
+    mockRoutes()
+    const wrapper = await mountView()
+
+    await openAttempt(wrapper)
+    await vi.waitFor(() => {
+      expect(wrapper.text()).toContain('gap-attempt-78')
+    })
+
+    await wrapper.findAll('button').find((b) => b.text() === '← Back to trends').trigger('click')
+
+    const labels = wrapper.findAll('button').map((b) => b.text())
+    expect(labels).not.toContain('Attempt #78')
+    // trends is visible again: the rollup table renders its attempts
+    expect(wrapper.findAll('button').some((b) => b.text() === 'Trends')).toBe(true)
   })
 })

@@ -2,11 +2,56 @@ import { ref, computed } from 'vue'
 import { apiRequest } from '@shared/client/services/api'
 
 const LATEST_ENDPOINT = '/modules/system-health/promotion-gates/latest'
+const JOBS_ENDPOINT = '/modules/system-health/promotion-gates/jobs'
 const SUMMARY_ENDPOINT = '/modules/system-health/promotion-gates/summary'
 
-/** Short repo name: last path segment of a full `org/repo` string, lowercased for joins. */
+const REPO_ORG = 'red-hat-data-services'
+
 export function repoKey(repo) {
   return String(repo || '').split('/').pop().toLowerCase()
+}
+
+/** Lowercase helper shared by the detail view and its derived state. */
+export function lower(value) {
+  return String(value || '').toLowerCase()
+}
+
+/** GitHub URL for a repo name, which may be a bare name or an owner/name pair. */
+export function repoUrl(repo) {
+  if (!repo) return null
+  const full = String(repo).includes('/') ? String(repo) : `${REPO_ORG}/${repo}`
+  return `https://github.com/${full}`
+}
+
+/** `https://…/pull/2696` → `#2696`. */
+export function prNumberFromUrl(url) {
+  const match = /\/pull\/(\d+)/.exec(url || '')
+  return match ? `#${match[1]}` : 'PR'
+}
+
+/** `build-failure` → `Build failure`, `success` → `Success`. */
+export function statusLabel(status) {
+  const s = lower(status)
+  if (!s) return 'Unknown'
+  if (s === 'succeeded' || s === 'passed') return 'Success'
+  if (s === 'failure') return 'Failure'
+  return s.replace(/[-_]+/g, ' ').replace(/^./, (c) => c.toUpperCase())
+}
+
+/** Badge classes for a component PR status, shared by the detail view and
+ * the release-branches table. */
+export function statusBadgeClass(status) {
+  const s = lower(status)
+  if (s === 'success' || s === 'succeeded' || s === 'passed') {
+    return 'bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300'
+  }
+  if (s === 'failed' || s === 'failure' || s === 'build-failure' || s === 'merge-failure') {
+    return 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300'
+  }
+  if (s === 'pending' || s === 'build-pending' || s === 'unknown') {
+    return 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
+  }
+  return 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300'
 }
 
 /** A child PR is a problem when its status is anything other than `success`. */
@@ -68,10 +113,11 @@ export function isBlockingPr(pr) {
 }
 
 /**
- * Overall verdict for the latest job, in display priority order:
+ * Overall verdict for a job, in display priority order:
  * `blocked` (a hard failure or a failed gate), `complete` (everything promoted
- * and the leader PR merged), `progress` (anything still running or unknown)
- * and `empty` (no components collected yet).
+ * and the leader PR merged), `closed` (the leader PR closed without merging),
+ * `progress` (anything still running or unknown) and `empty` (no components
+ * collected yet).
  */
 export function promotionVerdict(job) {
   const state = (job && job.state_json) || {}
@@ -89,6 +135,7 @@ export function promotionVerdict(job) {
   const allPromoted = pullRequests.every((pr) => prStatus(pr) === 'success')
   // Only a merged leader PR means the promotion landed; a closed one was abandoned.
   if (allPromoted && String(job.state || '').toUpperCase() === 'MERGED') return 'complete'
+  if (String(job.state || '').toUpperCase() === 'CLOSED') return 'closed'
 
   return 'progress'
 }
@@ -189,14 +236,21 @@ export function joinReleaseBranches(stateJson) {
 }
 
 /**
- * Fetches and holds the latest promotion-gates job from the module's proxy.
+ * Fetches and holds promotion-gates jobs from the module's proxy.
+ *
+ * With no options it holds the latest job; with `{ pr }` it holds that one
+ * historical attempt instead (any stored leader PR, including superseded
+ * retries), so the detail view can render attempts from the trends tab.
  *
  * Distinguishes three failure shapes so the view can render a friendly state:
  * `notFound` (the dashboard has no data yet), `notConfigured` (the proxy has
  * no base URL) and `error` (anything else).
  */
-export function usePromotionGates() {
-  const loading = ref(false)
+export function usePromotionGates(options = {}) {
+  const attemptPr = options.pr || null
+  // Start in the loading state so the first render shows the spinner rather
+  // than empty panels; the mount handler kicks off the fetch.
+  const loading = ref(true)
   const error = ref(null)
   const notFound = ref(false)
   const notConfigured = ref(false)
@@ -233,7 +287,7 @@ export function usePromotionGates() {
     notFound.value = false
     notConfigured.value = false
     try {
-      job.value = await apiRequest(LATEST_ENDPOINT)
+      job.value = await apiRequest(attemptPr ? `${JOBS_ENDPOINT}/${attemptPr}` : LATEST_ENDPOINT)
     } catch (err) {
       job.value = null
       if (err && err.status === 404) {
