@@ -1,3 +1,47 @@
+
+describe('proxyGet retries', () => {
+  let originalFetch
+
+  beforeEach(() => {
+    originalFetch = globalThis.fetch
+  })
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch
+  })
+
+  const make503 = () => {
+    const headers = new Map()
+    return { ok: false, status: 503, headers, json: () => Promise.resolve({ error: 'unavailable' }) }
+  }
+
+  it('retries 5xx responses by default', { timeout: 15000 }, async () => {
+    const stacks = []
+    globalThis.fetch = vi.fn().mockImplementation(async () => {
+      stacks.push(new Error().stack.split('\n').slice(1, 4).join(' <- '))
+      return make503()
+    })
+
+    const res = makeRes()
+    await proxyGet('https://api.example.com', '/drops', {}, res)
+
+    if (globalThis.fetch.mock.calls.length !== 4) {
+      throw new Error('CALL COUNT ' + globalThis.fetch.mock.calls.length + ':\n' + stacks.join('\n---\n'))
+    }
+    expect(res._status).toBe(502)
+  })
+
+  it('does not retry 5xx responses when retries is 0', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue(make503())
+
+    const res = makeRes()
+    await proxyGet('https://api.example.com', '/search', { q: 'base-image-tpu-rhel9:3.6.0-1796786528' }, res, 0)
+
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1)
+    expect(res._status).toBe(502)
+  })
+})
+
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 const { proxyGet, buildUpstreamUrl } = require('../../server/proxy')
