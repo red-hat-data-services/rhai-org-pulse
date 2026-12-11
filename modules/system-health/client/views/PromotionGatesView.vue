@@ -15,15 +15,9 @@ import {
 import { useChartTheme } from '../composables/useChartTheme.js'
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Title, Tooltip, Legend, Filler)
-import {
-  usePromotionGates,
-  isPrProblem,
-  isBlockingPr,
-  prProblemReason,
-  prStatus,
-  promotionVerdict,
-  summarizePullRequests
-} from '../composables/usePromotionGates'
+import PromotionGatesJobDetail from '../components/PromotionGatesJobDetail.vue'
+import { usePromotionGates, repoUrl, statusLabel, statusBadgeClass, prNumberFromUrl } from '../composables/usePromotionGates'
+import { useJobDetail } from '../composables/useJobDetail'
 
 const nav = inject('moduleNav', null)
 
@@ -38,10 +32,6 @@ const {
   notFound,
   notConfigured,
   job,
-  pullRequests,
-  gates,
-  repoLinks,
-  issues,
   summary: trendSummary,
   summaryLoading,
   summaryError,
@@ -49,6 +39,10 @@ const {
   releaseBranches,
   loadLatest
 } = usePromotionGates()
+
+// The trends strip claims "live numbers from the latest run"; derive the
+// stage strip from the latest job, not from whichever attempt was opened.
+const { stages } = useJobDetail(job)
 
 // --- Tabs ---
 
@@ -58,319 +52,65 @@ const TABS = [
   { id: 'trends', label: 'Trends' }
 ]
 
+/** In-page attempt selection for environments without `moduleNav` (unit tests). */
 const localTab = ref('latest')
+const localAttempt = ref(null)
+
+const attemptParam = computed(() => {
+  const raw = nav && nav.params && nav.params.value ? nav.params.value.attempt : null
+  const n = Number.parseInt(raw, 10)
+  return Number.isInteger(n) && n > 0 && String(n) === String(raw ?? '').trim() ? n : null
+})
+
+/** Leader PR of the attempt being viewed, from the URL or in-page state. */
+const attemptPr = computed(() => attemptParam.value ?? localAttempt.value)
+
+/** Leader PRs to link for a display run: every attempt of that day, superseded
+ * retries included; falls back to the run's own PR for older payloads. */
+function attemptPrs(run) {
+  const list = (run && run.attempt_prs ? run.attempt_prs : []).filter((n) => Number.isInteger(n) && n > 0)
+  if (list.length) return list
+  return run && run.pr_number ? [run.pr_number] : []
+}
 
 const activeTab = computed(() => {
   const fromNav = nav && nav.params && nav.params.value ? nav.params.value.tab : null
+  if (fromNav === 'attempt') return attemptPr.value ? 'attempt' : 'latest'
   if (fromNav === 'branches') return 'branches'
   if (fromNav === 'trends') return 'trends'
   if (fromNav === 'latest') return 'latest'
+  if (!fromNav && localAttempt.value) return 'attempt'
   return localTab.value
 })
 
+/** True while the page shows the per-attempt detail view. */
+const isAttemptView = computed(() => activeTab.value === 'attempt')
+
+const visibleTabs = computed(() => {
+  const tabs = [...TABS]
+  if (activeTab.value === 'attempt' && attemptPr.value) {
+    tabs.push({ id: 'attempt', label: `Attempt #${attemptPr.value}` })
+  }
+  return tabs
+})
+
 function selectTab(tab) {
+  if (tab === 'attempt') return
+  localAttempt.value = null
   localTab.value = tab
   if (nav && nav.updateParams) {
-    nav.updateParams({ tab: tab === 'latest' ? undefined : tab })
+    nav.updateParams({ tab: tab === 'latest' ? undefined : tab, attempt: undefined })
   }
 }
 
-// --- Formatting ---
-
-function formatDateTime(value) {
-  if (!value) return '—'
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return value
-  return date.toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })
-}
-
-function formatDate(value) {
-  if (!value) return '—'
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return value
-  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
-}
-
-function lower(value) {
-  return String(value || '').toLowerCase()
-}
-
-/** `build-failure` → `Build failure`, `success` → `Success`. */
-function statusLabel(status) {
-  const s = lower(status)
-  if (!s) return 'Unknown'
-  if (s === 'succeeded' || s === 'passed') return 'Success'
-  if (s === 'failure') return 'Failure'
-  return s.replace(/[-_]+/g, ' ').replace(/^./, (c) => c.toUpperCase())
-}
-
-function stateBadgeClass(state) {
-  const s = lower(state)
-  if (s === 'merged') return 'bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300'
-  if (s === 'open') return 'bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300'
-  if (s === 'closed') return 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300'
-  return 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300'
-}
-
-function statusBadgeClass(status) {
-  const s = lower(status)
-  if (s === 'success' || s === 'succeeded' || s === 'passed') {
-    return 'bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300'
+/** Open the attempt detail view for a historical leader PR. */
+function openAttempt(pr) {
+  if (nav && nav.updateParams) {
+    nav.updateParams({ tab: 'attempt', attempt: pr })
+    return
   }
-  if (s === 'failed' || s === 'failure' || s === 'build-failure' || s === 'merge-failure') {
-    return 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300'
-  }
-  if (s === 'pending' || s === 'build-pending' || s === 'unknown') {
-    return 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
-  }
-  return 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300'
+  localAttempt.value = pr
 }
-
-function prNumberFromUrl(url) {
-  const match = /\/pull\/(\d+)/.exec(url || '')
-  return match ? `#${match[1]}` : 'PR'
-}
-
-const REPO_ORG = 'red-hat-data-services'
-
-/** GitHub URL for a repo name, which may be a bare name or an owner/name pair. */
-function repoUrl(repo) {
-  if (!repo) return null
-  const full = String(repo).includes('/') ? String(repo) : `${REPO_ORG}/${repo}`
-  return `https://github.com/${full}`
-}
-
-// --- Hero ---
-
-const VERDICTS = {
-  blocked: {
-    label: 'Promotion blocked',
-    card: 'border-red-200 bg-red-50/60 dark:border-red-900/70 dark:bg-red-950/20',
-    dot: 'bg-red-500'
-  },
-  progress: {
-    label: 'Promotion in progress',
-    card: 'border-amber-200 bg-amber-50/60 dark:border-amber-900/70 dark:bg-amber-950/20',
-    dot: 'bg-amber-500'
-  },
-  complete: {
-    label: 'Promotion complete',
-    card: 'border-green-200 bg-green-50/60 dark:border-green-900/70 dark:bg-green-950/20',
-    dot: 'bg-green-500'
-  },
-  empty: {
-    label: 'No data',
-    card: 'border-gray-200 bg-gray-50 dark:border-gray-700 dark:bg-gray-800',
-    dot: 'bg-gray-400'
-  }
-}
-
-const summary = computed(() => summarizePullRequests(pullRequests.value))
-const verdict = computed(() => VERDICTS[promotionVerdict(job.value)] || VERDICTS.empty)
-
-const chips = computed(() => [
-  {
-    key: 'ok',
-    label: `${summary.value.ok} ok`,
-    count: summary.value.ok,
-    dot: 'bg-green-500',
-    text: 'text-green-700 dark:text-green-300'
-  },
-  {
-    key: 'blocked',
-    label: `${summary.value.failing} blocked`,
-    count: summary.value.failing,
-    dot: 'bg-red-500',
-    text: 'text-red-700 dark:text-red-300'
-  },
-  {
-    key: 'pending',
-    label: `${summary.value.pending} pending`,
-    count: summary.value.pending,
-    dot: 'bg-amber-500',
-    text: 'text-amber-700 dark:text-amber-300'
-  }
-])
-
-const barSegments = computed(() => {
-  const total = summary.value.total
-  if (!total) return []
-  return [
-    { key: 'ok', width: (summary.value.ok / total) * 100, class: 'bg-green-500' },
-    { key: 'blocked', width: (summary.value.failing / total) * 100, class: 'bg-red-500' },
-    { key: 'pending', width: (summary.value.pending / total) * 100, class: 'bg-amber-400' }
-  ].filter((segment) => segment.width > 0)
-})
-
-// --- Stage strip ---
-
-const earlyGate = computed(() => (job.value && job.value.early_gate) || {})
-const earlyBuild = computed(() => earlyGate.value.build || {})
-const earlyTest = computed(() => earlyGate.value.test || {})
-const earlyGateFailed = computed(() => lower(earlyBuild.value.status) === 'failed')
-
-function gateState(status) {
-  const s = lower(status)
-  if (s === 'failed' || s === 'failure') return 'failed'
-  if (s === 'succeeded' || s === 'success' || s === 'passed') return 'ok'
-  return 'idle'
-}
-
-function gateValue(status) {
-  const state = gateState(status)
-  if (state === 'failed') return 'Failed'
-  if (state === 'ok') return 'Passed'
-  return 'Not run'
-}
-
-const stages = computed(() => {
-  const prs = pullRequests.value
-  const total = prs.length
-  const withPr = prs.filter((pr) => pr['pr-url']).length
-  const counts = summary.value
-  const leaderState = lower(job.value && job.value.state)
-
-  const buildState = counts.failing > 0 ? 'failed' : counts.pending > 0 ? 'pending' : 'ok'
-
-  const mergeState = leaderState === 'merged'
-    ? 'ok'
-    : leaderState === 'closed'
-      ? 'failed'
-      : counts.total > 0 && counts.ok === counts.total
-        ? 'pending'
-        : 'failed'
-  const mergeValue = leaderState === 'merged'
-    ? 'Merged'
-    : leaderState === 'closed'
-      ? 'Leader PR closed'
-      : counts.total > 0 && counts.ok === counts.total
-        ? 'Waiting'
-        : 'Blocked'
-
-  return [
-    {
-      key: 'child-prs',
-      label: 'Child PRs',
-      value: withPr === total ? `${total} opened` : `${withPr} of ${total} opened`,
-      state: withPr === total && total > 0 ? 'ok' : withPr === 0 ? 'failed' : 'pending',
-      url: null,
-      gateId: null
-    },
-    {
-      key: 'builds',
-      label: 'Builds',
-      value: counts.total ? `${counts.ok} of ${counts.total} ok` : 'No builds',
-      state: buildState,
-      url: null,
-      gateId: 'component-builds'
-    },
-    {
-      key: 'early-build',
-      label: 'Early gate build',
-      value: gateValue(earlyBuild.value.status),
-      state: gateState(earlyBuild.value.status),
-      url: earlyBuild.value.pipeline_url || null,
-      gateId: 'early-gate-build'
-    },
-    {
-      key: 'early-test',
-      label: 'Early gate test',
-      value: gateValue(earlyTest.value.status),
-      state: gateState(earlyTest.value.status),
-      url: earlyTest.value.pipeline_url || null,
-      gateId: 'early-gate-test'
-    },
-    {
-      key: 'merge',
-      label: 'Merge',
-      value: mergeValue,
-      state: mergeState,
-      url: job.value && job.value.source_url ? job.value.source_url : null,
-      gateId: null
-    }
-  ]
-})
-
-const firstProblemIndex = computed(() => stages.value.findIndex((stage) => stage.state === 'failed' || stage.state === 'pending'))
-
-function stageDotClass(state) {
-  if (state === 'failed') return 'bg-red-500'
-  if (state === 'pending') return 'bg-amber-500'
-  if (state === 'ok') return 'bg-green-500'
-  return 'bg-gray-300 dark:bg-gray-600'
-}
-
-function stageHighlightClass(index, state) {
-  if (index !== firstProblemIndex.value) return ''
-  if (state === 'failed') return 'bg-red-50 ring-1 ring-inset ring-red-200 dark:bg-red-900/20 dark:ring-red-900'
-  if (state === 'pending') return 'bg-amber-50 ring-1 ring-inset ring-amber-200 dark:bg-amber-900/20 dark:ring-amber-900'
-  return ''
-}
-
-// Gate required-ness is defined here rather than read from GAP's
-// state.json: their promotion-gates block still marks the early gates
-// optional, and it can lag or be missing entirely. The early gate test
-// becomes required in its own change (targeted ~Dec 14).
-const REQUIRED_GATES = new Set(['early-gate-build'])
-const EARLY_GATE_IDS = new Set(['early-gate-build', 'early-gate-test'])
-
-function gateHint(id) {
-  if (!id) return null
-  if (REQUIRED_GATES.has(id)) return 'required'
-  const gate = gates.value.find((item) => item.id === id)
-  // The early gates are known even when the state.json block omits them
-  if (!gate) return EARLY_GATE_IDS.has(id) ? 'optional' : null
-  return gate.required ? 'required' : 'optional'
-}
-
-const earlyGateDetail = computed(() => {
-  const build = earlyBuild.value
-  const test = earlyTest.value
-  return {
-    branch: build.ephemeral_branch || null,
-    updated: build.updated_at || test.updated_at || null,
-    links: [
-      { key: 'build-run', label: 'Build PipelineRun', url: build.pipeline_url },
-      { key: 'build-comment', label: 'Build comment', url: build.comment_url },
-      { key: 'test-run', label: 'Test PipelineRun', url: test.pipeline_url },
-      { key: 'test-comment', label: 'Test comment', url: test.comment_url }
-    ].filter((link) => link.url)
-  }
-})
-
-
-// --- Early gate test failures ---
-
-/** Failed business components from the promotion-gate test summary YAML,
- * stored by the dashboard collector when the early gate test failed. */
-const testFailures = computed(() => {
-  const test = earlyTest.value
-  const summary = test && test.summary
-  if (!summary || test.status !== 'failed') return null
-  const components = summary.failed_components || []
-  // A ticket already shown on a component row is not repeated here
-  const perComponent = new Set(
-    components.map((component) => component.jira_url).filter(Boolean)
-  )
-  return {
-    reason: summary.failure_reason || null,
-    components,
-    jiraIssues: (summary.jira_issues || []).filter(
-      (issue) => issue && issue.url && !perComponent.has(issue.url)
-    ),
-    logLinks: summary.log_links || []
-  }
-})
-
-const TEST_STATUS_BADGES = {
-  NotReady: { label: 'Not ready', class: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300' },
-  Unknown: { label: 'Unknown', class: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300' }
-}
-
-function testStatusBadge(status) {
-  return TEST_STATUS_BADGES[status] || null
-}
-
 
 // --- Trends ---
 
@@ -714,107 +454,6 @@ function jiraKeyFromUrl(url) {
   return /^[A-Z][A-Z0-9]*-\d+$/.test(key) ? key : ''
 }
 
-// --- Components ---
-
-const problemPullRequests = computed(() => pullRequests.value.filter(isPrProblem))
-
-// Hard failures first, then anything still pending; alphabetical within a group.
-const BLOCKING_RANK = { 'build-failure': 0, 'merge-failure': 1 }
-
-function blockingRank(pr) {
-  const status = prStatus(pr)
-  return status in BLOCKING_RANK ? BLOCKING_RANK[status] : 2
-}
-
-const blockingPullRequests = computed(() =>
-  [...problemPullRequests.value].sort(
-    (a, b) => blockingRank(a) - blockingRank(b) || String(a.repo).localeCompare(String(b.repo))
-  )
-)
-
-const passingPullRequests = computed(() =>
-  pullRequests.value
-    .filter((pr) => !isPrProblem(pr))
-    .sort((a, b) => String(a.repo).localeCompare(String(b.repo)))
-)
-
-/**
- * Failing PipelineRuns for a component row, capped so the row stays compact.
- * A single failure is labelled generically because the reason already names
- * the component; several failures keep their names so they can be told apart.
- */
-// Lines shown per blocking repo before the rest collapse into a count.
-const MAX_COMPONENT_LINES = 4
-
-function failingBuilds(pr) {
-  const runs = (pr['build-observations'] && pr['build-observations'].runs) || []
-  return runs
-    // any non-success run blocks the batch, including "missing" ones that
-    // carry no PipelineRun URL yet
-    .filter((run) => !['success', 'succeeded'].includes(lower(run.status)))
-    .map((run) => ({
-      url: run.url || '',
-      component: run.component || run.name || 'Build',
-      reason: run.reason || run.status || 'failed'
-    }))
-}
-
-/**
- * Gate reason for rows with no build list (merge feasibility, lookup
- * problems); when builds failed, the per-component lines carry the detail.
- */
-function problemSummary(pr) {
-  return failingBuilds(pr).length ? '' : displayReason(pr)
-}
-
-/** The bot sometimes writes a bare scope ("feasibility", "odh-kserve") where
- * a run carries the versioned component name ("odh-kserve-agent-v3-7-ea-1"). */
-function labelMatches(label, component) {
-  if (!label || !component) return false
-  return label === component || component.startsWith(`${label}-`)
-}
-
-/**
- * One line per component that matters, pairing its Jira with its build state:
- * failed builds first, then builds flagged by a Jira that now pass, then
- * Jiras whose component has no build in this run.
- */
-function failureEntries(pr) {
-  const builds = failingBuilds(pr)
-  const links = (repoLinks.value[pr.repo] && repoLinks.value[pr.repo].jira) || []
-  const runs = (pr['build-observations'] && pr['build-observations'].runs) || []
-  const runFor = (label) =>
-    runs.find((run) => labelMatches(label, run.component || run.name)) || null
-
-  const entries = []
-  const used = new Set()
-  for (const build of builds) {
-    const jira = links.find((link) => labelMatches(link.label, build.component)) || null
-    if (jira) used.add(jira)
-    entries.push({ key: `build:${entries.length}:${build.component}`, component: build.component, url: build.url, reason: build.reason, jira, state: 'failed' })
-  }
-  for (const jira of links) {
-    if (used.has(jira)) continue
-    const component = jira.label || ''
-    const status = component ? lower((runFor(component) || {}).status) || null : null
-    entries.push({
-      key: `jira:${jira.key}:${component}`,
-      component: component || 'no component in the Jira link',
-      url: null,
-      reason: status === 'success' ? 'build succeeded' : status || 'no build in this run',
-      jira,
-      state: status === 'success' ? 'recovered' : 'unlinked'
-    })
-  }
-  return entries
-}
-
-
-/** Gate reasons sometimes carry an unrendered `${{ matrix.x }}`; hide it in the row. */
-function displayReason(pr) {
-  return prProblemReason(pr).replace(/\s*\(\$\{\{[^}]*\}\}\)\s*/g, ' ').replace(/\s+/g, ' ').trim()
-}
-
 // --- Release branches ---
 
 const branchRepoFilter = ref('')
@@ -855,13 +494,13 @@ onMounted(loadLatest)
     </div>
 
     <!-- Loading -->
-    <div v-if="loading" class="text-center py-12 text-sm text-gray-500 dark:text-gray-400">
+    <div v-if="!isAttemptView && loading" class="text-center py-12 text-sm text-gray-500 dark:text-gray-400">
       Loading promotion gates…
     </div>
 
     <!-- Friendly empty/error states -->
     <div
-      v-else-if="notConfigured"
+      v-else-if="!isAttemptView && notConfigured"
       class="rounded-lg bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 px-6 py-10 text-center"
     >
       <p class="text-sm font-medium text-gray-900 dark:text-white">
@@ -872,7 +511,7 @@ onMounted(loadLatest)
       </p>
     </div>
     <div
-      v-else-if="notFound"
+      v-else-if="!isAttemptView && notFound"
       class="rounded-lg bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 px-6 py-10 text-center"
     >
       <p class="text-sm font-medium text-gray-900 dark:text-white">
@@ -882,16 +521,16 @@ onMounted(loadLatest)
         The dashboard API has no collected job — the collector may not have run yet.
       </p>
     </div>
-    <div v-else-if="error" class="text-center py-12 text-sm text-red-600 dark:text-red-400">
+    <div v-else-if="!isAttemptView && error" class="text-center py-12 text-sm text-red-600 dark:text-red-400">
       {{ error }}
     </div>
 
-    <template v-else-if="job">
+    <template v-else>
       <!-- Tabs -->
       <div class="border-b border-gray-200 dark:border-gray-700 mb-4">
         <nav class="flex gap-5" role="tablist" aria-label="Promotion gates views">
           <button
-            v-for="tab in TABS"
+            v-for="tab in visibleTabs"
             :key="tab.id"
             type="button"
             role="tab"
@@ -912,436 +551,29 @@ onMounted(loadLatest)
         aria-label="Latest job"
         class="space-y-4"
       >
-        <!-- Hero: the answer -->
-        <section class="rounded-lg border px-5 py-5 sm:px-6" :class="verdict.card">
-          <div class="flex flex-wrap items-start justify-between gap-4">
-            <div class="min-w-0">
-              <h2 class="flex items-center gap-2.5 text-2xl font-semibold tracking-tight text-gray-900 dark:text-gray-50">
-                <span class="h-2.5 w-2.5 shrink-0 rounded-full" :class="verdict.dot" />
-                {{ verdict.label }}
-              </h2>
-              <div class="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-sm text-gray-600 dark:text-gray-300">
-                <span>{{ formatDate(job.created_at) }}</span>
-                <span class="text-gray-300 dark:text-gray-600">·</span>
-                <a
-                  v-if="job.source_url"
-                  :href="job.source_url"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="inline-flex items-center gap-1.5 rounded-full border border-primary-200 bg-primary-50 px-3 py-1 text-xs font-semibold text-primary-700 shadow-sm hover:bg-primary-100 hover:border-primary-300 dark:border-primary-400/30 dark:bg-primary-400/10 dark:text-primary-300 dark:hover:bg-primary-400/20"
-                >Leader PR #{{ job.pr_number }} <span aria-hidden="true">↗</span></a>
-                <template v-else>
-                  <span class="font-semibold text-gray-900 dark:text-gray-100">Leader PR #{{ job.pr_number }}</span>
-                </template>
-                <span
-                  class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium"
-                  :class="stateBadgeClass(job.state)"
-                >{{ job.state }}</span>
-                <span
-                  v-if="job.is_test"
-                  class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-purple-100 text-purple-800 dark:bg-purple-900/40 dark:text-purple-300"
-                >Test run</span>
-              </div>
-              <p v-if="job.source_url" class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
-                For more information, check the leader PR.
-              </p>
-            </div>
-            <template v-if="earlyGateFailed">
-              <a
-                v-if="earlyBuild.pipeline_url"
-                :href="earlyBuild.pipeline_url"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="inline-flex items-center gap-1.5 rounded-full bg-red-100 px-3 py-1 text-xs font-medium text-red-800 hover:bg-red-200 dark:bg-red-900/40 dark:text-red-300 dark:hover:bg-red-900/60"
-              >
-                <span class="h-1.5 w-1.5 rounded-full bg-red-500" />
-                Early gate build failed ↗
-              </a>
-              <span
-                v-else
-                class="inline-flex items-center gap-1.5 rounded-full bg-red-100 px-3 py-1 text-xs font-medium text-red-800 dark:bg-red-900/40 dark:text-red-300"
-              >
-                <span class="h-1.5 w-1.5 rounded-full bg-red-500" />
-                Early gate build failed
-              </span>
-            </template>
-          </div>
+        <PromotionGatesJobDetail v-if="job" :job="job" />
+      </div>
 
-          <!-- Progress -->
-          <div class="mt-5">
-            <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-2">
-              <p class="text-sm font-medium text-gray-900 dark:text-gray-100">
-                {{ summary.ok }} of {{ summary.total }} components passed
-              </p>
-              <div class="flex items-center gap-1.5">
-                <span
-                  v-for="chip in chips"
-                  :key="chip.key"
-                  class="inline-flex items-center gap-1.5 rounded-full bg-white px-2 py-0.5 text-xs font-medium ring-1 ring-inset ring-gray-200 dark:bg-gray-800 dark:ring-gray-700"
-                  :class="[chip.text, chip.count === 0 ? 'opacity-50' : '']"
-                >
-                  <span class="h-1.5 w-1.5 rounded-full" :class="chip.dot" />
-                  {{ chip.label }}
-                </span>
-              </div>
-            </div>
-            <div class="mt-2 flex h-1.5 w-full overflow-hidden rounded-full bg-gray-200/80 dark:bg-gray-700">
-              <div
-                v-for="segment in barSegments"
-                :key="segment.key"
-                class="h-full"
-                :class="segment.class"
-                :style="{ width: `${segment.width}%` }"
-              />
-            </div>
-            <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">
-              Every component is promoted together, only once all builds and gates pass — a
-              single failing build blocks the whole batch.
-            </p>
-          </div>
-        </section>
-
-        <!-- Stage strip -->
-        <section class="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-4 py-3">
-          <div class="flex items-stretch gap-1.5 overflow-x-auto">
-            <template v-for="(stage, index) in stages" :key="stage.key">
-              <div
-                class="min-w-[8.5rem] flex-1 rounded-md px-3 py-2"
-                :class="stageHighlightClass(index, stage.state)"
-              >
-                <div class="flex items-center gap-1.5">
-                  <span class="h-1.5 w-1.5 shrink-0 rounded-full" :class="stageDotClass(stage.state)" />
-                  <span class="truncate text-xs font-medium text-gray-500 dark:text-gray-400">{{ stage.label }}</span>
-                  <span
-                    v-if="gateHint(stage.gateId)"
-                    class="shrink-0 text-[10px] uppercase tracking-wide text-gray-400 dark:text-gray-500"
-                  >{{ gateHint(stage.gateId) }}</span>
-                </div>
-                <div class="mt-0.5 truncate text-sm font-semibold text-gray-900 dark:text-gray-100">
-                  <a
-                    v-if="stage.url"
-                    :href="stage.url"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    class="hover:underline"
-                  >{{ stage.value }}</a>
-                  <template v-else>{{ stage.value }}</template>
-                </div>
-              </div>
-              <span
-                v-if="index < stages.length - 1"
-                class="self-center text-xs text-gray-300 dark:text-gray-600"
-                aria-hidden="true"
-              >→</span>
-            </template>
-          </div>
-
-          <p
-            v-if="earlyGateDetail.branch || earlyGateDetail.updated || earlyGateDetail.links.length"
-            class="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-gray-100 dark:border-gray-700 pt-2 text-xs text-gray-500 dark:text-gray-400"
-          >
-            <span class="font-medium text-gray-600 dark:text-gray-300">Early gate</span>
-            <template v-if="earlyGateDetail.branch">
-              <span class="text-gray-300 dark:text-gray-600">·</span>
-              <span>branch <code class="text-[11px]">{{ earlyGateDetail.branch }}</code></span>
-            </template>
-            <template v-if="earlyGateDetail.updated">
-              <span class="text-gray-300 dark:text-gray-600">·</span>
-              <span>updated {{ formatDateTime(earlyGateDetail.updated) }}</span>
-            </template>
-            <template v-for="link in earlyGateDetail.links" :key="link.key">
-              <span class="text-gray-300 dark:text-gray-600">·</span>
-              <a
-                :href="link.url"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="text-primary-600 dark:text-primary-400 hover:underline"
-              >{{ link.label }}</a>
-            </template>
+      <!-- Tab: Attempt detail -->
+      <div
+        v-show="activeTab === 'attempt'"
+        role="tabpanel"
+        :aria-label="`Attempt #${attemptPr || ''}`"
+        class="space-y-4"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            class="inline-flex items-center gap-1.5 text-xs font-medium text-primary-600 dark:text-primary-400 hover:underline"
+            @click="selectTab('trends')"
+          >← Back to trends</button>
+          <p class="text-xs text-gray-500 dark:text-gray-400">
+            Viewing the attempt for leader PR
+            <span class="font-semibold text-gray-900 dark:text-gray-100">#{{ attemptPr }}</span>
+            — the same view as the latest job, pinned to this attempt.
           </p>
-        </section>
-
-        <!-- Blocking components -->
-        <section v-if="problemPullRequests.length > 0" class="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
-          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 dark:border-gray-700 px-4 py-3">
-            <div class="flex items-center gap-2">
-              <h2 class="text-sm font-semibold text-gray-900 dark:text-gray-100">Blocking components</h2>
-              <span class="inline-flex items-center rounded-full bg-red-100 px-2 py-0.5 text-xs font-medium text-red-800 dark:bg-red-900/40 dark:text-red-300">
-                {{ problemPullRequests.length }}
-              </span>
-            </div>
-          </div>
-
-          <ul class="divide-y divide-gray-100 dark:divide-gray-700">
-            <li
-              v-for="pr in blockingPullRequests"
-              :key="pr.repo"
-              class="px-4 py-2 hover:bg-gray-50 dark:hover:bg-gray-700/40"
-            >
-              <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <span
-                  class="h-1.5 w-1.5 shrink-0 rounded-full"
-                  :class="isBlockingPr(pr) ? 'bg-red-500' : isPrProblem(pr) ? 'bg-amber-500' : 'bg-green-500'"
-                />
-                <a
-                  :href="repoUrl(pr.repo)"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="w-56 shrink-0 truncate text-sm font-medium text-primary-600 dark:text-primary-400 hover:underline"
-                  :title="pr.repo"
-                >{{ pr.repo }}</a>
-                <span
-                  class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium"
-                  :class="statusBadgeClass(pr['pr-status'])"
-                >{{ statusLabel(pr['pr-status']) }}</span>
-                <span
-                  class="min-w-0 flex-1 truncate text-xs text-gray-500 dark:text-gray-400"
-                  :title="isPrProblem(pr) ? prProblemReason(pr) : ''"
-                >
-                  <template v-if="isPrProblem(pr)">{{ problemSummary(pr) }}</template>
-                  <template v-else>Ready to merge</template>
-                </span>
-                <a
-                  v-if="pr['pr-url']"
-                  :href="pr['pr-url']"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="shrink-0 whitespace-nowrap text-xs text-primary-600 dark:text-primary-400 hover:underline"
-                >{{ prNumberFromUrl(pr['pr-url']) }}</a>
-              </div>
-              <div
-                v-if="failureEntries(pr).length"
-                class="mt-1 space-y-0.5 pl-[1.15rem] text-xs text-gray-500 dark:text-gray-400"
-              >
-                <div
-                  v-for="entry in failureEntries(pr).slice(0, MAX_COMPONENT_LINES)"
-                  :key="entry.key"
-                  class="flex flex-wrap items-baseline gap-x-2"
-                >
-                  <a
-                    v-if="entry.jira"
-                    :href="entry.jira.url"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    class="group relative inline-flex items-center rounded-md bg-blue-50 px-1.5 py-0.5 font-medium text-blue-700 ring-1 ring-inset ring-blue-200 hover:bg-blue-100 dark:bg-blue-900/30 dark:text-blue-300 dark:ring-blue-800 dark:hover:bg-blue-900/50"
-                  >
-                    {{ entry.jira.key }}
-                    <span
-                      v-if="entry.jira.label"
-                      role="tooltip"
-                      class="pointer-events-none absolute bottom-full left-0 z-20 mb-1 hidden max-w-[22rem] truncate rounded bg-gray-900 px-2 py-1 text-[11px] font-normal text-white shadow-lg group-hover:block dark:bg-gray-700"
-                    >{{ entry.jira.label }}</span>
-                  </a>
-                  <a
-                    v-if="entry.url"
-                    :href="entry.url"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    class="max-w-[22rem] truncate text-primary-600 dark:text-primary-400 hover:underline"
-                    :title="entry.component"
-                  >{{ entry.component }}</a>
-                  <span v-else class="max-w-[22rem] truncate text-gray-600 dark:text-gray-300" :title="entry.component">{{ entry.component }}</span>
-                  <span class="text-gray-300 dark:text-gray-600">·</span>
-                  <span
-                    class="truncate"
-                    :class="entry.state === 'recovered' ? 'text-green-700 dark:text-green-400' : 'text-gray-600 dark:text-gray-300'"
-                  >{{ entry.reason }}</span>
-                </div>
-                <div
-                  v-if="failureEntries(pr).length > MAX_COMPONENT_LINES"
-                  class="text-gray-400 dark:text-gray-500"
-                  :title="failureEntries(pr).slice(MAX_COMPONENT_LINES).map((entry) => entry.component).join(', ')"
-                >+{{ failureEntries(pr).length - MAX_COMPONENT_LINES }} more blocked components</div>
-              </div>
-            </li>
-          </ul>
-        </section>
-
-        <!-- Nothing blocking: one quiet line instead of a section -->
-        <p
-          v-else-if="summary.total > 0"
-          class="flex items-center gap-2 rounded-lg border border-green-200 bg-green-50/60 px-4 py-3 text-sm text-green-800 dark:border-green-900/70 dark:bg-green-950/20 dark:text-green-300"
-        >
-          <span class="h-1.5 w-1.5 rounded-full bg-green-500" />
-          All {{ summary.total }} components passed — nothing is blocking the promotion.
-        </p>
-
-        <!-- Early gate test failures: business components, separate from
-             the build-failure table above; both can be up at once. -->
-        <section
-          v-if="testFailures && (testFailures.components.length || testFailures.reason || testFailures.logLinks.length || testFailures.jiraIssues.length)"
-          class="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800"
-        >
-          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 dark:border-gray-700 px-4 py-3">
-            <div class="flex items-center gap-2">
-              <h2 class="text-sm font-semibold text-gray-900 dark:text-gray-100">Test failures</h2>
-              <span
-                v-if="testFailures.components.length"
-                class="inline-flex items-center rounded-full bg-red-100 px-2 py-0.5 text-xs font-medium text-red-800 dark:bg-red-900/40 dark:text-red-300"
-              >
-                {{ testFailures.components.length }}
-              </span>
-            </div>
-            <span
-              class="max-w-[34rem] truncate text-xs text-gray-500 dark:text-gray-400"
-              :title="testFailures.reason || ''"
-            >Early gate test failures — showing business components, not build images.</span>
-          </div>
-
-          <ul
-            v-if="testFailures.components.length"
-            class="divide-y divide-gray-100 dark:divide-gray-700"
-          >
-            <li
-              v-for="component in testFailures.components"
-              :key="component.name"
-              class="px-4 py-2 hover:bg-gray-50 dark:hover:bg-gray-700/40"
-            >
-              <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-red-500" />
-                <span
-                  class="w-56 shrink-0 truncate text-sm font-medium text-gray-900 dark:text-gray-100"
-                  :title="component.name"
-                >{{ component.name }}</span>
-                <a
-                  v-if="component.jira_url"
-                  :href="component.jira_url"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="inline-flex items-center rounded-md bg-blue-50 px-1.5 py-0.5 text-xs font-medium text-blue-700 ring-1 ring-inset ring-blue-200 hover:bg-blue-100 dark:bg-blue-900/30 dark:text-blue-300 dark:ring-blue-800 dark:hover:bg-blue-900/50"
-                >{{ component.jira }}</a>
-                <span
-                  v-if="testStatusBadge(component.status)"
-                  class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium"
-                  :class="testStatusBadge(component.status).class"
-                >{{ testStatusBadge(component.status).label }}</span>
-                <span class="min-w-0 flex-1" />
-              </div>
-            </li>
-          </ul>
-
-          <p
-            v-if="testFailures.reason || testFailures.logLinks.length || testFailures.jiraIssues.length"
-            class="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-gray-100 dark:border-gray-700 px-4 py-2 text-xs text-gray-500 dark:text-gray-400"
-          >
-            <template v-if="testFailures.reason">
-              <span class="font-medium text-gray-600 dark:text-gray-300">Reason</span>
-              <span class="min-w-0 flex-1 truncate" :title="testFailures.reason">{{ testFailures.reason }}</span>
-            </template>
-            <template v-for="issue in testFailures.jiraIssues" :key="issue.url">
-              <span class="text-gray-300 dark:text-gray-600">·</span>
-              <a
-                :href="issue.url"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="inline-flex items-center rounded-md bg-blue-50 px-1.5 py-0.5 font-medium text-blue-700 ring-1 ring-inset ring-blue-200 hover:bg-blue-100 dark:bg-blue-900/30 dark:text-blue-300 dark:ring-blue-800 dark:hover:bg-blue-900/50"
-              >{{ issue.key }}</a>
-            </template>
-            <template v-for="link in testFailures.logLinks" :key="link.url">
-              <span class="text-gray-300 dark:text-gray-600">·</span>
-              <a
-                :href="link.url"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="text-primary-600 dark:text-primary-400 hover:underline"
-              >{{ link.label }}</a>
-            </template>
-          </p>
-        </section>
-
-        <!-- Succeeded components -->
-        <section
-          v-if="passingPullRequests.length > 0"
-          class="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800"
-        >
-          <div class="flex items-center gap-2 border-b border-gray-100 dark:border-gray-700 px-4 py-3">
-            <h2 class="text-sm font-semibold text-gray-900 dark:text-gray-100">Succeeded components</h2>
-            <span class="inline-flex items-center rounded-full bg-green-100 px-2 py-0.5 text-xs font-medium text-green-800 dark:bg-green-900/40 dark:text-green-300">
-              {{ passingPullRequests.length }}
-            </span>
-          </div>
-          <ul class="divide-y divide-gray-100 dark:divide-gray-700">
-            <li
-              v-for="pr in passingPullRequests"
-              :key="pr.repo"
-              class="px-4 py-2 hover:bg-gray-50 dark:hover:bg-gray-700/40"
-            >
-              <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <span class="h-1.5 w-1.5 shrink-0 rounded-full bg-green-500" />
-                <a
-                  :href="repoUrl(pr.repo)"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="w-56 shrink-0 truncate text-sm font-medium text-primary-600 dark:text-primary-400 hover:underline"
-                  :title="pr.repo"
-                >{{ pr.repo }}</a>
-                <span
-                  class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium"
-                  :class="statusBadgeClass(pr['pr-status'])"
-                >{{ statusLabel(pr['pr-status']) }}</span>
-                <span class="min-w-0 flex-1 truncate text-xs text-gray-500 dark:text-gray-400">Ready to merge</span>
-                <a
-                  v-if="pr['pr-url']"
-                  :href="pr['pr-url']"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="shrink-0 whitespace-nowrap text-xs text-primary-600 dark:text-primary-400 hover:underline"
-                >{{ prNumberFromUrl(pr['pr-url']) }}</a>
-              </div>
-            </li>
-          </ul>
-        </section>
-
-        <!-- PR creation / auto-merge issues: only when something went wrong -->
-        <section
-          v-if="issues.length > 0"
-          class="rounded-lg border border-amber-200 bg-amber-50/60 dark:border-amber-900/70 dark:bg-amber-950/20"
-        >
-          <div class="flex items-center gap-2 border-b border-amber-200/70 dark:border-amber-900/70 px-4 py-3">
-            <h2 class="text-sm font-semibold text-amber-900 dark:text-amber-200">PR creation and auto-merge issues</h2>
-            <span class="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-900/50 dark:text-amber-200">
-              {{ issues.length }}
-            </span>
-          </div>
-          <ul class="divide-y divide-amber-200/60 dark:divide-amber-900/60">
-            <li
-              v-for="issue in issues"
-              :key="issue.repo"
-              class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5"
-            >
-              <a
-                :href="repoUrl(issue.repo)"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="truncate text-sm font-medium text-primary-600 dark:text-primary-400 hover:underline"
-              >{{ issue.repo }}</a>
-              <span class="min-w-0 flex-1 truncate text-xs text-gray-600 dark:text-gray-300" :title="issue.reason">{{ issue.reason }}</span>
-              <span class="flex shrink-0 items-center gap-x-3 whitespace-nowrap text-xs">
-                <a
-                  v-if="issue['pr-url']"
-                  :href="issue['pr-url']"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="text-primary-600 dark:text-primary-400 hover:underline"
-                >PR</a>
-                <a
-                  v-if="issue['workflow-url']"
-                  :href="issue['workflow-url']"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="text-primary-600 dark:text-primary-400 hover:underline"
-                >Workflow</a>
-              </span>
-            </li>
-          </ul>
-        </section>
-
-        <!-- Muted footer -->
-        <footer class="flex flex-wrap items-center gap-x-2 gap-y-1 pt-1 text-xs text-gray-400 dark:text-gray-500">
-          <span v-if="job.synced_at">Data synced {{ formatDateTime(job.synced_at) }}</span>
-          <span v-if="job.synced_at" class="text-gray-300 dark:text-gray-600">·</span>
-          <span>Trigger <code class="text-[11px]">{{ job.trigger_id }}</code></span>
-        </footer>
+        </div>
+        <PromotionGatesJobDetail v-if="attemptPr" :key="attemptPr" :prnumber="attemptPr" />
       </div>
 
       <!-- Tab: Release branches -->
@@ -1554,8 +786,13 @@ onMounted(loadLatest)
                         v-for="run in displayRuns"
                         :key="run.pr_number"
                         class="min-w-[1.1rem] px-0.5 py-1 text-center text-[10px] font-normal text-gray-400 dark:text-gray-500"
-                        :title="`Leader PR #${run.pr_number}`"
-                      >{{ dayOfMonth(run.date) }}</th>
+                      ><button
+                        type="button"
+                        class="rounded px-0.5 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-700/60 dark:hover:text-gray-200"
+                        :title="`Leader PR #${run.pr_number} — open the attempt view`"
+                        :aria-label="`Open attempt for leader PR #${run.pr_number}`"
+                        @click="openAttempt(run.pr_number)"
+                      >{{ dayOfMonth(run.date) }}</button></th>
                     </tr>
                   </template>
                   <tr v-else>
@@ -1564,8 +801,13 @@ onMounted(loadLatest)
                       v-for="run in displayRuns"
                       :key="run.pr_number"
                       class="px-1 py-1 text-center font-medium text-gray-400 dark:text-gray-500"
-                      :title="`Leader PR #${run.pr_number}`"
-                    >{{ weekday(run.date) }} {{ shortDate(run.date) }}</th>
+                    ><button
+                      type="button"
+                      class="rounded px-1 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-700/60 dark:hover:text-gray-200"
+                      :title="`Leader PR #${run.pr_number} — open the attempt view`"
+                      :aria-label="`Open attempt for leader PR #${run.pr_number}`"
+                      @click="openAttempt(run.pr_number)"
+                    >{{ weekday(run.date) }} {{ shortDate(run.date) }}</button></th>
                     <th class="px-2 py-1 text-right font-medium text-gray-500 dark:text-gray-400">Failed</th>
                   </tr>
                 </thead>
@@ -1684,14 +926,25 @@ onMounted(loadLatest)
                 <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
                   <tr v-for="run in displayRuns" :key="run.pr_number">
                     <td class="px-4 py-2 text-gray-500 dark:text-gray-400">{{ run.date }}</td>
-                    <td class="px-4 py-2">
+                    <td class="px-4 py-2 whitespace-nowrap">
+                      <template v-for="(pr, index) in attemptPrs(run)" :key="pr">
+                        <button
+                          type="button"
+                          class="font-medium text-primary-600 dark:text-primary-400 hover:underline"
+                          :title="`Open the attempt view for leader PR #${pr}`"
+                          :aria-label="`Open attempt for leader PR #${pr}`"
+                          @click="openAttempt(pr)"
+                        >#{{ pr }}</button><span v-if="index < attemptPrs(run).length - 1" class="text-gray-300 dark:text-gray-600"> </span>
+                      </template>
                       <a
                         :href="`https://github.com/red-hat-data-services/gated-artifacts-promoter/pull/${run.pr_number}`"
                         target="_blank"
                         rel="noopener noreferrer"
-                        class="text-primary-600 dark:text-primary-400 hover:underline"
-                      >#{{ run.pr_number }}</a>
-                      <span v-if="run.attempts > 1" class="text-[11px] text-gray-400 dark:text-gray-500">· {{ run.attempts }} attempts</span>
+                        class="ml-1.5 text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
+                        :title="`Leader PR #${run.pr_number} on GitHub`"
+                        :aria-label="`Leader PR #${run.pr_number} on GitHub`"
+                      >↗</a>
+                      <span v-if="run.attempts > 1" class="ml-1.5 text-[11px] text-gray-400 dark:text-gray-500">· {{ run.attempts }} attempts</span>
                     </td>
                     <td class="px-4 py-2 text-gray-600 dark:text-gray-300">{{ run.state }}</td>
                     <td class="px-4 py-2">

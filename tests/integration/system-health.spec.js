@@ -1947,6 +1947,45 @@ function buildPromotionGatesJob() {
   };
 }
 
+// Distinct component data from the latest job (odh-kserve, not
+// odh-model-controller) so the attempt panel cannot pass on borrowed data.
+function buildPromotionGatesAttemptJob() {
+  const job = buildPromotionGatesJob();
+  return {
+    ...job,
+    pr_number: 81,
+    trigger_id: 'gap-attempt-81',
+    source_url: 'https://github.com/red-hat-data-services/gated-artifacts-promoter/pull/81',
+    state_json: {
+      ...job.state_json,
+      'pull-requests': [
+        {
+          repo: 'odh-kserve',
+          'pr-url': 'https://github.com/red-hat-data-services/kserve/pull/99',
+          'pr-status': 'build-failure',
+          builds: [],
+          'build-observations': {
+            'gate-reason': 'Required build failed',
+            runs: [{ name: 'odh-kserve-run', status: 'failure', reason: 'Step failed', url: 'https://konflux.example.com/runs/9' }]
+          }
+        }
+      ],
+      'creator-outcomes': [
+        {
+          repo: 'red-hat-data-services/odh-kserve',
+          'source-branch': 'main',
+          'target-branch': 'stable',
+          outcome: 'success',
+          reason: 'Updated pull request #99',
+          'pr-url': 'https://github.com/red-hat-data-services/kserve/pull/99',
+          'workflow-url': 'https://github.com/red-hat-data-services/rhods-devops-infra/actions/runs/3',
+          'observed-at': '2026-11-05T07:56:48+00:00'
+        }
+      ]
+    }
+  };
+}
+
 function buildPromotionGatesSummary() {
   return {
     runs: [
@@ -2026,6 +2065,19 @@ async function mockPromotionGatesApi(page, job) {
         contentType: 'application/json',
         body: JSON.stringify(buildPromotionGatesSummary())
       });
+      return;
+    }
+    if (path.startsWith('/api/modules/system-health/promotion-gates/jobs/')) {
+      const n = Number(path.split('/').pop());
+      if (n === 81) {
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(buildPromotionGatesAttemptJob()) });
+        return;
+      }
+      if (n === 80 && job !== null) {
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(job) });
+        return;
+      }
+      await route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ message: 'Attempt is not in the dashboard data' }) });
       return;
     }
     if (path !== '/api/modules/system-health/promotion-gates/latest') {
@@ -2190,6 +2242,35 @@ test.describe('Promotion Gates @system-health', () => {
       'href',
       'https://redhat.atlassian.net/browse/RHAI-421'
     );
+
+    expectNoBenignConsoleErrors(page);
+  });
+
+  test('should open the attempt view for a superseded retry from the trends rollup', async ({ page }) => {
+    await page.goto('/#/system-health/promotion-gates?tab=trends');
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    // attempt 81 sits behind attempt 80 in the same day's row
+    const attempt = page.getByRole('button', { name: 'Open attempt for leader PR #81' }).first();
+    await expect(attempt).toBeVisible();
+    await attempt.click();
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    // the attempt view carries the same layout as the latest job
+    await expect(page.getByRole('tab', { name: 'Attempt #81' })).toBeVisible();
+    const attemptPanel = page.locator('[aria-label="Attempt #81"]');
+    await expect(attemptPanel.locator('text=gap-attempt-81')).toBeVisible();
+    await expect(attemptPanel.locator('h2', { hasText: 'Blocking components' })).toBeVisible();
+    await expect(attemptPanel.locator('text=Leader PR #81').first()).toBeVisible();
+    // the attempt's own component data, not the latest job's
+    await expect(attemptPanel.locator('text=odh-kserve').first()).toBeVisible();
+    await expect(attemptPanel).not.toContainText('odh-model-controller');
+
+    // back to trends, no attempt tab left behind
+    await page.getByRole('button', { name: '← Back to trends' }).click();
+    await expect(page.locator('[aria-label="Trends"]')).toBeVisible();
+    await expect(page.getByRole('tab', { name: 'Attempt #81' })).toHaveCount(0);
 
     expectNoBenignConsoleErrors(page);
   });
