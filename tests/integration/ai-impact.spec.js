@@ -350,6 +350,92 @@ test.describe('AI Impact Views @ai-impact', () => {
 });
 
 /**
+ * Feature Review — shareable URL filter state
+ */
+test.describe('AI Impact Feature Review URL filters @ai-impact', () => {
+  test.beforeEach(async ({ page }) => {
+    setupErrorTracking(page);
+    await page.addInitScript(() => {
+      localStorage.setItem('ai-impact-guide-dismissed', 'true');
+    });
+    await page.goto('/#/ai-impact/feature-review');
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+  });
+
+  test.afterEach(async ({ page }, testInfo) => {
+    logCapturedErrors(page, testInfo);
+  });
+
+  test('persists recommendation filter and search across reload', async ({ page }) => {
+    const recSelect = page.locator('select').filter({ has: page.locator('option[value="approve"]') }).first();
+    await recSelect.selectOption('approve');
+
+    const searchInput = page.getByPlaceholder('Search by key, title, or source RFE...');
+    await searchInput.fill('demo-feature');
+
+    await expect.poll(() => {
+      const hash = page.url().split('#')[1] || '';
+      const query = hash.includes('?') ? hash.split('?')[1] : '';
+      const params = new URLSearchParams(query);
+      return [params.get('frRec'), params.get('frSearch')];
+    }).toEqual(['approve', 'demo-feature']);
+
+    await page.reload();
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    await expect(recSelect).toHaveValue('approve');
+    await expect(searchInput).toHaveValue('demo-feature');
+
+    expect(page.errors).toHaveLength(0);
+  });
+});
+
+/**
+ * Test Plan Review — shareable URL filter state
+ */
+test.describe('AI Impact Test Plan Review URL filters @ai-impact', () => {
+  test.beforeEach(async ({ page }) => {
+    setupErrorTracking(page);
+    await page.addInitScript(() => {
+      localStorage.setItem('ai-impact-guide-dismissed', 'true');
+    });
+    await page.goto('/#/ai-impact/test-plan-review');
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+  });
+
+  test.afterEach(async ({ page }, testInfo) => {
+    logCapturedErrors(page, testInfo);
+  });
+
+  test('persists verdict filter and search across reload', async ({ page }) => {
+    const verdictSelect = page.locator('select').filter({ has: page.locator('option[value="Ready"]') }).first();
+    await verdictSelect.selectOption('Ready');
+
+    const searchInput = page.getByPlaceholder('Search by key, feature name, or component...');
+    await searchInput.fill('demo-plan');
+
+    await expect.poll(() => {
+      const hash = page.url().split('#')[1] || '';
+      const query = hash.includes('?') ? hash.split('?')[1] : '';
+      const params = new URLSearchParams(query);
+      return [params.get('tpVerdict'), params.get('tpSearch')];
+    }).toEqual(['Ready', 'demo-plan']);
+
+    await page.reload();
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    await expect(verdictSelect).toHaveValue('Ready');
+    await expect(searchInput).toHaveValue('demo-plan');
+
+    expect(page.errors).toHaveLength(0);
+  });
+});
+
+/**
  * Build & Release (Component Onboarding) — status badges, filters, metrics
  */
 test.describe('AI Impact Build & Release @ai-impact', () => {

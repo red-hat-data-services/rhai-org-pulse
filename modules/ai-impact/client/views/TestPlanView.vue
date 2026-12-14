@@ -1,11 +1,16 @@
 <script setup>
-import { ref, watch, inject } from 'vue'
+import { ref, watch, inject, nextTick } from 'vue'
 import { useTestPlans } from '../composables/useTestPlans.js'
 import { useAIImpact } from '../composables/useAIImpact.js'
 import { PHASES } from '../constants.js'
 import TestPlanReviewContent from '../components/TestPlanReviewContent.vue'
 import TestPlanDetailPanel from '../components/TestPlanDetailPanel.vue'
 import AIImpactGuide from '../components/AIImpactGuide.vue'
+import {
+  buildTestPlanReviewUrlPatch,
+  hydrateTestPlanReviewFromParams,
+  syncTestPlanReviewUrlParams
+} from '../utils/test-plan-review-url-filters.js'
 
 const moduleNav = inject('moduleNav')
 const tracker = inject('usageTracker', null)
@@ -15,6 +20,8 @@ const searchQuery = ref('')
 const verdictFilter = ref('all')
 const sortBy = ref('default')
 const chartExpanded = ref(true)
+const filterRestoreError = ref('')
+let applyingFiltersFromUrl = false
 
 const {
   testPlans, testPlanMeta, metrics, trendData, breakdown, reviewStatus,
@@ -26,6 +33,50 @@ const {
 const rfeTimeWindow = ref('month')
 const { rfeData } = useAIImpact(rfeTimeWindow)
 
+function applyFiltersFromUrl() {
+  applyingFiltersFromUrl = true
+  const hydrated = hydrateTestPlanReviewFromParams(moduleNav?.params?.value || {})
+  filterRestoreError.value = hydrated.error || ''
+  timeWindow.value = hydrated.timeWindow
+  searchQuery.value = hydrated.search
+  verdictFilter.value = hydrated.verdict
+  sortBy.value = hydrated.sort
+  chartExpanded.value = hydrated.chartsExpanded
+  nextTick(() => {
+    applyingFiltersFromUrl = false
+  })
+}
+
+function syncFiltersToUrl() {
+  if (applyingFiltersFromUrl || !moduleNav?.updateParams) return
+  syncTestPlanReviewUrlParams(
+    moduleNav,
+    buildTestPlanReviewUrlPatch({
+      timeWindow: timeWindow.value,
+      search: searchQuery.value,
+      verdict: verdictFilter.value,
+      sort: sortBy.value,
+      chartsExpanded: chartExpanded.value
+    })
+  )
+}
+
+applyFiltersFromUrl()
+
+watch(
+  () => moduleNav?.params?.value,
+  () => {
+    if (applyingFiltersFromUrl) return
+    applyFiltersFromUrl()
+  },
+  { deep: true }
+)
+
+watch(
+  [timeWindow, searchQuery, verdictFilter, sortBy, chartExpanded],
+  syncFiltersToUrl
+)
+
 function handleRetry() {
   loadTestPlans()
 }
@@ -33,14 +84,14 @@ function handleRetry() {
 function handleSelectPlan(plan) {
   selectedPlan.value = plan
   if (plan) {
-    moduleNav.navigateTo('test-plan-review', { select: plan.key })
+    syncTestPlanReviewUrlParams(moduleNav, { select: plan.key })
     if (tracker) tracker.trackInteraction('ai-impact', 'test-plan-review', 'select', plan.key)
   }
 }
 
 function handleCloseModal() {
   selectedPlan.value = null
-  moduleNav.navigateTo('test-plan-review')
+  syncTestPlanReviewUrlParams(moduleNav, { select: undefined })
 }
 
 function handleNavigateToFeature(featureKey) {
@@ -68,9 +119,6 @@ watch(() => moduleNav.params.value, (params) => {
   if (params?.select && Object.keys(testPlans.value).length > 0) {
     const plan = Object.values(testPlans.value).find(p => p.key === params.select)
     if (plan && selectedPlan.value?.key !== plan.key) {
-      searchQuery.value = ''
-      verdictFilter.value = 'all'
-      sortBy.value = 'default'
       selectedPlan.value = plan
     }
   }
@@ -89,7 +137,15 @@ watch(() => Object.keys(testPlans.value).length, () => {
 </script>
 
 <template>
-  <div class="flex h-full overflow-hidden bg-gray-50 dark:bg-gray-900">
+  <div class="flex flex-col h-full overflow-hidden bg-gray-50 dark:bg-gray-900">
+    <p
+      v-if="filterRestoreError"
+      class="mx-4 mt-2 text-sm text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-md px-3 py-2 shrink-0"
+      role="alert"
+    >
+      {{ filterRestoreError }}
+    </p>
+    <div class="flex flex-1 overflow-hidden">
     <TestPlanReviewContent
       :loading="testPlanLoading"
       :error="testPlanError"
@@ -129,5 +185,6 @@ watch(() => Object.keys(testPlans.value).length, () => {
     />
 
     <AIImpactGuide defaultTab="testplans" />
+    </div>
   </div>
 </template>
