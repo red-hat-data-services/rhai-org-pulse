@@ -235,6 +235,14 @@ export function joinReleaseBranches(stateJson) {
   return rows.sort((a, b) => a.repo.localeCompare(b.repo))
 }
 
+/** Leader PRs for one summary run: every attempt of that day, superseded
+ * retries included; falls back to the run's own PR for older payloads. */
+export function promotionAttemptPrs(run) {
+  const list = (run && run.attempt_prs ? run.attempt_prs : []).filter((n) => Number.isInteger(n) && n > 0)
+  if (list.length) return list
+  return run && run.pr_number ? [run.pr_number] : []
+}
+
 /**
  * Fetches and holds promotion-gates jobs from the module's proxy.
  *
@@ -257,10 +265,49 @@ export function usePromotionGates(options = {}) {
   const summary = ref(null)
   const summaryLoading = ref(false)
   const summaryError = ref(null)
+  const attemptJobs = ref({})
+  const attemptJobsError = ref(null)
   const job = ref(null)
 
   /** Aggregate history for the trends tab; independent of the latest job. */
   let summaryRequest = 0
+
+  /** Fetch every attempt job so the tables can use attempt-specific data,
+   * including each repository's child-PR URL. */
+  async function loadAttemptJobs(summary, request) {
+    const prs = []
+    const seen = new Set()
+    for (const run of (summary && summary.runs) || []) {
+      for (const pr of promotionAttemptPrs(run)) {
+        if (!seen.has(pr)) {
+          seen.add(pr)
+          prs.push(pr)
+        }
+      }
+    }
+    if (!prs.length) {
+      attemptJobs.value = {}
+      attemptJobsError.value = null
+      return
+    }
+
+    const results = await Promise.allSettled(
+      prs.map(async (pr) => [pr, await apiRequest(`${JOBS_ENDPOINT}/${pr}`)])
+    )
+    // A later period click may have started while these jobs were loading.
+    if (request !== summaryRequest) return
+    const jobs = {}
+    const failures = []
+    for (const result of results) {
+      if (result.status === 'fulfilled') jobs[result.value[0]] = result.value[1]
+      else failures.push(result.reason)
+    }
+    attemptJobs.value = jobs
+    attemptJobsError.value = failures.length
+      ? (failures[0] && failures[0].message) || 'Failed to load some promotion gate attempts'
+      : null
+  }
+
   async function loadSummary(days = 30) {
     // Two quick period clicks can resolve out of order; only the newest wins.
     const request = ++summaryRequest
@@ -270,7 +317,10 @@ export function usePromotionGates(options = {}) {
       const data = await apiRequest(
         `${SUMMARY_ENDPOINT}?days=${encodeURIComponent(days)}`
       )
-      if (request === summaryRequest) summary.value = data
+      if (request === summaryRequest) {
+        summary.value = data
+        await loadAttemptJobs(data, request)
+      }
     } catch (err) {
       if (request === summaryRequest) {
         summaryError.value = err.message || 'Failed to load promotion gates history'
@@ -318,6 +368,8 @@ export function usePromotionGates(options = {}) {
     summary,
     summaryLoading,
     summaryError,
+    attemptJobs,
+    attemptJobsError,
     loadSummary,
     job,
     stateJson,
