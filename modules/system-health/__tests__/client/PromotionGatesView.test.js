@@ -319,6 +319,51 @@ describe('PromotionGatesView', () => {
     expect(diffLink.attributes('href')).toBe('https://github.com/red-hat-data-services/odh-dashboard/compare/stable...main')
   })
 
+  it('renders every component in the promotion history heatmap', async () => {
+    const repos = Array.from({ length: 13 }, (_, index) => `component-${String(index + 1).padStart(2, '0')}`)
+    const summary = {
+      runs: [
+        {
+          pr_number: 80,
+          date: '2026-11-05',
+          attempts: 1,
+          attempt_prs: [80],
+          state: 'MERGED',
+          release: '3.7 EA1',
+          components: repos.length,
+          passed: repos.length,
+          failed: 0,
+          pending: 0,
+          blocked: 0,
+          classes: {},
+          repos: repos.map((repo) => ({ repo, class: null })),
+          creator_issues: 0,
+          all_passed: true,
+          gates_passed: true,
+          links: {}
+        }
+      ],
+      components: repos.map((repo) => ({ repo, runs: 1, blocks: 0, top_class: null })),
+      classes: [],
+      releases: [{ release: '3.7 EA1', runs: 1 }],
+      totals: { runs: 1, runs_all_passed: 1, components: repos.length, passed: repos.length, failed: 0, pending: 0, blocked: 0, creator_issues: 0 }
+    }
+    vi.mocked(apiRequest).mockImplementation((url) =>
+      Promise.resolve(String(url).includes('/summary') ? summary : makeJob())
+    )
+    const wrapper = await mountView()
+
+    await wrapper.findAll('button').find((button) => button.text() === 'Trends').trigger('click')
+    let history
+    await vi.waitFor(() => {
+      history = wrapper.findAll('section').find((section) => section.text().includes('Promotion history'))
+      expect(history).toBeDefined()
+    })
+    expect(history.findAll('tbody tr')).toHaveLength(repos.length)
+    expect(history.text()).toContain('component-01')
+    expect(history.text()).toContain('component-13')
+  })
+
   it('plots the failure-rate chart left to right, oldest day first', async () => {
     // the API returns runs newest first, like the summary service does
     const summary = {
