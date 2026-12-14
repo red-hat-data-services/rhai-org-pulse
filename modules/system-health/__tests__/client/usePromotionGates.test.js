@@ -208,8 +208,8 @@ describe('promotionVerdict', () => {
     expect(promotionVerdict(job('MERGED', ['success', 'success']))).toBe('complete')
   })
 
-  it('does not call a closed, unmerged leader PR complete', () => {
-    expect(promotionVerdict(job('CLOSED', ['success', 'success']))).toBe('progress')
+  it('calls a closed, unmerged leader PR closed', () => {
+    expect(promotionVerdict(job('CLOSED', ['success', 'success']))).toBe('closed')
   })
 
   it('is blocked on a failing build', () => {
@@ -264,5 +264,20 @@ describe('compactReason', () => {
   it('leaves a reason without a component prefix alone', () => {
     const merge = 'main-release-feasibility (rhoai-3.7-ea.1) concluded failure'
     expect(compactReason(merge, [])).toBe(merge)
+  })
+})
+
+describe('usePromotionGates attempt mode', () => {
+  it('fetches the attempt job instead of the latest one when pr is set', async () => {
+    const job = makeJob()
+    vi.mocked(apiRequest).mockResolvedValue(job)
+
+    const gates = usePromotionGates({ pr: 191 })
+    await gates.loadLatest()
+
+    expect(apiRequest).toHaveBeenCalledWith(
+      '/modules/system-health/promotion-gates/jobs/191'
+    )
+    expect(gates.job.value).toEqual(job)
   })
 })
