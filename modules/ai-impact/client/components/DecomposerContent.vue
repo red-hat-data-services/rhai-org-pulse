@@ -1,7 +1,12 @@
 <script setup>
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, inject, nextTick } from 'vue'
 import DecomposerMetricsRow from './DecomposerMetricsRow.vue'
 import DecomposerCharts from './DecomposerCharts.vue'
+import {
+  buildFeatureDecomposerUrlPatch,
+  hydrateFeatureDecomposerFromParams,
+  syncFeatureDecomposerUrlParams
+} from '../utils/feature-decomposer-url-filters.js'
 
 const props = defineProps({
   snapshot: { type: Object, default: null },
@@ -13,9 +18,50 @@ defineEmits(['retry', 'selectStrategy'])
 
 const PAGE_SIZE = 10
 
+const moduleNav = inject('moduleNav', null)
 const searchQuery = ref('')
 const timeWindow = ref('month') // all | week | month | 3months
 const currentPage = ref(1)
+const filterRestoreError = ref('')
+let applyingFiltersFromUrl = false
+
+function applyFiltersFromUrl() {
+  applyingFiltersFromUrl = true
+  const hydrated = hydrateFeatureDecomposerFromParams(moduleNav?.params?.value || {})
+  filterRestoreError.value = hydrated.error || ''
+  timeWindow.value = hydrated.timeWindow
+  searchQuery.value = hydrated.search
+  nextTick(() => {
+    applyingFiltersFromUrl = false
+  })
+}
+
+function syncFiltersToUrl() {
+  if (applyingFiltersFromUrl || !moduleNav?.updateParams) return
+  syncFeatureDecomposerUrlParams(
+    moduleNav,
+    buildFeatureDecomposerUrlPatch({
+      timeWindow: timeWindow.value,
+      search: searchQuery.value
+    })
+  )
+}
+
+applyFiltersFromUrl()
+
+watch(
+  () => moduleNav?.params?.value,
+  () => {
+    if (applyingFiltersFromUrl) return
+    applyFiltersFromUrl()
+  },
+  { deep: true }
+)
+
+watch([searchQuery, timeWindow], () => {
+  currentPage.value = 1
+  syncFiltersToUrl()
+})
 
 const WINDOW_DAYS = { week: 7, month: 30, '3months': 90 }
 
@@ -94,8 +140,6 @@ const pagedStrategies = computed(() => {
   return filteredStrategies.value.slice(start, start + PAGE_SIZE)
 })
 
-watch([searchQuery, timeWindow], () => { currentPage.value = 1 })
-
 function goToPage(p) {
   currentPage.value = Math.min(Math.max(1, p), totalPages.value)
 }
@@ -149,6 +193,13 @@ function recClass(rec) {
     </div>
 
     <template v-else>
+      <p
+        v-if="filterRestoreError"
+        class="mx-6 mt-3 text-sm text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-md px-3 py-2"
+        role="alert"
+      >
+        {{ filterRestoreError }}
+      </p>
       <DecomposerMetricsRow :aggregates="snapshot.aggregates" :counts="snapshot.counts" :volume="volume" />
       <DecomposerCharts
         :runs="snapshot.runs"

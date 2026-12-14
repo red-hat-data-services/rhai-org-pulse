@@ -350,6 +350,54 @@ test.describe('AI Impact Views @ai-impact', () => {
 });
 
 /**
+ * Feature Decomposer — shareable URL filter state
+ */
+test.describe('AI Impact Feature Decomposer URL filters @ai-impact', () => {
+  test.beforeEach(async ({ page }) => {
+    setupErrorTracking(page);
+    await page.addInitScript(() => {
+      localStorage.setItem('ai-impact-guide-dismissed', 'true');
+    });
+    await page.goto('/#/ai-impact/feature-decomposer');
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+  });
+
+  test.afterEach(async ({ page }, testInfo) => {
+    logCapturedErrors(page, testInfo);
+  });
+
+  test('persists showing window and search across reload', async ({ page }) => {
+    const showingSelect = page.locator('#decomposer-showing');
+    const hasData = await showingSelect.isVisible().catch(() => false);
+    if (!hasData) {
+      test.skip();
+      return;
+    }
+
+    await showingSelect.selectOption('all');
+    const searchInput = page.getByPlaceholder('Search strategy or title…');
+    await searchInput.fill('demo-strategy');
+
+    await expect.poll(() => {
+      const hash = page.url().split('#')[1] || '';
+      const query = hash.includes('?') ? hash.split('?')[1] : '';
+      const params = new URLSearchParams(query);
+      return [params.get('fdTime'), params.get('fdSearch')];
+    }).toEqual(['all', 'demo-strategy']);
+
+    await page.reload();
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    await expect(showingSelect).toHaveValue('all');
+    await expect(searchInput).toHaveValue('demo-strategy');
+
+    expect(page.errors).toHaveLength(0);
+  });
+});
+
+/**
  * Build & Release (Component Onboarding) — status badges, filters, metrics
  */
 test.describe('AI Impact Build & Release @ai-impact', () => {
