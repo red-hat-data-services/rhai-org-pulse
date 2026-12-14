@@ -998,6 +998,19 @@ onMounted(loadLatest)
                           :class="CLASS_BAR[cell.class]"
                         />
                         <span class="min-w-0 truncate">{{ cell.label }}</span>
+                        <a
+                          v-if="cell.prUrl"
+                          :href="cell.prUrl"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          class="shrink-0 opacity-70 hover:opacity-100"
+                          :title="`Open the child PR for ${row.repo}`"
+                          :aria-label="`Open the child PR for ${row.repo}`"
+                        >
+                          <svg class="h-2.5 w-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+                            <path d="M7 17 17 7M9 7h8v8" stroke-linecap="round" stroke-linejoin="round" />
+                          </svg>
+                        </a>
                         <span v-if="cell.key" class="shrink-0 text-gray-400 dark:text-gray-500">-</span>
                         <a
                           v-if="cell.key"

@@ -2291,6 +2291,12 @@ test.describe('Promotion Gates @system-health', () => {
     // not only repositories listed in the summary's blocking-frequency data
     await expect(history.locator('tbody tr')).toHaveCount(3);
     await expect(history.locator('text=odh-kserve').first()).toBeVisible();
+    const expandedChildPr = history.locator('a[aria-label="Open the child PR for odh-model-controller"]');
+    await expect(expandedChildPr).toBeVisible();
+    await expect(expandedChildPr).toHaveAttribute(
+      'href',
+      'https://github.com/red-hat-data-services/odh-model-controller/pull/1784'
+    );
     const inlineKey = trends.locator('a', { hasText: 'RHAI-219' });
     await expect(inlineKey).toHaveAttribute(
       'href',
