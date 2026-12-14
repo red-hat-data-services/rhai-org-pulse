@@ -161,7 +161,7 @@ function attemptFromJob(run, pr, job) {
   })
   const links = {}
   for (const link of (job && job.failure_links) || []) {
-    if (link && link.repo && link.jira_url) (links[link.repo] ||= []).push(link.jira_url)
+    if (link && link.repo && link.jira_url) (links[repoKey(link.repo)] ||= []).push(link.jira_url)
   }
   const childPrUrls = {}
   for (const item of pullRequests) {
@@ -192,11 +192,16 @@ function attemptFromJob(run, pr, job) {
 /** Fallback while an attempt detail is loading or unavailable. */
 function attemptFromSummary(run, pr, prs) {
   const isFinalAttempt = pr === prs[prs.length - 1]
+  const links = {}
+  for (const [repo, urls] of Object.entries(run.links || {})) {
+    links[repoKey(repo)] = urls
+  }
   return {
     ...run,
     pr_number: pr,
     all_passed: Boolean(run.all_passed) && (prs.length === 1 || isFinalAttempt),
     gates_passed: run.gates_passed !== false && (prs.length === 1 || isFinalAttempt),
+    links,
     attempts: 1,
     attempt_prs: [pr]
   }
@@ -227,7 +232,21 @@ function attemptSymbolClass(run) {
     : 'text-red-600 dark:text-red-400'
 }
 
-const trendComponents = computed(() => (trendSummary.value && trendSummary.value.components) || [])
+/** Every repository represented by any attempt. The summary's component list
+ * contains blocking-frequency rows and can omit clean components, so the table
+ * rows are derived from the attempt data instead. */
+const historyComponents = computed(() => {
+  const byRepo = new Map()
+  for (const run of attemptRuns.value) {
+    for (const repo of run.repos || []) {
+      if (!repo || !repo.repo) continue
+      const key = repoKey(repo.repo)
+      if (!byRepo.has(key)) byRepo.set(key, { repo: repo.repo, runs: 0, blocks: 0, top_class: null })
+    }
+  }
+  return [...byRepo.values()]
+})
+
 const trendTotals = computed(
   () => (trendSummary.value && trendSummary.value.totals) || { runs: 0, runs_all_passed: 0, components: 0, passed: 0, failed: 0, blocked: 0, creator_issues: 0 }
 )
@@ -307,7 +326,7 @@ const { textColor: chartTextColor, gridColor: chartGridColor } = useChartTheme()
 const chartRepoFilter = ref('')
 
 const chartRepoOptions = computed(() =>
-  trendComponents.value.map((row) => row.repo).sort((a, b) => a.localeCompare(b))
+  historyComponents.value.map((row) => row.repo).sort((a, b) => a.localeCompare(b))
 )
 
 // A period switch can shrink the component list; drop a selection that no
@@ -321,7 +340,7 @@ watch(chartRepoOptions, (repos) => {
 /** One run, one repo: 100 when it blocked the batch, 0 when it passed,
  * null when it was absent or still building (no point plotted). */
 function repoBlockedValue(run, repo) {
-  const entry = (run.repos || []).find((item) => item.repo === repo)
+  const entry = (run.repos || []).find((item) => repoKey(item.repo) === repoKey(repo))
   if (!entry || entry.class === 'build_pending') return null
   return entry.class ? 100 : 0
 }
@@ -493,9 +512,9 @@ function fillClass(cell) {
  */
 const heatmapRows = computed(() => {
   const runs = attemptRuns.value
-  const rows = trendComponents.value.map((row) => {
+  const rows = historyComponents.value.map((row) => {
     const cells = runs.map((run) => {
-      const entry = (run.repos || []).find((repo) => repo.repo === row.repo)
+      const entry = (run.repos || []).find((repo) => repoKey(repo.repo) === repoKey(row.repo))
       if (!entry) {
         return {
           pr: run.pr_number,
@@ -525,7 +544,7 @@ const heatmapRows = computed(() => {
       // Jira links exist only for repos that actually failed, not pending ones.
       // A repo can carry several tickets (one per scope); the first opens the
       // cell, the tooltip lists them all.
-      const urls = entry.class !== 'build_pending' ? (run.links || {})[row.repo] || [] : []
+      const urls = entry.class !== 'build_pending' ? (run.links || {})[repoKey(row.repo)] || [] : []
       const link = urls[0] || null
       const keys = urls.map(jiraKeyFromUrl).filter(Boolean)
       let title = `${CLASS_LABEL[entry.class] || entry.class} in PR #${run.pr_number}`
