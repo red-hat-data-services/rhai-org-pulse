@@ -350,6 +350,49 @@ test.describe('AI Impact Views @ai-impact', () => {
 });
 
 /**
+ * RFE Review — shareable URL filter state
+ */
+test.describe('AI Impact RFE Review URL filters @ai-impact', () => {
+  test.beforeEach(async ({ page }) => {
+    setupErrorTracking(page);
+    await page.addInitScript(() => {
+      localStorage.setItem('ai-impact-guide-dismissed', 'true');
+    });
+    await page.goto('/#/ai-impact/rfe-review');
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+  });
+
+  test.afterEach(async ({ page }, testInfo) => {
+    logCapturedErrors(page, testInfo);
+  });
+
+  test('persists AI involvement and search in the URL across reload', async ({ page }) => {
+    const aiSelect = page.locator('select').filter({ has: page.locator('option[value="both"]') }).first();
+    await aiSelect.selectOption('both');
+
+    const searchInput = page.getByPlaceholder('Search by key, summary, reporter...');
+    await searchInput.fill('demo-search');
+
+    await expect.poll(() => {
+      const hash = page.url().split('#')[1] || '';
+      const query = hash.includes('?') ? hash.split('?')[1] : '';
+      const params = new URLSearchParams(query);
+      return [params.get('rfeAi'), params.get('rfeSearch')];
+    }).toEqual(['both', 'demo-search']);
+
+    await page.reload();
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    await expect(aiSelect).toHaveValue('both');
+    await expect(searchInput).toHaveValue('demo-search');
+
+    expect(page.errors).toHaveLength(0);
+  });
+});
+
+/**
  * Build & Release (Component Onboarding) — status badges, filters, metrics
  */
 test.describe('AI Impact Build & Release @ai-impact', () => {
