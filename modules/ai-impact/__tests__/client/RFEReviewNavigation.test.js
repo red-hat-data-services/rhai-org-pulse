@@ -80,6 +80,7 @@ const PhaseContentStub = defineComponent({
 describe('RFEReviewView navigation', () => {
   const moduleNav = {
     navigateTo: vi.fn(),
+    updateParams: vi.fn(),
     params: ref({})
   };
 
@@ -108,7 +109,8 @@ describe('RFEReviewView navigation', () => {
     await nextTick();
 
     expect(mockCrossNavigate).not.toHaveBeenCalled();
-    expect(moduleNav.navigateTo).toHaveBeenCalledWith('rfe-review', { select: 'RHAIRFE-1' });
+    expect(moduleNav.navigateTo).not.toHaveBeenCalled();
+    expect(moduleNav.updateParams).toHaveBeenCalledWith({ select: 'RHAIRFE-1' }, { push: false });
   });
 
   it('opens modal when RFE has no linked feature', async () => {
@@ -119,7 +121,8 @@ describe('RFEReviewView navigation', () => {
     await nextTick();
 
     expect(mockCrossNavigate).not.toHaveBeenCalled();
-    expect(moduleNav.navigateTo).toHaveBeenCalledWith('rfe-review', { select: 'RHAIRFE-2' });
+    expect(moduleNav.navigateTo).not.toHaveBeenCalled();
+    expect(moduleNav.updateParams).toHaveBeenCalledWith({ select: 'RHAIRFE-2' }, { push: false });
   });
 
   it('passes rfeToFeature prop to PhaseContent', () => {
