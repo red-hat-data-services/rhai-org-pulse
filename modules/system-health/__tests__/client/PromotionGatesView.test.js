@@ -361,21 +361,32 @@ describe('PromotionGatesView', () => {
           pending: 0,
           blocked: 0,
           classes: {},
-          repos: repos.map((repo) => ({ repo, class: null })),
+          repos: [{ repo: repos[0], class: null }],
           creator_issues: 0,
           all_passed: true,
           gates_passed: true,
           links: {}
         }
       ],
-      components: repos.map((repo) => ({ repo, runs: 1, blocks: 0, top_class: null })),
+      // Deliberately incomplete: the API component list contains blocking
+      // frequency rows and can omit clean components.
+      components: [{ repo: repos[0], runs: 1, blocks: 0, top_class: null }],
       classes: [],
       releases: [{ release: '3.7 EA1', runs: 1 }],
       totals: { runs: 1, runs_all_passed: 1, components: repos.length, passed: repos.length, failed: 0, pending: 0, blocked: 0, creator_issues: 0 }
     }
+    const job = makeSuccessfulJob(80)
+    job.state_json['pull-requests'] = repos.map((repo) => ({
+      repo,
+      'pr-url': `https://github.com/red-hat-data-services/${repo}/pull/1`,
+      'pr-status': 'success',
+      'build-observations': { runs: [] }
+    }))
+    job.state_json['creator-outcomes'] = []
+    job.failure_links = []
     vi.mocked(apiRequest).mockImplementation((url) => {
       const target = String(url)
-      if (target.includes('/jobs/75')) return Promise.resolve(makeSuccessfulJob())
+      if (target.includes('/jobs/80')) return Promise.resolve(job)
       return Promise.resolve(target.includes('/summary') ? summary : makeJob())
     })
     const wrapper = await mountView()

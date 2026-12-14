@@ -2238,12 +2238,13 @@ test.describe('Promotion Gates @system-health', () => {
     // the legend entry that exists only in this tab
     await expect(trends.locator('text=Not in run')).toBeVisible();
 
-    // the chart's component filter: default plus every repo from the summary
+    // the chart's component filter: default plus every repo represented by an attempt
     const chartFilter = trends.getByRole('combobox');
     await expect(chartFilter).toBeVisible();
     await expect(chartFilter.locator('option', { hasText: 'All components' })).toBeAttached();
     await expect(chartFilter.locator('option', { hasText: 'odh-model-controller' })).toBeAttached();
     await expect(chartFilter.locator('option', { hasText: 'odh-dashboard' })).toBeAttached();
+    await expect(chartFilter.locator('option', { hasText: 'odh-kserve' })).toBeAttached();
 
     // each attempt is its own history column, identified and judged by leader PR
     const history = trends.locator('section', { has: page.locator('h2', { hasText: 'Promotion history' }) });
@@ -2286,6 +2287,10 @@ test.describe('Promotion Gates @system-health', () => {
     await expect(history.locator('thead tr').nth(0)).toContainText('11/05');
     await expect(history.locator('thead tr').nth(0).locator('th').nth(2)).toHaveAttribute('colspan', '2');
     await expect(trends.locator('th button', { hasText: /^#\d+[✓✕]$/ }).first()).toBeVisible();
+    // the 7-day table includes clean and blocked repositories from every attempt,
+    // not only repositories listed in the summary's blocking-frequency data
+    await expect(history.locator('tbody tr')).toHaveCount(3);
+    await expect(history.locator('text=odh-kserve').first()).toBeVisible();
     const inlineKey = trends.locator('a', { hasText: 'RHAI-219' });
     await expect(inlineKey).toHaveAttribute(
       'href',
