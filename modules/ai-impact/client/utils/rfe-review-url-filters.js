@@ -1,5 +1,3 @@
-import { syncOnboardingUrlParams } from './component-onboarding-url-filters.js'
-
 /**
  * Query keys for AI Impact RFE Review view state (hash route search params).
  *
@@ -130,4 +128,10 @@ export function buildRfeReviewUrlPatch(state) {
   }
 }
 
-export { syncOnboardingUrlParams as syncRfeReviewUrlParams }
+/** @param {import('vue').Ref | { value: object } | null} nav */
+export function syncRfeReviewUrlParams(nav, patch) {
+  const normalized = Object.fromEntries(
+    Object.entries(patch).map(([key, value]) => [key, value === '' || value == null ? undefined : value])
+  )
+  nav?.updateParams?.(normalized, { push: false })
+}
