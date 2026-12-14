@@ -12,6 +12,7 @@ import OnboardingCharts from './OnboardingCharts.vue'
 import ComponentOnboardingTable from './ComponentOnboardingTable.vue'
 import MultiSelectDropdown from './MultiSelectDropdown.vue'
 import { collectVersionGroups, matchesVersionGroups, formatVersionGroupLabel } from '../utils/version-group.js'
+import { trackRefs } from '../composables/useUsageTracking.js'
 import {
   filterChipVersionClass,
   filterChipRemoveClass
@@ -87,6 +88,8 @@ watch(
 )
 
 watch(chartsExpanded, syncChartsToUrl)
+
+trackRefs({ filter: { version: versionFilter }, toggle: { charts: chartsExpanded } })
 
 const allComponents = computed(() => props.data?.components ?? {})
 
