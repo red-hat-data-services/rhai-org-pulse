@@ -2,6 +2,8 @@
 import { ref, watch } from 'vue'
 import { apiRequest } from '@shared/client/services/api.js'
 import { useAuth } from '@shared/client/composables/useAuth.js'
+import WorkflowLoadProgress from './WorkflowLoadProgress.vue'
+import { createWorkflowLoadProgress } from '../composables/useWorkflowLoadProgress'
 
 const config = ref({ url: '', httpProxy: '', httpsProxy: '', effective: {}, sources: {} })
 const loading = ref(true)
@@ -9,12 +11,13 @@ const saving = ref(false)
 const error = ref('')
 const saved = ref(false)
 const { isAdmin } = useAuth()
+const progress = createWorkflowLoadProgress()
 
 async function load() {
   loading.value = true
   error.value = ''
   try {
-    const result = await apiRequest('/modules/workflow-validation/config')
+    const result = await progress.track('load-configuration', () => apiRequest('/modules/workflow-validation/config'))
     config.value = {
       url: result.overrides.url || '',
       httpProxy: result.overrides.httpProxy || '',
@@ -34,7 +37,7 @@ async function save() {
   error.value = ''
   saved.value = false
   try {
-    const result = await apiRequest('/modules/workflow-validation/config', {
+    const result = await progress.track('save-configuration', () => apiRequest('/modules/workflow-validation/config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -42,7 +45,7 @@ async function save() {
         httpProxy: config.value.httpProxy,
         httpsProxy: config.value.httpsProxy
       })
-    })
+    }))
     config.value = { ...config.value, effective: result, sources: result.sources || {} }
     saved.value = true
   } catch (err) {
@@ -66,8 +69,8 @@ watch(isAdmin, function(admin) {
       </p>
     </div>
 
-    <p v-if="loading" class="text-sm text-gray-500">Loading configuration...</p>
-    <template v-else>
+    <WorkflowLoadProgress :progress="progress" :label="saving ? 'Saving Workflow Validation settings…' : 'Loading Workflow Validation settings…'" />
+    <template v-if="!loading">
       <div>
         <label for="workflow-validation-url" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">OpenSearch URL</label>
         <input id="workflow-validation-url" v-model="config.url" type="url" placeholder="https://opensearch.example.com" class="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-sm" />

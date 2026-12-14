@@ -174,7 +174,7 @@ describe('Recent Runs', () => {
     expect(wrapper.find('button[type="submit"]').exists()).toBe(false)
     await button('Clear filters').trigger('click')
     await flushPromises()
-    expect(Object.fromEntries(request(-1))).toEqual({ pageSize: '20', includeBugs: 'false', includeBugTickets: 'true', includeSummary: 'true', sortField: 'timestamp', sortDir: 'desc' })
+    expect(Object.fromEntries(request(-1))).toEqual({ pageSize: '20', includeBugs: 'false', includeBugTickets: 'true', includeSummary: 'true', includeAdjacent: 'true', adjacentPageCount: '3', sortField: 'timestamp', sortDir: 'desc' })
     expect(wrapper.get('select[aria-label="Date Range"]').element.value).toBe('all')
     expect(wrapper.find('input[type="date"]').exists()).toBe(false)
     expect(filters.version).toBe('')

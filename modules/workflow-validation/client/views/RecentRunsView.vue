@@ -59,7 +59,7 @@
       <p v-if="hasLoaded" class="mt-1 text-sm text-gray-600 dark:text-gray-300">The previous results are still shown.</p>
       <button v-if="!restoreError" type="button" :disabled="loading || searchPending" class="mt-2 text-sm font-semibold text-primary-700 dark:text-primary-300" @click="retryRuns">{{ restartRequired ? 'Return to first page' : 'Retry' }}</button>
     </div>
-    <p v-if="loading || searchPending" role="status" class="mb-4 text-sm text-gray-500 dark:text-gray-400">{{ hasLoaded ? 'Updating recent runs…' : 'Loading recent runs…' }}</p>
+    <p v-if="searchPending || (loading && !hasLoadProgress)" role="status" class="mb-4 text-sm text-gray-500 dark:text-gray-400">{{ hasLoaded ? 'Updating recent runs…' : 'Loading recent runs…' }}</p>
     <p v-if="bugFilterIncomplete" role="status" class="mb-4 text-sm text-amber-700 dark:text-amber-300">Some bug counts are unavailable. This filter shows only verified matches.</p>
     <VersionSummaryPanel v-if="hasLoaded" class="mb-5" :summary="summary" :aria-busy="loading || searchPending"
       :show-bug-search="!loading && !searchPending && !error && !restoreError && !invalidDateRange" />
@@ -159,7 +159,9 @@
 <script setup>
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { X } from 'lucide-vue-next'
-import { RECENT_RUNS_PAGE_SIZE, formatSuiteName, syncQueryParams, useWorkflowValidation } from '../composables/useWorkflowValidation'
+import { formatSuiteName, syncQueryParams, useWorkflowValidation } from '../composables/useWorkflowValidation'
+import { WORKFLOW_LOAD_PROGRESS, useTrackedWorkflowLoad } from '../composables/useWorkflowLoadProgress'
+import { useRecentRunsPageCache } from '../composables/useRecentRunsPageCache'
 import { useCiStatuses } from '../composables/useCiStatuses'
 import CiStatusBadge from '../components/CiStatusBadge.vue'
 import RecentVersionSelect from '../components/RecentVersionSelect.vue'
@@ -171,7 +173,10 @@ import { safeExternalUrl } from '../utils/external-url'
 import '../styles/mobile-menu.css'
 const { normalizeVersions, versionLabel } = versionRules
 const nav = inject('moduleNav', null)
+const hasLoadProgress = Boolean(inject(WORKFLOW_LOAD_PROGRESS, null))
 const { getRecentRuns } = useWorkflowValidation()
+const trackLoad = useTrackedWorkflowLoad()
+const pageCache = useRecentRunsPageCache(getRecentRuns)
 const { ciStatusFor, loadCiStatuses } = useCiStatuses()
 const columns = [
   { field: 'suite', label: 'Test suite', sortLabel: 'Sort test suite', firstDirection: 'asc' },
@@ -309,33 +314,38 @@ function revealFocusedRow(target) {
   if (bounds.top < headerBottom) scroll.scrollTop -= headerBottom - bounds.top
   else if (bounds.bottom > tableBottom) scroll.scrollTop += bounds.bottom - tableBottom
 }
+function displayPage(data) {
+  pageCache.show(data)
+  summary.value = { ...emptySummary(), ...data.summary }; bugFilterIncomplete.value = data.bugFilterIncomplete === true
+  runs.value = data.rows; page.value = { total: data.total, start: data.start, end: data.end, nextCursor: data.nextCursor, previousCursor: data.previousCursor }; options.value = data.options
+  const focused = document.activeElement
+  if (tableScroll.value?.contains(focused) && focused.closest('tbody')) {
+    nextTick(() => {
+      if (!tableScroll.value?.contains(focused)) return
+      // Moving a keyed row can drop focus. Restore it only if focus went back to the page.
+      if (document.activeElement === document.body) focused.focus({ preventScroll: true })
+      if (document.activeElement === focused) revealFocusedRow(focused)
+    })
+  } else if (tableScroll.value) tableScroll.value.scrollTop = 0
+}
+
 /** Load a validated page, ignore stale responses, and commit matching URL and cursor state. */
-async function requestRuns(query, refresh = false) {
+async function requestRuns(query, refresh = false, paginate = false) {
   cancelSearch()
   const current = ++sequence
   controller?.abort()
+  if (!paginate) pageCache.reset()
   if (restoreError.value || (query.dateFrom && query.dateTo && query.dateFrom > query.dateTo)) { loading.value = false; error.value = ''; return }
   controller = new AbortController()
   const requested = { ...query, versions: [...query.versions], suites: [...query.suites] }
   lastAttempt.value = requested
   loading.value = true; error.value = ''; restartRequired.value = false
   try {
-    const { datePreset: _preset, bugsOnly, suiteRunsOnly, ...params } = requested
-    const data = await getRecentRuns({ ...params, ...(bugsOnly ? { bugsOnly: true } : {}), ...(suiteRunsOnly ? { suiteRunsOnly: true } : {}), ...(refresh ? { refresh: true } : {}) }, { signal: controller.signal })
+    const signal = controller.signal
+    const data = (paginate && pageCache.get(requested.cursor))
+      || await trackLoad('recent-runs', () => pageCache.load(requested, { refresh, paginate, signal }), signal)
     if (!active || current !== sequence) return
-    if (!Array.isArray(data.rows) || data.rows.length > RECENT_RUNS_PAGE_SIZE || !Number.isInteger(data.total) || !Number.isInteger(data.start) || !Number.isInteger(data.end)
-      || !Array.isArray(data.options?.versions) || !Array.isArray(data.options?.suites) || !(data.nextCursor === null || typeof data.nextCursor === 'string') || !(data.previousCursor === null || typeof data.previousCursor === 'string')) throw new Error('The run service returned an invalid page. Please retry.')
-    summary.value = { ...emptySummary(), ...data.summary }; bugFilterIncomplete.value = data.bugFilterIncomplete === true
-    runs.value = data.rows; page.value = { total: data.total, start: data.start, end: data.end, nextCursor: data.nextCursor, previousCursor: data.previousCursor }; options.value = data.options
-    const focused = document.activeElement
-    if (tableScroll.value?.contains(focused) && focused.closest('tbody')) {
-      nextTick(() => {
-        if (!tableScroll.value?.contains(focused)) return
-        // Moving a keyed row can drop focus. Restore it only if focus went back to the page.
-        if (document.activeElement === document.body) focused.focus({ preventScroll: true })
-        if (document.activeElement === focused) revealFocusedRow(focused)
-      })
-    } else if (tableScroll.value) tableScroll.value.scrollTop = 0
+    displayPage(data)
     // Keep the original spelling while a restored cursor still depends on its scope.
     if (!requested.cursor) requested.versions = normalizeVersions(requested.versions)
     applied.value = requested; hasLoaded.value = true
@@ -343,6 +353,7 @@ async function requestRuns(query, refresh = false) {
     syncQueryParams(nav, { ...Object.fromEntries(Object.entries(fields).map(([key, name]) => [name, ['bugsOnly', 'suiteRunsOnly'].includes(key) ? (requested[key] ? 'true' : '') : requested[key]])),
       recentVersions: requested.versions.length ? JSON.stringify(requested.versions) : '', recentVersion: '',
       recentSuites: JSON.stringify(requested.suites), recentSuite: '' })
+    void prefetchPages()
   } catch (err) {
     if (active && current === sequence) {
       error.value = err.message || 'Failed to load recent runs.'
@@ -350,6 +361,12 @@ async function requestRuns(query, refresh = false) {
     }
   }
   finally { if (active && current === sequence) loading.value = false }
+}
+/** Refill the window after a move, including a move made during the previous refill. */
+async function prefetchPages() {
+  const current = sequence
+  const handled = await pageCache.prefetch(applied.value)
+  if (handled !== undefined && active && !loading.value && !searchPending.value && (handled || current !== sequence)) void prefetchPages()
 }
 /** Retry a failed request, returning changed version results to page one. */
 function retryRuns() {
@@ -395,14 +412,14 @@ function setSort(column) {
   applyFilters()
 }
 /** Cancel outdated work and debounce the next Run ID request. */
-function scheduleSearch() { cancelSearch(); sequence += 1; controller?.abort(); loading.value = false; error.value = ''; searchPending.value = true; searchTimer = setTimeout(applyFilters, 300) }
+function scheduleSearch() { cancelSearch(); sequence += 1; controller?.abort(); pageCache.reset(); loading.value = false; error.value = ''; searchPending.value = true; searchTimer = setTimeout(applyFilters, 300) }
 /** Restore the unfiltered newest-first first page. */
 function clearFilters() { Object.assign(draft, unfiltered()); applyFilters() }
 /** Load a neighboring page with the exact filter scope that produced its cursor. */
-function loadPage(cursor) { requestRuns({ ...applied.value, cursor: cursor || '' }) }
+function loadPage(cursor) { requestRuns({ ...applied.value, cursor: cursor || '' }, false, true) }
 watch(() => nav?.params?.value, () => { const query = fromUrl(); if (JSON.stringify(query) === JSON.stringify(applied.value)) return; Object.assign(draft, query); requestRuns(query) }, { deep: true })
 onMounted(() => requestRuns(applied.value))
-onBeforeUnmount(() => { active = false; sequence += 1; cancelSearch(); controller?.abort() })
+onBeforeUnmount(() => { active = false; sequence += 1; cancelSearch(); controller?.abort(); pageCache.reset() })
 </script>
 
 <style scoped>

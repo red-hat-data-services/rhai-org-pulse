@@ -1,6 +1,18 @@
 /** Lightweight filtering and pagination of complete suite/invocation run groups. */
 const { createHash } = require('node:crypto');
 const { summarizeRuns } = require('./run-summary');
+const PREPARED_RUN_LIMIT = 300;
+const DEFAULT_ADJACENT_PAGE_COUNT = 2;
+const MAX_ADJACENT_PAGE_COUNT = 3;
+const hasVerifiedBugs = row => row.hasBugs === true || row.bugs > 0;
+const hasIncompleteBugs = row => row._bugKeysIncomplete || !Array.isArray(row._bugKeys);
+
+/** Keep the fields needed to locate runs outside the prepared page range. */
+function paginationFields(row) {
+  const { suite, invocationId, timestamp, announcedAt, rhoaiVersion, buildDate, suiteRun } = row;
+  return { suite, invocationId, timestamp, announcedAt, rhoaiVersion, buildDate, suiteRun, hasBugs: hasVerifiedBugs(row) };
+}
+
 /** Create paging helpers with the same release rules used by the client. */
 module.exports = function createRecentRuns({ parseVersion, normalizeVersion, normalizeVersions, compareVersions, suiteLabel }) {
   const SORT_FIELDS = ['timestamp', 'version', 'suite', 'buildDate'];
@@ -25,7 +37,7 @@ module.exports = function createRecentRuns({ parseVersion, normalizeVersion, nor
   /** Validate paged filters and bind a cursor to the selected criteria. */
   function parseRecentRuns(query) {
     if (query.pageSize === undefined) {
-      if (['cursor', 'sortDir', 'sortField', 'versions', 'suites', 'runQuery', 'refresh', 'includeBugTickets', 'includeSummary', 'bugsOnly', 'suiteRunsOnly'].some(key => query[key] !== undefined)) invalid('pageSize is required for recent-run pagination');
+      if (['cursor', 'sortDir', 'sortField', 'versions', 'suites', 'runQuery', 'refresh', 'includeBugTickets', 'includeSummary', 'includeAdjacent', 'adjacentPageCount', 'bugsOnly', 'suiteRunsOnly'].some(key => query[key] !== undefined)) invalid('pageSize is required for recent-run pagination');
       return null;
     }
     if (typeof query.pageSize !== 'string' || !/^[1-9]\d*$/.test(query.pageSize) || Number(query.pageSize) > 200) invalid('pageSize must be an integer between 1 and 200');
@@ -45,8 +57,18 @@ module.exports = function createRecentRuns({ parseVersion, normalizeVersion, nor
       runQuery: text(query.runQuery, 'runQuery').toLowerCase(), dateFrom: date(query.dateFrom, 'dateFrom'), dateTo: date(query.dateTo, 'dateTo') };
     // Keep the old scope for cursors with no suite or one suite.
     if (suites.length > 1) filters.suites = suites;
-    for (const key of ['includeSummary', 'bugsOnly', 'suiteRunsOnly']) {
+    for (const key of ['includeSummary', 'includeAdjacent', 'bugsOnly', 'suiteRunsOnly']) {
       if (query[key] !== undefined && !['true', 'false'].includes(query[key])) invalid(`${key} must be true or false`);
+    }
+    const includeAdjacent = query.includeAdjacent === 'true';
+    if (includeAdjacent && query.includeSummary !== 'true') invalid('includeAdjacent requires includeSummary');
+    let adjacentPageCount = DEFAULT_ADJACENT_PAGE_COUNT;
+    if (query.adjacentPageCount !== undefined) {
+      if (!includeAdjacent) invalid('adjacentPageCount requires includeAdjacent');
+      if (typeof query.adjacentPageCount !== 'string' || !/^[1-9]\d*$/.test(query.adjacentPageCount) || Number(query.adjacentPageCount) > MAX_ADJACENT_PAGE_COUNT) {
+        invalid(`adjacentPageCount must be an integer between 1 and ${MAX_ADJACENT_PAGE_COUNT}`);
+      }
+      adjacentPageCount = Number(query.adjacentPageCount);
     }
     // Preserve existing cursor scopes when the new filter is off.
     if (query.bugsOnly === 'true') filters.bugsOnly = true;
@@ -78,7 +100,8 @@ module.exports = function createRecentRuns({ parseVersion, normalizeVersion, nor
         || !cursor.anchor.slice(1).every(value => typeof value === 'string' && value.length > 0
           && (cursor.v === 1 || /^[a-f0-9]{64}$/.test(value)))) invalid('Cursor does not match the current filters and sorting');
     } else if (query.cursor !== undefined && typeof query.cursor !== 'string') invalid('Invalid recent-run cursor');
-    return { filters, direction, sortField, pageSize, scope, cursor, refresh: query.refresh === 'true', includeSummary: query.includeSummary === 'true' };
+    return { filters, direction, sortField, pageSize, scope, cursor, refresh: query.refresh === 'true',
+      includeSummary: query.includeSummary === 'true', includeAdjacent, adjacentPageCount };
   }
   /** Convert a recorded timestamp to milliseconds; invalid or missing timestamps sort last. */
   function time(value) { const parsed = typeof value === 'string' && value ? Date.parse(value) : NaN; return Number.isFinite(parsed) ? parsed : null; }
@@ -121,9 +144,31 @@ module.exports = function createRecentRuns({ parseVersion, normalizeVersion, nor
         && (from === null || (recorded !== null && recorded >= from)) && (until === null || (recorded !== null && recorded < until));
     });
   }
+  /** Keep up to 300 prepared rows near the requested page and retain the full totals. */
+  function cacheRecentRuns(allRows, request, jiraHost, page) {
+    const { filters, sortField, direction, includeSummary } = request;
+    const matching = selectRuns(allRows.filter(hasRunIdentity), filters)
+      .sort((a, b) => compareRows(a, b, sortField, direction));
+    const withBugs = matching.filter(hasVerifiedBugs);
+    const view = filters.bugsOnly ? withBugs : matching;
+    const padding = Math.floor((PREPARED_RUN_LIMIT - page.rows.length) / 2);
+    const start = Math.max(0, Math.min(page.start - 1 - padding, view.length - PREPARED_RUN_LIMIT));
+    const prepared = new Set(view.slice(start, start + PREPARED_RUN_LIMIT));
+    const compact = new Set(matching.filter(row => !prepared.has(row)));
+    const bugsIncomplete = matching.some(hasIncompleteBugs);
+    const summarize = rows => summarizeRuns(rows, jiraHost,
+      bugsIncomplete || rows.some(row => row._summaryBugKeysIncomplete));
+    return {
+      rows: allRows.map(row => compact.has(row) ? paginationFields(row) : row),
+      prepared, bugsIncomplete,
+      summary: includeSummary ? (filters.bugsOnly ? summarize(matching) : page.summary) : null,
+      bugsOnlySummary: includeSummary ? (filters.bugsOnly ? page.summary : summarize(withBugs)) : null
+    };
+  }
+
   /** Filter complete groups, sort globally, and return a stable anchored page. */
-  function pageRecentRuns(allRows, request, jiraHost) {
-    const { filters, direction, sortField, pageSize, scope, cursor } = request;
+  function pageRecentRuns(allRows, request, jiraHost, cached) {
+    const { filters, direction, sortField, pageSize, scope, cursor, includeAdjacent, adjacentPageCount } = request;
     const available = allRows.filter(hasRunIdentity);
     // Bind version-sorted cursors to all run versions, including runs outside the current page.
     const versionsHash = sortField === 'version' ? hash(available.map(row =>
@@ -135,8 +180,8 @@ module.exports = function createRecentRuns({ parseVersion, normalizeVersion, nor
     }
     const options = { versions: normalizeVersions(available.map(row => row.rhoaiVersion)), suites: [...new Set(available.map(row => row.suite))].sort() };
     const matching = selectRuns(available, filters);
-    const bugsIncomplete = matching.some(row => row._bugKeysIncomplete || !Array.isArray(row._bugKeys));
-    const rows = matching.filter(row => !filters.bugsOnly || row.hasBugs === true || row.bugs > 0)
+    const bugsIncomplete = cached?.bugsIncomplete ?? matching.some(hasIncompleteBugs);
+    const rows = matching.filter(row => !filters.bugsOnly || hasVerifiedBugs(row))
       .sort((a, b) => compareRows(a, b, sortField, direction));
     let origin;
     if (cursor) origin = available.find(row => cursor.v === 1
@@ -158,11 +203,24 @@ module.exports = function createRecentRuns({ parseVersion, normalizeVersion, nor
       }
     }
     const page = cursor?.direction === 'before' ? candidates.slice(-pageSize) : candidates.slice(0, pageSize);
-    const start = page.length ? rows.indexOf(page[0]) : -1, end = start + page.length;
+    const adjacent = [];
+    if (includeAdjacent && page.length) {
+      const first = rows.indexOf(page[0]);
+      const last = rows.indexOf(page.at(-1));
+      for (let depth = adjacentPageCount; depth > 0; depth--) {
+        const end = first - (depth - 1) * pageSize;
+        if (end > 0) adjacent.push(rows.slice(Math.max(0, end - pageSize), end));
+      }
+      for (let depth = 0; depth < adjacentPageCount; depth++) {
+        const start = last + 1 + depth * pageSize;
+        if (start < rows.length) adjacent.push(rows.slice(start, start + pageSize));
+      }
+    }
+    if (cached && [page, ...adjacent].some(group => group.some(row => !cached.prepared.has(row)))) return null;
     const encode = (row, way) => Buffer.from(JSON.stringify({ v: 3, scope, direction: way,
       ...(versionsHash ? { versionsHash } : {}),
       anchor: [sortField === 'suite' ? null : sortValue(row, sortField), hash(row.suite), hash(row.invocationId)] })).toString('base64url');
-    return { rows: page.map(row => {
+    const serializeRow = row => {
       const { suite, invocationId, timestamp, rhoaiVersion, buildDate = null, buildDateStatus = null, fbcFragment = null } = row;
       return { suite, invocationId, timestamp, rhoaiVersion, buildDate, buildDateStatus, fbcFragment,
         ...(row.hasExecutions === false ? { hasExecutions: false, announcedAt: row.announcedAt } : {}),
@@ -173,14 +231,25 @@ module.exports = function createRecentRuns({ parseVersion, normalizeVersion, nor
         ...(row.ciStatusAvailable ? { ciStatusAvailable: true } : {}),
         ...(row.suiteRun === true ? Object.fromEntries(['suiteName', 'workflowsExpected', 'workflowsRan', 'workflowsMissing'].map(key => [key, row[key] ?? null])) : {}),
         ...(row.bugTickets ? { bugTickets: row.bugTickets } : {}) };
-    }),
-      ...(request.includeSummary ? { summary: summarizeRuns(rows, jiraHost,
-        bugsIncomplete || rows.some(row => row._summaryBugKeysIncomplete)) } : {}),
+    };
+    const serializePage = group => {
+      const start = group.length ? rows.indexOf(group[0]) : -1;
+      const end = start + group.length;
+      return { rows: group.map(serializeRow), start: start < 0 ? 0 : start + 1, end: start < 0 ? 0 : end,
+        nextCursor: group.length && end < rows.length ? encode(group.at(-1), 'after') : null,
+        previousCursor: group.length && start > 0 ? encode(group[0], 'before') : !group.length && rows.length && cursor ? '' : null };
+    };
+    const summary = request.includeSummary ? (cached
+      ? (filters.bugsOnly ? cached.bugsOnlySummary : cached.summary)
+      : summarizeRuns(rows, jiraHost, bugsIncomplete || rows.some(row => row._summaryBugKeysIncomplete))) : null;
+    const snapshot = hash(JSON.stringify([scope, versionsHash, summary,
+      rows.map(row => [row.suite, row.invocationId, sortValue(row, sortField)])]));
+    return { ...serializePage(page),
+      ...(request.includeSummary ? { summary } : {}),
       ...(filters.bugsOnly ? { bugFilterIncomplete: bugsIncomplete } : {}),
-      total: rows.length, pageSize, start: start < 0 ? 0 : start + 1, end: start < 0 ? 0 : end,
-      nextCursor: page.length && end < rows.length ? encode(page.at(-1), 'after') : null,
-      previousCursor: page.length && start > 0 ? encode(page[0], 'before') : !page.length && rows.length && cursor ? '' : null,
+      ...(includeAdjacent ? { adjacentPages: adjacent.map(serializePage) } : {}),
+      total: rows.length, pageSize, snapshot,
       options, sortField, sortDir: direction };
   }
-  return { parseRecentRuns, pageRecentRuns, selectRuns };
+  return { parseRecentRuns, pageRecentRuns, selectRuns, cacheRecentRuns };
 };

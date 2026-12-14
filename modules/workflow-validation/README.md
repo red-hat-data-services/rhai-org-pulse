@@ -62,11 +62,22 @@ skipped, and bug counts follow those columns. The suite column uses 20% of the
 table. Date columns have equal widths. Narrow screens can scroll the table.
 
 The client requests `includeSummary=true` on the existing paged `/test-suites`
-API. Execution counts are aggregated in OpenSearch. Metadata and counts share
-a 10-second cache. Suite coverage and bug associations for the summary are
-read in batches of at most 200 runs. Jira label decisions retain their
-existing one-minute cache. Refresh bypasses these caches. All database
-operations are searches.
+API. OpenSearch aggregates execution counts. Org Pulse caches run metadata for
+10 seconds. It keeps up to 300 prepared rows for 10 seconds after loading them.
+The cache keeps rows near the requested page in the active sort order. Requests
+outside that range prepare rows around the requested page.
+The summary and total include every run that matches the filters.
+The browser keeps the current page and up to three pages on either side. The
+first request fills this window. Navigation shows a saved page immediately,
+drops pages outside the window, and fetches missing pages in the background.
+A click on a page that is still loading waits for that request. The browser
+keeps these pages regardless of elapsed time and clears them when the user
+refreshes, changes filters, or sorts.
+When a new response has a different run order or summary, the browser rebuilds
+the window before showing that page.
+Suite coverage and Jira associations use batches of at most 200 runs. Jira
+label decisions use a one-minute cache. Refresh bypasses the caches. All
+database operations are searches.
 
 ## Suite runs and ad hoc runs
 
@@ -269,6 +280,10 @@ contract, representative tests, and affected Vue transformations together.
 ## Recent Runs landing page
 
 Dashboard opens Recent Runs with Aramco and Release Gate selected on a fresh URL.
+
+Workflow Validation shows a loading bar for foreground requests that last at
+least 300 ms. It estimates time from recent successful waits in the current
+browser session. When a request exceeds that estimate, the bar shows elapsed time.
 Each page shows up to 20 matching suite/invocation groups. Each row shows the suite, version, RHOAI
 build date and time (`RHOAI build (UTC)`), and execution time (`Executed at (UTC)`). Select a row or press Enter to open its exact run.
 Build and execution timestamps use the same single-line date/time format.
@@ -306,8 +321,9 @@ run details. Recorded associations supply the keys. Jira labels determine
 eligibility: exclude `rca-scope-internal`, regardless of RCA category. The
 backend requests labels only and caches verified decisions for up to one minute.
 Refresh bypasses that cache. Runs with only Internal-labelled tickets show
-**No issues recorded**. Missing credentials, inaccessible tickets, incomplete
-associations, and service failures show **Issues unavailable**.
+**No issues recorded**. Announced runs awaiting execution, missing credentials,
+inaccessible tickets, incomplete associations, and service failures show
+**Issues unavailable**.
 
 The module consumes the platform `jira` secret group (`JIRA_EMAIL` and
 `JIRA_TOKEN`) through `context.secrets`. Credentials stay on the backend.

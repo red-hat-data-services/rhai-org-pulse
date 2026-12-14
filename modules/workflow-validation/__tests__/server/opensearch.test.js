@@ -870,7 +870,7 @@ describe('workflow-validation live schema routes', () => {
   it('returns a restart response when an image version changes after cache expiry', async () => {
     let now = 1000, imageVersion = null
     vi.spyOn(Date, 'now').mockImplementation(() => now)
-    vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+    stubFetchWithoutAnnouncements(vi.fn(async (url, options) => {
       if (isImagesQuery(url, JSON.parse(options.body))) return imageResponse(
         imageVersion ? [['b', undefined, imageVersion]] : [])
       return jsonResponse({ aggregations: { suite_runs: { buckets: [['a', '3.5.0'], ['b', '3.6.0']].map(([invocation, rhoai_version]) => ({
@@ -938,7 +938,7 @@ describe('workflow-validation live schema routes', () => {
 
   it('keeps newer enriched metadata cached when an older image query finishes later', async () => {
     const pending = []
-    vi.stubGlobal('fetch', vi.fn(async (url, options) => isImagesQuery(url, JSON.parse(options.body))
+    stubFetchWithoutAnnouncements(vi.fn(async (url, options) => isImagesQuery(url, JSON.parse(options.body))
       ? new Promise(resolve => pending.push(resolve))
       : jsonResponse({ aggregations: { suite_runs: { buckets: [
         { key: { suite: 's', invocation: 'run' }, latest: { hits: { hits: [] } } }
@@ -993,7 +993,9 @@ describe('workflow-validation live schema routes', () => {
   it('expires metadata after 10 seconds, bypasses it on refresh, and isolates connections', async () => {
     let now = 1000
     vi.spyOn(Date, 'now').mockImplementation(() => now)
-    const fetch = vi.fn().mockImplementation(async () => jsonResponse({ aggregations: { suite_runs: { buckets: [] } } }))
+    const fetch = vi.fn(async url => url.includes(`/${SUITE_RUNS_INDEX}/`)
+      ? jsonResponse({ hits: { hits: [] } })
+      : jsonResponse({ aggregations: { suite_runs: { buckets: [] } } }))
     vi.stubGlobal('fetch', fetch)
     const route = register()['/test-suites'].at(-1)
     const read = query => route({ query: { pageSize: '20', ...query } }, makeResponse())
