@@ -40,12 +40,14 @@ const buckets = ['run-a', 'run-b', 'run-c'].map(invocation => {
     ])) }
 })
 
-function setup({ missingIssue = false, partial = false, partialImages = {}, legacyTasks = executions[3].tasks, indexedTasks = [], repeatCompositeCursor = false, announcements = [] } = {}) {
+function setup({ missingIssue = false, partial = false, partialImages = {}, legacyTasks = executions[3].tasks, indexedTasks = [], repeatCompositeCursor = false, announcements = [], jiraConfigured = true, override } = {}) {
   const requests = []
   let compositeReads = 0
   vi.stubGlobal('fetch', vi.fn(async (url, options) => {
     const body = options?.body ? JSON.parse(options.body) : null
     requests.push({ url, body })
+    const replacement = override?.({ url, body })
+    if (replacement) return replacement
     if (url.includes('/rest/api/3/search/jql')) return json({ issues: ['RHOAIENG-1', 'RHOAIENG-2', 'RHOAIENG-4']
       .filter(key => body.jql.includes(key) && (!missingIssue || key !== 'RHOAIENG-1'))
       .map(key => ({ key, fields: { labels: key === 'RHOAIENG-2' ? ['rca-scope-internal'] : [], components: [] } })), isLast: true })
@@ -87,7 +89,7 @@ function setup({ missingIssue = false, partial = false, partialImages = {}, lega
   }))
   const routes = {}
   registerRoutes({ get: (path, ...handlers) => { routes[path] = handlers }, post() {} }, {
-    requireAuth() {}, secrets: { JIRA_EMAIL: 'reader@example.test', JIRA_TOKEN: 'test-token' }
+    requireAuth() {}, secrets: jiraConfigured ? { JIRA_EMAIL: 'reader@example.test', JIRA_TOKEN: 'test-token' } : {}
   })
   async function get(query = {}) {
     const res = Object.assign(new EventEmitter(), { statusCode: 200,
@@ -98,9 +100,130 @@ function setup({ missingIssue = false, partial = false, partialImages = {}, lega
   return { get, requests }
 }
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
 
 describe('Recent Runs version summary API', () => {
+  it('returns nearby pages from one read and reuses those prepared rows', async () => {
+    const { get, requests } = setup()
+    const first = await get({ includeAdjacent: 'true', includeBugTickets: 'false' })
+    expect(first.body.adjacentPages.map(page => page.start)).toEqual([2, 3])
+    expect(first.body.adjacentPages.flatMap(page => page.rows).every(row => !Object.hasOwn(row, 'bugTickets'))).toBe(true)
+    expect(first.body.pageCacheMs).toBeGreaterThan(0)
+    const reads = requests.length
+    const last = await get({ includeAdjacent: 'true', cursor: first.body.adjacentPages[0].nextCursor })
+    expect(last.body).toMatchObject({ start: 3, total: 3, summary: first.body.summary })
+    expect(last.body.adjacentPages.map(page => page.start)).toEqual([1, 2])
+    expect(requests).toHaveLength(reads)
+  })
+
+  it('caches pages on either side of row 300 with the full summary', async () => {
+    const docs = Array.from({ length: 402 }, (_, index) => execution(`cached-run-${String(index + 1).padStart(3, '0')}`, 'workflow', {
+      timestamp: new Date(Date.UTC(2026, 10, 19, 12, 0, -index)).toISOString()
+    }))
+    const grouped = docs.map(doc => ({ ...buckets[2], key: { suite: doc.telemetry_suite, invocation: doc.invocation_id }, latest: hits([doc]) }))
+    const { get, requests } = setup({
+      override({ url, body }) {
+        if (body?.aggs?.suite_runs?.aggs?.latest) return json({ aggregations: { suite_runs: { buckets: grouped } } })
+        if (url.includes('/workflow-executions/') && body?.query?.bool?.should) return json(hits(docs.filter(doc => selected(doc, body))))
+      },
+    })
+    const first = await get({ pageSize: '100' })
+    expect(first.body).toMatchObject({ start: 1, end: 100, total: 402, summary: { suiteRuns: 402, workflows: 402 } })
+    const firstReads = requests.length
+    const second = await get({ pageSize: '100', cursor: first.body.nextCursor })
+    const third = await get({ pageSize: '100', cursor: second.body.nextCursor })
+    expect(third.body).toMatchObject({ start: 201, end: 300, total: 402, summary: first.body.summary })
+    expect(third.body.rows.at(-1).invocationId).toBe('cached-run-300')
+    expect(requests).toHaveLength(firstReads)
+    const fourth = await get({ pageSize: '100', cursor: third.body.nextCursor })
+    expect(fourth.body).toMatchObject({ start: 301, end: 400, total: 402, summary: first.body.summary })
+    expect(fourth.body.rows[0].invocationId).toBe('cached-run-301')
+    expect(fourth.body.snapshot).toBe(first.body.snapshot)
+    expect(requests.length).toBeGreaterThan(firstReads)
+    const recenteredReads = requests.length
+    const fifth = await get({ pageSize: '100', cursor: fourth.body.nextCursor })
+    expect(fifth.body).toMatchObject({ start: 401, end: 402, total: 402, nextCursor: null, summary: first.body.summary })
+    expect(fifth.body.snapshot).toBe(first.body.snapshot)
+    expect(requests).toHaveLength(recenteredReads)
+  })
+
+  it('reuses unknown Jira counts when Jira credentials are absent', async () => {
+    const { get, requests } = setup({ jiraConfigured: false })
+    const first = await get()
+    expect(first.body.rows[0]).toMatchObject({ bugs: null, bugTickets: { status: 'unavailable' } })
+    const initialReads = requests.length
+    expect((await get()).body).toEqual(first.body)
+    expect(requests).toHaveLength(initialReads)
+  })
+
+  it('retries a failed legacy skipped-task lookup before caching the summary', async () => {
+    let failing = true
+    const { get, requests } = setup({
+      override({ body }) { if (failing && body?.query?.bool?.must_not) return json({ timed_out: true }) },
+    })
+    expect((await get()).body.summary.skipped).toBeNull()
+    failing = false
+    const recovered = await get()
+    expect(recovered.body.summary.skipped).toBe(4)
+    const recoveredReads = requests.length
+    expect((await get()).body).toEqual(recovered.body)
+    expect(requests).toHaveLength(recoveredReads)
+  })
+
+  it('reuses completed rows when enrichment outlasts metadata and a run awaits execution', async () => {
+    let now = Date.now()
+    vi.spyOn(Date, 'now').mockImplementation(() => now)
+    const { get, requests } = setup({
+      announcements: [{ ...announcement('pending', 'first-workflow'), announced_at: '2026-11-20T12:00:00Z' }],
+      override({ url }) {
+        if (url.includes('/workflow-root-causes/')) now += 11_000
+      },
+    })
+    const first = await get()
+    expect(first.body.rows[0]).toMatchObject({ invocationId: 'pending', hasExecutions: false,
+      tasks: 0, bugs: null, bugTickets: { status: 'unavailable' }, workflowsExpected: 1, workflowsRan: 0 })
+    const findings = requests.find(({ url }) => url.includes('/workflow-root-causes/'))
+    expect(findings.body.query.bool.filter[0].terms.run_id).not.toContain('pending')
+    const initialReads = requests.length
+    expect((await get()).body).toEqual(first.body)
+    expect((await get({ cursor: first.body.nextCursor })).body.summary).toEqual(first.body.summary)
+    expect(requests).toHaveLength(initialReads)
+    await get({ refresh: 'true' })
+    expect(requests.length).toBeGreaterThan(initialReads)
+    const refreshedReads = requests.length
+    now += 9_999
+    expect((await get()).body).toEqual(first.body)
+    expect(requests).toHaveLength(refreshedReads)
+    now += 1
+    expect((await get()).body).toEqual(first.body)
+    expect(requests.length).toBeGreaterThan(refreshedReads)
+  })
+
+  it.each(['announcements', 'planned coverage', 'recorded coverage'])('retries a failed %s read before caching the result', async failedRead => {
+    let failing = true
+    const { get, requests } = setup({
+      announcements: [announcement('run-a', 'repeated', 'other')],
+      override({ url, body }) {
+        const failed = url.includes('/workflow-suite-runs/')
+          ? failedRead === (body.query ? 'planned coverage' : 'announcements')
+          : failedRead === 'recorded coverage' && body?.aggs?.suite_runs?.aggs?.workflow_ids
+        if (failing && failed) return json({ timed_out: true })
+      },
+    })
+    const degraded = await get()
+    expect(degraded.statusCode).toBe(200)
+    expect(degraded.body.rows[0].workflowsRan ?? null).toBeNull()
+    failing = false
+    const recovered = await get()
+    expect(recovered.body.rows[0]).toMatchObject({ suiteRun: true, workflowsExpected: 2, workflowsRan: 2 })
+    const recoveredReads = requests.length
+    expect((await get()).body).toEqual(recovered.body)
+    expect(requests).toHaveLength(recoveredReads)
+  })
+
   it('counts every execution including repeated workflows, across composite pages and table pages', async () => {
     const { get, requests } = setup()
     const first = await get()
@@ -196,8 +319,13 @@ describe('Recent Runs version summary API', () => {
   })
 
   it.each([{ indexedTasks: ['PASS'] }, { indexedTasks: ['PASS', 'UNKNOWN'] }])('leaves skipped unknown for incomplete legacy task outcomes: $indexedTasks', async ({ indexedTasks }) => {
-    const { get } = setup({ legacyTasks: [{ status: 'PASS' }], indexedTasks })
-    expect((await get({ versions: ['3.6', '3.7.0-ea.1'] })).body.summary).toMatchObject({ passed: 7, failed: 3, skipped: null, bugs: 2 })
+    const { get, requests } = setup({ legacyTasks: [{ status: 'PASS' }], indexedTasks })
+    const filters = { versions: ['3.6', '3.7.0-ea.1'] }
+    const first = await get(filters)
+    expect(first.body.summary).toMatchObject({ passed: 7, failed: 3, skipped: null, bugs: 2 })
+    const initialReads = requests.length
+    expect((await get(filters)).body).toEqual(first.body)
+    expect(requests).toHaveLength(initialReads)
   })
 
   it('reads complete task-index outcomes when a legacy execution lacks embedded tasks', async () => {

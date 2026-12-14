@@ -26,6 +26,7 @@ const { readOpenPriorityBugs } = require('./open-priority-bugs');
 const { markSuiteRuns, addCoverage, suiteRunDetail, readCiJobReferences } = require('./suite-runs');
 const { createCiStatusLookup } = require('./ci-status');
 const recentRunTools = import('../lib/versions.js').then(rules => require('./recent-runs')(rules));
+const RECENT_RUN_CACHE_MS = 10_000;
 
 /** Wrap an async handler so OpenSearch connectivity errors become clean HTTP responses. */
 function safe(handler) {
@@ -432,6 +433,7 @@ module.exports = function registerRoutes(router, context) {
       cachedClient = null;
       cachedSignature = null;
       recentGroupsCache = null;
+      recentRunCountsCache = null;
       const effective = await getEffectiveSettings(readFromStorage);
       res.json({ status: 'saved', overrides, ...effective });
     } catch (err) {
@@ -704,6 +706,8 @@ module.exports = function registerRoutes(router, context) {
    *       - { in: query, name: limit, schema: { type: integer, minimum: 1, maximum: 200 }, description: Limit run groups after ordering newest first }
    *       - { in: query, name: includeBugs, schema: { type: boolean, default: true }, description: Set false for lightweight run metadata without RCA retrieval }
    *       - { in: query, name: includeBugTickets, schema: { type: boolean, default: false }, description: Add per-row Jira search links in paged mode; exclude rca-scope-internal using verified Jira labels }
+   *       - { in: query, name: includeAdjacent, schema: { type: boolean, default: false }, description: 'Return nearby pages as adjacentPages and their remaining backend cache lifetime as pageCacheMs. Requires includeSummary.' }
+   *       - { in: query, name: adjacentPageCount, schema: { type: integer, minimum: 1, maximum: 3, default: 2 }, description: 'Number of nearby pages to return on each side. Requires includeAdjacent.' }
    *       - { in: query, name: includeSummary, schema: { type: boolean, default: false }, description: 'Add per-run counts and a summary across all filtered runs. workflowOutcomes counts recorded execution verdicts. workflowCoverage gives planned, recorded, and missing workflow totals across verified suite plans, with suiteRuns, verifiedRuns, and unavailableRuns counts. Coverage totals are null if no applicable run can be verified. The summary counts distinct verified Jira issues. bugsIncomplete indicates unresolved counts. Requires pageSize.' }
    *       - { in: query, name: bugsOnly, schema: { type: boolean, default: false }, description: 'Include runs with at least one verified eligible Jira issue before pagination, even if other keys are unresolved. Exact counts can remain null and bugFilterIncomplete reports incomplete coverage. Requires pageSize.' }
    *       - { in: query, name: suiteRunsOnly, schema: { type: boolean, default: false }, description: 'Include only runs announced as a suite run in the workflow-suite-runs index, before pagination. Requires pageSize.' }
@@ -713,9 +717,9 @@ module.exports = function registerRoutes(router, context) {
    *       - { in: query, name: cursor, schema: { type: string }, description: Recent-run cursor bound to filters and sort order; version-sorted cursors also track the set of run versions }
    *       - { in: query, name: sortDir, schema: { type: string, enum: [asc, desc], default: desc }, description: Selected column sort direction; requires pageSize }
    *       - { in: query, name: runQuery, schema: { type: string, maxLength: 256 }, description: Run ID substring; requires pageSize }
-   *       - { in: query, name: refresh, schema: { type: boolean, default: false }, description: Bypass the 10-second metadata cache; requires pageSize }
+   *       - { in: query, name: refresh, schema: { type: boolean, default: false }, description: Bypass the Recent Runs caches; requires pageSize }
    *     responses:
-   *       200: { description: "Run groups default to recorded execution timestamp descending. Paged mode returns rows, total, start, end, pageSize, nextCursor, previousCursor, options (versions and suites), sortField and sortDir. includeBugTickets adds bugTickets with ready, empty or unavailable status; ready includes a Jira search URL. buildDate is the newest verified RHOAI operator image build time for the invocation, normalized from a valid explicit-zone ISO timestamp, or null. buildDateStatus is verified, unavailable, or null when no image group exists. sortField buildDate sorts by build date, then time, with missing values last. Run and build metadata share a 10-second cache; refresh bypasses both. In paged mode suiteRun is true for an announced run, false for an ad hoc run, and absent when announcements cannot be read. Announced runs without executions have hasExecutions false and a null timestamp. Their announcedAt supplies the time used in sorting and date filters. A suite run adds suiteName, workflowsExpected, workflowsRan (planned workflows with at least one execution, or null when coverage is unknown) and workflowsMissing (workflowId and title of each planned workflow without an execution, or null)." }
+   *       200: { description: "Run groups default to recorded execution timestamp descending. Paged mode returns rows, total, start, end, pageSize, nextCursor, previousCursor, options (versions and suites), sortField, sortDir, and snapshot. Snapshot identifies the ordered results and summary for a pagination window. includeBugTickets adds bugTickets with ready, empty or unavailable status; ready includes a Jira search URL. buildDate is the newest verified RHOAI operator image build time for the invocation, normalized from a valid explicit-zone ISO timestamp, or null. buildDateStatus is verified, unavailable, or null when no image group exists. sortField buildDate sorts by build date, then time, with missing values last. Run and build metadata share a 10-second cache. Up to 300 prepared rows for the same filters have a separate 10-second cache after enrichment. Totals count every matching run. Refresh bypasses both caches. In paged mode suiteRun is true for an announced run, false for an ad hoc run, and absent when announcements cannot be read. Announced runs without executions have hasExecutions false and a null timestamp. Their announcedAt supplies the time used in sorting and date filters. A suite run adds suiteName, workflowsExpected, workflowsRan (planned workflows with at least one execution, or null when coverage is unknown) and workflowsMissing (workflowId and title of each planned workflow without an execution, or null)." }
    *       400: { description: "Invalid limit, page parameters, or cursor" }
    *       409: { description: "Version-sorted results changed, or the saved version cursor predates change detection. Restart from the first page with the same filters and sort order." }
    */
@@ -726,7 +730,7 @@ module.exports = function registerRoutes(router, context) {
     let tools;
     try { tools = await recentRunTools; } finally { res.removeListener('close', onEarlyClose); }
     if (disconnected) return;
-    const { parseRecentRuns, pageRecentRuns, selectRuns } = tools;
+    const { parseRecentRuns, pageRecentRuns, selectRuns, cacheRecentRuns } = tools;
     const recent = parseRecentRuns(req.query);
     let limit = null;
     if (req.query.limit !== undefined) {
@@ -751,72 +755,92 @@ module.exports = function registerRoutes(router, context) {
       try {
         const client = (await getRuntimeClient()).client;
         if (closed) return;
-        let rows = !recent.refresh && recentGroupsCache?.client === client && (!recent.includeSummary || recentGroupsCache.includeCounts)
-          && Date.now() < recentGroupsCache.expiresAt ? recentGroupsCache.rows : null;
-        if (!rows) {
+        const search = (index, body) => client.search(index, body);
+        const isClosed = () => closed;
+        const includeGlobalBugs = recent.includeSummary || recent.filters.bugsOnly;
+        const jiraConfigured = Boolean(context.secrets?.JIRA_EMAIL && context.secrets?.JIRA_TOKEN);
+        const { bugsOnly: _bugsOnly, ...scopeFilters } = recent.filters;
+        const filterScope = JSON.stringify(scopeFilters);
+        const metadata = recentGroupsCache?.client === client ? recentGroupsCache : null;
+        const counts = recentRunCountsCache;
+        // The completed cache gets its own lifetime after enrichment.
+        const cached = includeGlobalBugs && !recent.refresh && counts && counts.sourceRows === metadata?.rows
+          && counts.filterScope === filterScope && counts.jiraConfigured === jiraConfigured
+          && (!recent.includeSummary || counts.includeSummary) && Date.now() < counts.expiresAt ? counts.pages : null;
+        const cachedPage = cached ? pageRecentRuns(cached.rows, recent, jiraHost, cached) : null;
+        let page = cachedPage;
+        let pageExpiresAt = cachedPage ? counts.expiresAt : 0;
+        let rows = !recent.refresh && metadata && (!recent.includeSummary || metadata.includeCounts)
+          && Date.now() < metadata.expiresAt ? metadata.rows : null;
+        if (!cachedPage && !rows) {
           const scanSequence = ++recentScanSequence;
-          rows = await readSuiteRunGroups(query, (index, body) => client.search(index, body), {
-            metadataOnly: true, includeCounts: recent.includeSummary, isClosed: () => closed
+          let announcementsAvailable = true;
+          rows = await readSuiteRunGroups(query, search, {
+            metadataOnly: true, includeCounts: recent.includeSummary, isClosed
           });
           if (rows === null || closed) return;
-          rows = await markSuiteRuns(rows, (index, body) => client.search(index, body), () => closed);
+          rows = await markSuiteRuns(rows, search, isClosed, () => { announcementsAvailable = false; });
           if (closed) return;
           if (recent.includeSummary) rows = rows.map(row => row.hasExecutions === false ? { ...row, ...emptyExecutionCounts() } : row);
           if (rows.length) {
             const fields = await imageMetadataFields(client);
             if (closed) return;
-            rows = await addImageMetadata(rows, (index, body) => client.search(index, body), fields, () => closed);
+            rows = await addImageMetadata(rows, search, fields, isClosed);
             if (rows === null || closed) return;
           }
-          if (cachedClient === client && scanSequence > (recentGroupsCache?.sequence || 0)) {
-            recentGroupsCache = { client, rows, includeCounts: recent.includeSummary, sequence: scanSequence, expiresAt: Date.now() + 10_000 };
+          if (announcementsAvailable && cachedClient === client && scanSequence > (recentGroupsCache?.sequence || 0)) {
+            recentGroupsCache = { client, rows, includeCounts: recent.includeSummary, sequence: scanSequence, expiresAt: Date.now() + RECENT_RUN_CACHE_MS };
+            recentRunCountsCache = null;
           }
         }
-        const includeGlobalBugs = recent.includeSummary || recent.filters.bugsOnly;
-        if (includeGlobalBugs) {
+        if (includeGlobalBugs && !cachedPage) {
           const sourceRows = rows;
-          const { bugsOnly: _bugsOnly, ...scopeFilters } = recent.filters;
-          const filterScope = JSON.stringify(scopeFilters);
-          if (!recent.refresh && recentRunCountsCache?.sourceRows === sourceRows && recentRunCountsCache.filterScope === filterScope
-            && (!recent.includeSummary || recentRunCountsCache.includeSummary) && Date.now() < recentRunCountsCache.expiresAt) {
-            rows = recentRunCountsCache.rows;
-          } else {
-            const selectedRows = selectRuns(sourceRows, scopeFilters);
-            const enriched = [];
-            const search = (index, body) => client.search(index, body);
-            const isClosed = () => closed;
-            // Bound the execution correlation query below OpenSearch's Boolean-clause limit.
-            for (let offset = 0; offset < selectedRows.length; offset += 200) {
-              let batch = selectedRows.slice(offset, offset + 200);
-              if (recent.includeSummary) {
-                batch = await recoverSkipped(batch, search, isClosed);
-                if (closed) return;
-                batch = await addCoverage(batch, search, isClosed);
-              }
+          const selectedRows = selectRuns(sourceRows, scopeFilters);
+          const enriched = [];
+          let readsComplete = true;
+          const onUnavailable = () => { readsComplete = false; };
+          // Bound the execution correlation query below OpenSearch's Boolean-clause limit.
+          for (let offset = 0; offset < selectedRows.length; offset += 200) {
+            let batch = selectedRows.slice(offset, offset + 200);
+            if (recent.includeSummary) {
+              const [recovered, covered] = await Promise.all([
+                recoverSkipped(batch, search, isClosed, onUnavailable),
+                addCoverage(batch, search, isClosed, onUnavailable)
+              ]);
               if (closed) return;
-              enriched.push(...await enrichBugTickets(batch, { search, isClosed, refresh: recent.refresh, includeKeys: true }));
-              if (closed) return;
+              batch = covered.map((row, index) => row.skipped === recovered[index].skipped
+                ? row : { ...row, skipped: recovered[index].skipped });
             }
-            const byRun = new Map(enriched.map(row => [JSON.stringify([row.suite, row.invocationId]), row]));
-            rows = sourceRows.map(row => byRun.get(JSON.stringify([row.suite, row.invocationId])) || row);
-            if (recentGroupsCache?.rows === sourceRows && enriched.every(row => !row._bugKeysIncomplete
-              && (!recent.includeSummary || (!row._summaryBugKeysIncomplete && (!row._skippedCoverage || row.skipped != null))))) {
-              recentRunCountsCache = { sourceRows, filterScope, rows, includeSummary: recent.includeSummary, expiresAt: Date.now() + 10_000 };
-            }
+            enriched.push(...await enrichBugTickets(batch, { search, isClosed, refresh: recent.refresh, includeKeys: true, onUnavailable }));
+            if (closed) return;
+          }
+          const byRun = new Map(enriched.map(row => [JSON.stringify([row.suite, row.invocationId]), row]));
+          rows = sourceRows.map(row => byRun.get(JSON.stringify([row.suite, row.invocationId])) || row);
+          const jiraComplete = !jiraConfigured || enriched.every(row => (row.hasExecutions === false || !row._bugKeysIncomplete)
+            && (!recent.includeSummary || !row._summaryBugKeysIncomplete));
+          if (readsComplete && jiraComplete && cachedClient === client && recentGroupsCache?.rows === sourceRows) {
+            page = pageRecentRuns(rows, recent, jiraHost);
+            const pages = cacheRecentRuns(rows, recent, jiraHost, page);
+            pageExpiresAt = Date.now() + RECENT_RUN_CACHE_MS;
+            recentRunCountsCache = { sourceRows, filterScope, jiraConfigured, pages,
+              includeSummary: recent.includeSummary, expiresAt: pageExpiresAt };
           }
         }
-        const page = pageRecentRuns(rows, recent, jiraHost);
+        page ||= pageRecentRuns(rows, recent, jiraHost);
         // Summary requests already have coverage for all selected runs.
         if (!recent.includeSummary) {
-          page.rows = await addCoverage(page.rows, (index, body) => client.search(index, body), () => closed);
+          page.rows = await addCoverage(page.rows, search, isClosed);
         }
         if (closed) return;
         if (req.query.includeBugTickets === 'true' && !includeGlobalBugs) {
-          page.rows = await enrichBugTickets(page.rows, {
-            search: (index, body) => client.search(index, body), refresh: recent.refresh, isClosed: () => closed
-          });
+          page.rows = await enrichBugTickets(page.rows, { search, refresh: recent.refresh, isClosed });
         }
-        if (req.query.includeBugTickets !== 'true') for (const row of page.rows) delete row.bugTickets;
+        if (req.query.includeBugTickets !== 'true') {
+          for (const result of [page, ...(page.adjacentPages || [])]) {
+            for (const row of result.rows) delete row.bugTickets;
+          }
+        }
+        if (recent.includeAdjacent) page.pageCacheMs = Math.max(0, pageExpiresAt - Date.now());
         if (!closed) return res.json(page);
       } catch (err) {
         if (!closed) throw err;

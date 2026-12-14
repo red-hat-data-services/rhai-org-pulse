@@ -18,7 +18,7 @@ const taskAggregations = Object.fromEntries(Object.entries(TASK_FIELDS).flatMap(
 const workflowVerdictAggregation = { terms: { field: 'verdict', size: 32 } };
 
 /** Use task-index outcomes when an execution lacks a complete embedded list. */
-async function readIndexedSkipped(executions, search, isClosed) {
+async function readIndexedSkipped(executions, search, isClosed, onUnavailable) {
   const counts = new Map();
   const ids = [...new Set(executions.map(execution => execution.execution_id))];
   for (let offset = 0; offset < ids.length && !isClosed(); offset += 500) {
@@ -32,17 +32,21 @@ async function readIndexedSkipped(executions, search, isClosed) {
           skipped: { filter: { terms: { status: skippedStatuses } } }
         } } }
       });
-      if (response.timed_out || response._shards?.failed) continue;
-      for (const bucket of response.aggregations?.executions?.buckets || []) {
+      const buckets = response.aggregations?.executions?.buckets;
+      if (response.timed_out || response._shards?.failed || !Array.isArray(buckets)) {
+        onUnavailable();
+        continue;
+      }
+      for (const bucket of buckets) {
         if (bucket.known?.doc_count === bucket.doc_count && isCount(bucket.skipped?.doc_count)) counts.set(bucket.key, bucket);
       }
-    } catch { /* A failed lookup leaves only this batch unavailable. */ }
+    } catch { onUnavailable(); }
   }
   return counts;
 }
 
 /** Recover missing counts within a bounded batch of matching suite runs. */
-async function recoverSkipped(rows, search, isClosed) {
+async function recoverSkipped(rows, search, isClosed, onUnavailable = () => {}) {
   const legacyRows = rows.filter(row => row._skippedCoverage);
   if (!legacyRows.length) return rows;
   const counts = new Map();
@@ -55,7 +59,10 @@ async function recoverSkipped(rows, search, isClosed) {
       sort: [{ timestamp: 'asc' }, { execution_id: 'asc' }],
       _source: ['execution_id', 'telemetry_suite', 'invocation_id', 'tasks_total', 'tasks.status']
     }, isClosed);
-  } catch { return rows; }
+  } catch {
+    onUnavailable();
+    return rows;
+  }
 
   function addCount(execution, skipped) {
     const key = runKey(execution.telemetry_suite, execution.invocation_id);
@@ -73,7 +80,7 @@ async function recoverSkipped(rows, search, isClosed) {
       pending.push(execution);
     }
   }
-  const indexed = await readIndexedSkipped(pending, search, isClosed);
+  const indexed = await readIndexedSkipped(pending, search, isClosed, onUnavailable);
   for (const execution of pending) {
     const bucket = indexed.get(execution.execution_id);
     if (bucket?.doc_count === execution.tasks_total) addCount(execution, bucket.skipped.doc_count);

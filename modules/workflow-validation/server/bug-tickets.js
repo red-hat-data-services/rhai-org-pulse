@@ -119,7 +119,7 @@ function createBugTickets({ getJiraClient }) {
   }
 
   /** Resolve a bounded set of runs; never infer Internal scope from RCA category. */
-  async function bugTickets(rows, { search, refresh = false, isClosed = () => false, includeKeys = false }) {
+  async function bugTickets(rows, { search, refresh = false, isClosed = () => false, includeKeys = false, onUnavailable = () => {} }) {
     if (!rows.length) return rows;
     const result = (row, bugTickets, keys, decisions) => {
       if (!includeKeys) return { ...row, bugTickets };
@@ -131,17 +131,32 @@ function createBugTickets({ getJiraClient }) {
         _summaryBugKeysIncomplete: keys.some(key => decisions?.get(key)?.eligibleForSummary === undefined) };
     };
     const unavailable = (row, keys = [], decisions) => result(row, { status: 'unavailable' }, keys, decisions);
+    const recorded = rows.filter(row => row.hasExecutions !== false);
+    if (!recorded.length) return rows.map(row => unavailable(row));
+    let failed = false;
+    const stopped = () => failed || isClosed();
     try {
-      const executionRows = await readAll(search, 'workflow-executions', {
-        query: { bool: { should: rows.map(row => ({ bool: { filter: [
-          { term: { telemetry_suite: row.suite } }, { term: { invocation_id: row.invocationId } }
-        ] } })), minimum_should_match: 1 } },
-        sort: [{ timestamp: 'asc' }, { execution_id: 'asc' }],
-        _source: ['telemetry_suite', 'invocation_id', 'workflow']
-      }, isClosed);
-      const scopes = new Map(rows.map(row => [identity(row), { workflows: new Set(), keys: new Set(), unknown: false }]));
+      const [executionRows, findings] = await Promise.all([
+        readAll(search, 'workflow-executions', {
+          query: { bool: { should: recorded.map(row => ({ bool: { filter: [
+            { term: { telemetry_suite: row.suite } }, { term: { invocation_id: row.invocationId } }
+          ] } })), minimum_should_match: 1 } },
+          sort: [{ timestamp: 'asc' }, { execution_id: 'asc' }],
+          _source: ['telemetry_suite', 'invocation_id', 'workflow']
+        }, stopped),
+        readAll(search, 'workflow-root-causes', {
+          query: { bool: { filter: [
+            { terms: { run_id: [...new Set(recorded.map(row => row.invocationId))] } },
+            { exists: { field: 'bug_key' } }
+          ] } },
+          sort: [{ timestamp: 'asc' }, { root_cause_id: 'asc' }],
+          _source: ['run_id', 'workflow', 'impacted_workflows', 'bug_key']
+        }, stopped)
+      ]);
+      if (isClosed()) return rows.map(row => unavailable(row));
+      const scopes = new Map(recorded.map(row => [identity(row), { workflows: new Set(), keys: new Set(), unknown: false }]));
       const byInvocation = new Map();
-      for (const row of rows) {
+      for (const row of recorded) {
         if (!byInvocation.has(row.invocationId)) byInvocation.set(row.invocationId, []);
         byInvocation.get(row.invocationId).push(row);
       }
@@ -151,14 +166,6 @@ function createBugTickets({ getJiraClient }) {
         if (typeof execution.workflow === 'string' && execution.workflow) scope.workflows.add(execution.workflow);
         else scope.unknown = true;
       }
-      const findings = await readAll(search, 'workflow-root-causes', {
-        query: { bool: { filter: [
-          { terms: { run_id: [...new Set(rows.map(row => row.invocationId))] } },
-          { exists: { field: 'bug_key' } }
-        ] } },
-        sort: [{ timestamp: 'asc' }, { root_cause_id: 'asc' }],
-        _source: ['run_id', 'workflow', 'impacted_workflows', 'bug_key']
-      }, isClosed);
       for (const finding of findings) {
         const workflows = [finding.workflow, ...(Array.isArray(finding.impacted_workflows) ? finding.impacted_workflows : [])]
           .filter(value => typeof value === 'string' && value);
@@ -176,6 +183,7 @@ function createBugTickets({ getJiraClient }) {
       const { decisions, host } = await lookupKeys(keys, { refresh });
       if (isClosed()) return rows.map(row => unavailable(row));
       return rows.map(row => {
+        if (row.hasExecutions === false) return unavailable(row);
         const scope = scopes.get(identity(row));
         const eligible = [...scope.keys].filter(key => decisions.get(key)?.eligible).sort();
         if (!scope.workflows.size || scope.unknown || [...scope.keys].some(key => !decisions.has(key))) return unavailable(row, eligible, decisions);
@@ -184,7 +192,11 @@ function createBugTickets({ getJiraClient }) {
         if (!url) return unavailable(row);
         return result(row, { status: 'ready', url }, eligible, decisions);
       });
-    } catch { return rows.map(row => unavailable(row)); }
+    } catch {
+      failed = true;
+      onUnavailable();
+      return rows.map(row => unavailable(row));
+    }
   }
   bugTickets.lookupPriorityIssues = (keys, refresh) => lookupKeys(keys, { refresh, includeDetails: true });
   return bugTickets;

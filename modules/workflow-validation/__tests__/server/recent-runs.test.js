@@ -9,6 +9,18 @@ const rows = Array.from({ length: 47 }, (_, index) => ({
 const request = query => parseRecentRuns({ pageSize: '20', ...query })
 
 describe('Recent run pagination', () => {
+  it('returns three pages on each side when requested without changing the saved cursor', () => {
+    const first = pageRecentRuns(rows, request({ pageSize: '5', includeSummary: 'true', includeAdjacent: 'true', adjacentPageCount: '3' }))
+    expect(first.adjacentPages.map(page => page.start)).toEqual([6, 11, 16])
+    const center = pageRecentRuns(rows, request({ pageSize: '5', cursor: first.adjacentPages[1].nextCursor,
+      includeSummary: 'true', includeAdjacent: 'true', adjacentPageCount: '3' }))
+    expect(center.start).toBe(16)
+    expect(center.adjacentPages.map(page => page.start)).toEqual([1, 6, 11, 21, 26, 31])
+    const edge = pageRecentRuns(rows, request({ pageSize: '5', cursor: center.adjacentPages.at(-1).nextCursor }))
+    expect(edge.start).toBe(36)
+    expect(edge.adjacentPages).toBeUndefined()
+  })
+
   it('shows the newest 20 initially and visits every run exactly once in both directions', () => {
     const first = pageRecentRuns(rows, request())
     expect(first).toMatchObject({ total: 47, start: 1, end: 20, previousCursor: null })

@@ -614,14 +614,20 @@ test.describe('Workflow Validation module @workflow-validation', () => {
   test('restarts version pagination when late image metadata moves an unseen run', async ({ page }) => {
     const late = { suite: 'release_gate', invocationId: 'late-image-version', rhoaiVersion: '3.6.0',
       timestamp: '2026-11-01T00:00:00Z' }
-    await mockRecentData(page, [...Array.from({ length: 20 }, (_, index) => ({
+    await mockRecentData(page, [...Array.from({ length: 80 }, (_, index) => ({
       suite: 'release_gate', invocationId: `existing-version-${index}`, rhoaiVersion: '3.5.0',
       timestamp: '2026-11-18T12:00:00Z'
     })), late])
     await page.goto('/#/workflow-validation/recent-runs?recentSortField=version&recentSort=asc&recentDatePreset=all')
     await expect(page.getByRole('row', { name: 'Open run existing-version-0', exact: true })).toBeVisible()
     late.rhoaiVersion = '3.4.0'
-    await page.getByRole('button', { name: 'Next page', exact: true }).click()
+    const pages = page.getByRole('navigation', { name: 'Recent run pages' })
+    const next = pages.getByRole('button', { name: 'Next page' })
+    for (const start of [21, 41, 61]) {
+      await next.click()
+      await expect(pages).toContainText(`Showing ${start}–${start + 19} of 81 runs`)
+    }
+    await next.click()
     await expect(page.getByRole('alert')).toContainText('Run versions changed')
     await page.getByRole('button', { name: 'Return to first page', exact: true }).click()
     await expect(page.getByRole('row', { name: 'Open run late-image-version', exact: true }).getByRole('cell').nth(1)).toHaveText('3.4.0')
@@ -806,6 +812,144 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await page.getByRole('button', { name: 'Sort execution time', exact: true }).click()
     await expect(pages).toContainText('Showing 1–20 of 47 runs')
     await expect(page.getByRole('table').locator('tbody tr').first()).toContainText('run-00')
+  })
+
+  test('shows an estimated wait on Recent Runs and Compare while their requests are pending', async ({ page }) => {
+    const recent = Promise.withResolvers()
+    const comparison = Promise.withResolvers()
+    await page.route('**/api/modules/workflow-validation/test-suites?**', async route => {
+      await recent.promise
+      return route.fulfill({ json: recentPage([{ ...summaryRows[0], suite: 'release_gate' }]) })
+    })
+    await page.route('**/api/modules/workflow-validation/compare-runs**', async route => {
+      await comparison.promise
+      return route.fulfill({ json: { runs: [] } })
+    })
+    await page.goto('/#/workflow-validation/recent-runs')
+    const recentBar = page.getByRole('progressbar', { name: 'Loading recent runs…' })
+    await expect(recentBar).toBeVisible()
+    await expect(recentBar).toHaveAttribute('aria-valuetext', /About \d+ s left/)
+    recent.resolve()
+    await expect(page.getByText('Showing 1–1 of 1 runs')).toBeVisible()
+    await expect(recentBar).toHaveCount(0)
+
+    await page.getByRole('button', { name: 'Compare', exact: true }).click()
+    const compareBar = page.getByRole('progressbar', { name: 'Loading comparison…' })
+    await expect(compareBar).toBeVisible()
+    comparison.resolve()
+    await expect(compareBar).toHaveCount(0)
+  })
+
+  test('retains nearby pages after backend cache expiry and fetches only a missing edge page', async ({ page }) => {
+    await page.clock.install()
+    const rows = Array.from({ length: 100 }, (_, index) => ({ ...summaryRows[0], suite: 'release_gate', invocationId: `prefetch-run-${index + 1}`,
+      timestamp: new Date(Date.UTC(2026, 10, 19, 12, 0, -index)).toISOString() }))
+    const tools = require('../../server/recent-runs')(await import('../../lib/versions.js'))
+    const requests = []
+    const nextRefill = Promise.withResolvers()
+    const previousRefill = Promise.withResolvers()
+    await page.route('**/api/modules/workflow-validation/test-suites?**', async route => {
+      const params = Object.fromEntries(new URL(route.request().url()).searchParams)
+      const data = tools.pageRecentRuns(rows, tools.parseRecentRuns(params), 'https://redhat.atlassian.net')
+      requests.push({ params, start: data.start })
+      if (requests.length === 2) await nextRefill.promise
+      if (requests.length === 3) await previousRefill.promise
+      await route.fulfill({ json: { ...data, pageCacheMs: 10000 } })
+    })
+
+    await page.goto('/#/workflow-validation/recent-runs?recentSuites=%5B%5D')
+    const pages = page.getByRole('navigation', { name: 'Recent run pages' })
+    const next = pages.getByRole('button', { name: 'Next page' })
+    const bar = page.getByRole('progressbar', { name: 'Loading recent runs…' })
+    await expect(pages).toContainText('Showing 1–20 of 100 runs')
+    expect(requests).toHaveLength(1)
+    expect(requests[0].params.adjacentPageCount).toBe('3')
+
+    try {
+      await next.click()
+      await expect(pages).toContainText('Showing 21–40 of 100 runs')
+      await expect.poll(() => requests.length).toBe(2)
+      expect(requests[1].start).toBe(81)
+      expect(requests[1].params.includeAdjacent).toBeUndefined()
+      await next.click()
+      await expect(pages).toContainText('Showing 41–60 of 100 runs')
+      await next.click()
+      await expect(pages).toContainText('Showing 61–80 of 100 runs')
+      await expect(bar).toHaveCount(0)
+      await next.click()
+      await expect(bar).toBeVisible()
+      expect(requests).toHaveLength(2)
+    } finally {
+      nextRefill.resolve()
+    }
+
+    await expect(pages).toContainText('Showing 81–100 of 100 runs')
+    await page.clock.fastForward(60_000)
+    await expect(bar).toHaveCount(0)
+    try {
+      await pages.getByRole('button', { name: 'Previous page' }).click()
+      await expect(pages).toContainText('Showing 61–80 of 100 runs')
+      await expect.poll(() => requests.length).toBe(3)
+      expect(requests[2].start).toBe(1)
+      expect(requests[2].params.includeAdjacent).toBeUndefined()
+      await expect(bar).toHaveCount(0)
+    } finally {
+      previousRefill.resolve()
+    }
+  })
+
+  test('continues from run 300 to run 301 with the same total', async ({ page }) => {
+    const rows = Array.from({ length: 301 }, (_, index) => ({
+      ...summaryRows[0], suite: 'release_gate', invocationId: `boundary-run-${index + 1}`,
+      timestamp: new Date(Date.UTC(2026, 10, 19, 12, 0, -index)).toISOString()
+    }))
+    const tools = await mockRecentData(page, rows)
+    let cursor = ''
+    for (let pageNumber = 1; pageNumber < 15; pageNumber++) {
+      const request = tools.parseRecentRuns({ pageSize: '20', cursor })
+      cursor = tools.pageRecentRuns(rows, request, 'https://redhat.atlassian.net').nextCursor
+    }
+    await page.goto(`/#/workflow-validation/recent-runs?recentSuites=%5B%5D&recentCursor=${cursor}`)
+    const pages = page.getByRole('navigation', { name: 'Recent run pages' })
+    await expect(pages).toContainText('Showing 281–300 of 301 runs')
+    await pages.getByRole('button', { name: 'Next page' }).click()
+    await expect(pages).toContainText('Showing 301–301 of 301 runs')
+    await expect(page.getByRole('row', { name: 'Open run boundary-run-301', exact: true })).toBeVisible()
+    await expect(pages.getByRole('button', { name: 'Next page' })).toBeDisabled()
+  })
+
+  test('rebuilds the page window when a background result has a different run order', async ({ page }) => {
+    const rows = Array.from({ length: 100 }, (_, index) => ({ ...summaryRows[0], suite: 'release_gate',
+      invocationId: `reordered-run-${index + 1}`, timestamp: new Date(Date.UTC(2026, 10, 19, 12, 0, -index)).toISOString() }))
+    const tools = require('../../server/recent-runs')(await import('../../lib/versions.js'))
+    const edgeRequests = []
+    await page.route('**/api/modules/workflow-validation/test-suites?**', route => {
+      const params = Object.fromEntries(new URL(route.request().url()).searchParams)
+      const data = tools.pageRecentRuns(rows, tools.parseRecentRuns(params), 'https://redhat.atlassian.net')
+      if (data.start === 81) edgeRequests.push(params.includeAdjacent === 'true')
+      return route.fulfill({ json: data })
+    })
+    const pages = page.getByRole('navigation', { name: 'Recent run pages' })
+    const next = pages.getByRole('button', { name: 'Next page' })
+    const previous = pages.getByRole('button', { name: 'Previous page' })
+    await page.goto('/#/workflow-validation/recent-runs?recentSuites=%5B%5D')
+    await expect(pages).toContainText('Showing 1–20 of 100 runs')
+
+    const recent = rows[24].timestamp
+    rows[24].timestamp = rows[84].timestamp
+    rows[84].timestamp = recent
+    for (const start of [21, 41, 61, 81]) {
+      await next.click()
+      await expect(pages).toContainText(`Showing ${start}–${start + 19} of 100 runs`)
+    }
+    expect(edgeRequests).toEqual([false, true])
+    await expect(page.getByRole('row', { name: 'Open run reordered-run-25', exact: true })).toBeVisible()
+    for (const start of [61, 41, 21]) {
+      await previous.click()
+      await expect(pages).toContainText(`Showing ${start}–${start + 19} of 100 runs`)
+    }
+    await expect(page.getByRole('row', { name: 'Open run reordered-run-85', exact: true })).toBeVisible()
+    await expect(page.getByRole('row', { name: 'Open run reordered-run-25', exact: true })).toHaveCount(0)
   })
 
   test('filters outside the initial 20, restores selections on reload, and clears back to page one', async ({ page }) => {
@@ -1253,7 +1397,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
       workflowsMissing: ['workflow-a', 'workflow-b'].map(workflowId => ({ workflowId })),
       workflows: 0, tasks: 0, passed: 0, failed: 0, skipped: 0,
       workflowOutcomes: { passed: 0, failed: 0, skipped: 0, errors: 0, unknown: 0 },
-      bugs: 0, _bugKeys: [], bugTickets: { status: 'empty' } }
+      bugs: null, _bugKeys: [], _bugKeysIncomplete: true, bugTickets: { status: 'unavailable' } }
     await mockRecentData(page, [run])
     await page.route(`**/api/modules/workflow-validation/test-suites/${suite}/${invocationId}`, route => route.fulfill({ json: { ...run, tests: [] } }))
     await page.route('**/api/modules/workflow-validation/charts?**', route => route.fulfill({ json: { tests: [] } }))
@@ -1263,13 +1407,14 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(coverage.getByTestId('summary-workflow-missing').locator('dd')).toHaveText('2')
     const row = page.getByRole('row', { name: `Open run ${invocationId}`, exact: true })
     await expect(row).toContainText('No execution recorded')
+    await expect(row).toContainText('Issues unavailable')
     await row.press('Enter')
     await expect(coverage).toContainText('0 of 2 planned workflows recorded')
     await expect(page.getByText('No results were recorded for this run.', { exact: true })).toBeVisible()
     await expect(page.getByRole('list', { name: 'Workflows with no result recorded' }).getByRole('listitem')).toHaveCount(2)
     await page.getByRole('link', { name: 'Recent Runs', exact: true }).click()
     await expect(page.getByRole('searchbox', { name: 'Run ID', exact: true })).toHaveValue(invocationId)
-    await expect(row).toBeVisible()
+    await expect(row).toContainText('Issues unavailable')
   })
 
   test('Refresh bypasses the metadata cache and retains the current page', async ({ page }) => {
@@ -1899,7 +2044,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     const pending = page.waitForRequest(request => request.url().includes(requestPath + 'test-suites?suite=smoke'))
     await page.goto('/#/workflow-validation/activity?jiraScope=suite')
     await pending
-    await expect(page.getByRole('status')).toContainText('Loading Jira filters')
+    await expect(page.getByRole('status').filter({ hasText: 'Loading Jira filters' })).toBeVisible()
     const suite = page.getByRole('combobox', { name: 'Test Suite', exact: true })
     const run = page.getByRole('combobox', { name: 'Test Run', exact: true })
     await suite.selectOption('release_gate')

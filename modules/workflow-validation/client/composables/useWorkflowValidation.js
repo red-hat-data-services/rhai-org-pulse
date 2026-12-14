@@ -1,6 +1,7 @@
 import { reactive } from 'vue'
 import { apiRequest } from '@shared/client/services/api'
 import { isVisibleJiraIssue } from '../utils/product-bugs'
+import { useTrackedWorkflowLoad } from './useWorkflowLoadProgress'
 
 const BASE = '/modules/workflow-validation'
 const EMPTY_FILTER_OPTIONS = { versions: [], providers: [], models: [], workflows: [], testSuites: [] }
@@ -249,26 +250,30 @@ export function runOutcomeCounts(run = {}) {
 export const RECENT_RUNS_PAGE_SIZE = 20
 
 export function useWorkflowValidation() {
+  const track = useTrackedWorkflowLoad()
+  const request = (operation, path, ...options) => track(operation, () => apiRequest(`${BASE}/${path}`, ...options), options[0]?.signal)
+  const withFilters = (path, keys, extra) => track(path, () => filteredRequest(path, keys, extra))
+  const getFilters = (options) => track('filters', () => initializeVersionFilter(options))
   const getRecentRuns = (params = {}, options = {}) => apiRequest(`${BASE}/test-suites${buildQuery({ pageSize: RECENT_RUNS_PAGE_SIZE, includeBugs: false, includeBugTickets: true, includeSummary: true, ...params }, {})}`, options)
   const getCiStatuses = (runs, refresh, signal) => apiRequest(`${BASE}/ci-status`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ runs, refresh }), signal
   })
-  const getOverview = (extra = {}) => filteredRequest('overview', ['version', 'dateFrom', 'dateTo', 'testSuite', 'invocationId'], extra)
-  const getCharts = (extra = {}) => filteredRequest('charts', ['version', 'dateFrom', 'dateTo', 'testSuite', 'invocationId'], extra)
-  const getRuns = (cursor = '', size = 25, sorting = {}) => filteredRequest('runs', ['version', 'verdict', 'workflow', 'q', 'testSuite', 'invocationId', 'dateFrom', 'dateTo'], { cursor, size, ...sorting })
-  const getRun = (executionId) => apiRequest(`${BASE}/runs/${encodeURIComponent(executionId)}`)
-  const getBugs = (params, options) => apiRequest(`${BASE}/bugs${buildQuery(params, {})}`, options)
-  const getOpenPriorityBugs = (params, options) => apiRequest(`${BASE}/bugs/open-priority${buildQuery(params, {})}`, options)
-  const getWorkflows = (extra = {}) => filteredRequest('workflows', ['version', 'q', 'testSuite', 'dateFrom', 'dateTo'], extra)
-  const getWorkflowHistory = (workflow) => filteredRequest('workflow-history', ['version', 'dateFrom', 'dateTo'], { workflow })
-  const getCompareRuns = (testSuite = '') => apiRequest(`${BASE}/compare-runs${buildQuery({ testSuite }, {})}`)
-  const getRunCompare = (baselineInvocation, targetInvocation, testSuite) => apiRequest(`${BASE}/run-compare${buildQuery({ baselineInvocation, targetInvocation, testSuite }, {})}`)
-  const getTestSuites = (params = {}) => apiRequest(`${BASE}/test-suites${buildQuery(params, {})}`)
-  const getTestSuite = (suite, invocationId) => apiRequest(`${BASE}/test-suites/${encodeURIComponent(suite)}/${encodeURIComponent(invocationId)}`)
+  const getOverview = (extra = {}) => withFilters('overview', ['version', 'dateFrom', 'dateTo', 'testSuite', 'invocationId'], extra)
+  const getCharts = (extra = {}) => withFilters('charts', ['version', 'dateFrom', 'dateTo', 'testSuite', 'invocationId'], extra)
+  const getRuns = (cursor = '', size = 25, sorting = {}) => withFilters('runs', ['version', 'verdict', 'workflow', 'q', 'testSuite', 'invocationId', 'dateFrom', 'dateTo'], { cursor, size, ...sorting })
+  const getRun = (executionId) => request('run-detail', `runs/${encodeURIComponent(executionId)}`)
+  const getBugs = (params, options) => request('bugs', `bugs${buildQuery(params, {})}`, options)
+  const getOpenPriorityBugs = (params, options) => request('open-priority-bugs', `bugs/open-priority${buildQuery(params, {})}`, options)
+  const getWorkflows = (extra = {}) => withFilters('workflows', ['version', 'q', 'testSuite', 'dateFrom', 'dateTo'], extra)
+  const getWorkflowHistory = (workflow) => withFilters('workflow-history', ['version', 'dateFrom', 'dateTo'], { workflow })
+  const getCompareRuns = (testSuite = '') => request('compare-runs', `compare-runs${buildQuery({ testSuite }, {})}`)
+  const getRunCompare = (baselineInvocation, targetInvocation, testSuite) => request('run-compare', `run-compare${buildQuery({ baselineInvocation, targetInvocation, testSuite }, {})}`)
+  const getTestSuites = (params = {}) => request('test-suites', `test-suites${buildQuery(params, {})}`)
+  const getTestSuite = (suite, invocationId) => request('test-suite', `test-suites/${encodeURIComponent(suite)}/${encodeURIComponent(invocationId)}`)
 
   return {
     getRecentRuns, getCiStatuses,
-    getFilters: initializeVersionFilter, getOverview, getCharts, getRuns, getRun, getBugs, getOpenPriorityBugs,
+    getFilters, getOverview, getCharts, getRuns, getRun, getBugs, getOpenPriorityBugs,
     getWorkflows, getWorkflowHistory,
     getCompareRuns, getRunCompare, getTestSuites, getTestSuite
   }

@@ -31,9 +31,12 @@ async function readCiJobReferences(runs, search, isClosed) {
 }
 
 /** Mark recorded groups and include announced suite runs that have no execution group. */
-async function markSuiteRuns(rows, search, isClosed = () => false) {
+async function markSuiteRuns(rows, search, isClosed = () => false, onUnavailable = () => {}) {
   const announced = await readAnnouncedRuns(search, isClosed);
-  if (!announced) return rows;
+  if (!announced) {
+    onUnavailable();
+    return rows;
+  }
   const recorded = rows.map(row => {
     const key = runKey(row.suite, row.invocationId);
     const doc = announced.get(key);
@@ -50,7 +53,7 @@ async function markSuiteRuns(rows, search, isClosed = () => false) {
 }
 
 /** Read the suite name and the distinct expected workflows of the given runs. Unreadable runs are omitted. */
-async function readExpectedWorkflows(runs, search, isClosed) {
+async function readExpectedWorkflows(runs, search, isClosed, onUnavailable) {
   const expected = new Map();
   let docs;
   try {
@@ -58,7 +61,10 @@ async function readExpectedWorkflows(runs, search, isClosed) {
       query: runPairs(runs), sort: [{ announced_at: 'asc' }, { suite_run_id: 'asc' }],
       _source: ['suite', 'telemetry_suite', 'invocation_id', 'expected_workflows', 'announced_at', ...ciFields]
     }, isClosed);
-  } catch { return expected; }
+  } catch {
+    onUnavailable();
+    return expected;
+  }
   for (const doc of docs) {
     if (!isText(doc.telemetry_suite) || !isText(doc.invocation_id) || !Array.isArray(doc.expected_workflows)) continue;
     const workflows = new Map();
@@ -75,7 +81,7 @@ async function readExpectedWorkflows(runs, search, isClosed) {
 }
 
 /** Distinct workflow ids per run. A run is omitted unless the result is complete and every execution recorded its id. */
-async function readRanWorkflows(runs, search, isClosed) {
+async function readRanWorkflows(runs, search, isClosed, onUnavailable) {
   const ran = new Map();
   try {
     const response = await search(RUNS_INDEX, {
@@ -88,24 +94,29 @@ async function readRanWorkflows(runs, search, isClosed) {
         aggs: { identified: { value_count: { field: 'workflow_id' } }, workflow_ids: { terms: { field: 'workflow_id', size: 1000 } } }
       } }
     });
-    if (isClosed() || response.timed_out || response._shards?.failed) return ran;
-    for (const bucket of response.aggregations?.suite_runs?.buckets || []) {
+    if (isClosed()) return ran;
+    const buckets = response.aggregations?.suite_runs?.buckets;
+    if (response.timed_out || response._shards?.failed || !Array.isArray(buckets)) {
+      onUnavailable();
+      return ran;
+    }
+    for (const bucket of buckets) {
       const ids = bucket.workflow_ids;
       if (bucket.identified?.value === bucket.doc_count && Array.isArray(ids?.buckets) && !ids.sum_other_doc_count) {
         ran.set(runKey(bucket.key.suite, bucket.key.invocation), new Set(ids.buckets.map(item => item.key)));
       }
     }
-  } catch { /* A failed lookup leaves these runs without a ran count. */ }
+  } catch { onUnavailable(); }
   return ran;
 }
 
 /** Add expected versus ran to a batch of at most 200 rows. Other rows are returned as they are. */
-async function addCoverage(rows, search, isClosed = () => false) {
+async function addCoverage(rows, search, isClosed = () => false, onUnavailable = () => {}) {
   const suiteRuns = rows.filter(row => row.suiteRun === true);
   if (!suiteRuns.length) return rows;
-  const expected = await readExpectedWorkflows(suiteRuns, search, isClosed);
+  const expected = await readExpectedWorkflows(suiteRuns, search, isClosed, onUnavailable);
   const known = suiteRuns.filter(row => row.hasExecutions !== false && expected.has(runKey(row.suite, row.invocationId)));
-  const ran = known.length && !isClosed() ? await readRanWorkflows(known, search, isClosed) : new Map();
+  const ran = known.length && !isClosed() ? await readRanWorkflows(known, search, isClosed, onUnavailable) : new Map();
   return rows.map(row => {
     if (row.suiteRun !== true) return row;
     const key = runKey(row.suite, row.invocationId), announcement = expected.get(key);
