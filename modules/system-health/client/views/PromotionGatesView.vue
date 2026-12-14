@@ -204,13 +204,13 @@ function attemptFromSummary(run, pr, prs) {
 
 /** One row/column per leader PR, ordered oldest attempt to newest. */
 const attemptRuns = computed(() =>
-  displayRuns.value.flatMap((run) =>
-    promotionAttemptPrs(run).map((pr) => {
-      const prs = promotionAttemptPrs(run)
+  displayRuns.value.flatMap((run) => {
+    const prs = promotionAttemptPrs(run)
+    return prs.map((pr) => {
       const job = attemptJobs.value[pr]
       return job ? attemptFromJob(run, pr, job) : attemptFromSummary(run, pr, prs)
     })
-  )
+  })
 )
 
 function attemptOutcomeLabel(run) {
@@ -909,27 +909,27 @@ onMounted(loadLatest)
                   <template v-else>
                     <tr>
                       <th rowspan="2" class="sticky left-0 bg-white px-2 py-1 text-left font-medium text-gray-500 dark:bg-gray-800 dark:text-gray-400">Repository</th>
-                    <th
-                      v-for="group in heatmapDateGroups"
-                      :key="group.key"
-                      :colspan="group.count"
-                      class="border-b border-gray-100 px-1 py-1 text-center text-[10px] font-medium text-gray-500 dark:border-gray-700 dark:text-gray-400"
-                    >{{ group.label }}</th>
-                    <th rowspan="2" class="px-2 py-1 text-right font-medium text-gray-500 dark:text-gray-400">Failed</th>
-                  </tr>
+                      <th
+                        v-for="group in heatmapDateGroups"
+                        :key="group.key"
+                        :colspan="group.count"
+                        class="border-b border-gray-100 px-1 py-1 text-center text-[10px] font-medium text-gray-500 dark:border-gray-700 dark:text-gray-400"
+                      >{{ group.label }}</th>
+                      <th rowspan="2" class="px-2 py-1 text-right font-medium text-gray-500 dark:text-gray-400">Failed</th>
+                    </tr>
                     <tr>
                       <th
                         v-for="run in attemptRuns"
                         :key="run.pr_number"
                         class="px-1 py-1 text-center font-medium text-gray-400 dark:text-gray-500"
-                    ><button
-                      type="button"
-                      class="rounded px-1 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-700/60 dark:hover:text-gray-200"
-                      :title="`Leader PR #${run.pr_number} (${shortDate(run.date)}) — ${attemptOutcomeLabel(run)}`"
-                      :aria-label="`Open attempt for leader PR #${run.pr_number} — ${attemptOutcomeLabel(run)}`"
-                      @click="openAttempt(run.pr_number)"
-                    ><span class="block">#{{ run.pr_number }}</span><span :class="attemptSymbolClass(run)">{{ attemptSymbol(run) }}</span></button></th>
-                  </tr>
+                      ><button
+                        type="button"
+                        class="rounded px-1 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-700/60 dark:hover:text-gray-200"
+                        :title="`Leader PR #${run.pr_number} (${shortDate(run.date)}) — ${attemptOutcomeLabel(run)}`"
+                        :aria-label="`Open attempt for leader PR #${run.pr_number} — ${attemptOutcomeLabel(run)}`"
+                        @click="openAttempt(run.pr_number)"
+                      ><span class="block">#{{ run.pr_number }}</span><span :class="attemptSymbolClass(run)">{{ attemptSymbol(run) }}</span></button></th>
+                    </tr>
                   </template>
                 </thead>
                 <tbody>
