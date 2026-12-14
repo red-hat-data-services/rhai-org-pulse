@@ -53,7 +53,10 @@
               >
                 <td class="px-5 py-3"><StatusBadge :value="displayedTestOutcome(r)" /></td>
                 <td class="px-4 py-3">
-                  <div class="font-medium text-gray-800 dark:text-gray-200">{{ r.workflow_label || r.workflow || 'Unknown test' }}</div>
+                  <div class="flex items-center gap-1 font-medium text-gray-800 dark:text-gray-200">
+                    <span>{{ r.workflow_label || r.workflow || 'Unknown test' }}</span>
+                    <WorkflowSummary v-if="r.workflowCatalog?.summary" :summary="r.workflowCatalog.summary" />
+                  </div>
                   <div v-if="r.telemetry_origin" class="mt-0.5 text-xs text-gray-400 dark:text-gray-500">Origin: {{ r.telemetry_origin }}</div>
                 </td>
                 <td class="px-4 py-3 font-mono text-xs text-gray-600 dark:text-gray-300">{{ r.rhoai_version }}</td>
@@ -94,6 +97,7 @@ import { inject, onMounted, ref } from 'vue'
 import { ServerCrash as ServerCrashIcon, X as XIcon } from 'lucide-vue-next'
 import FilterBar from '../components/FilterBar.vue'
 import StatusBadge from '../components/StatusBadge.vue'
+import WorkflowSummary from '../components/WorkflowSummary.vue'
 import ProductBugStatus from '../components/ProductBugStatus.vue'
 import { useCostVisibility } from '../composables/useCostVisibility'
 import {

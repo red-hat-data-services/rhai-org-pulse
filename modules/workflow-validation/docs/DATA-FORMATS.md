@@ -172,3 +172,11 @@ the same fields. See the synthetic
 An announcement document has `telemetry_suite`, `invocation_id`, `suite`, and
 `expected_workflows` (a list of `{ workflow_id, title }`). The service reads
 only these fields.
+
+## Workflow catalog text
+
+The dashboard test rows and execution detail may include
+`workflowCatalog: { summary, description }`. Org Pulse uses the stored
+`workflow_id` to find the catalog entry. An execution without an ID can use
+an exact, unique `workflow` name. History includes catalog text when the
+matched executions identify the same entry.

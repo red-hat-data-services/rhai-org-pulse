@@ -16,7 +16,7 @@
           <h2 class="text-2xl font-bold text-gray-900 dark:text-gray-100">{{ workflowLabel || workflow }}</h2>
           <button class="text-sm font-medium text-blue-600 hover:underline dark:text-blue-400" @click="openCompare">Compare this test across runs →</button>
         </div>
-        <p class="text-sm text-gray-500 dark:text-gray-400 mt-0.5">Execution history and defect trends for this test</p>
+        <p class="mt-2 max-w-3xl text-sm text-gray-600 dark:text-gray-300">{{ description }}</p>
       </div>
 
       <!-- Summary -->
@@ -121,6 +121,7 @@ const { getWorkflowHistory } = useWorkflowValidation()
 
 const workflow = ref('')
 const workflowLabel = ref('')
+const description = ref('Description unavailable')
 const runs = ref([])
 const bugs = ref([])
 const summary = ref({ runs: 0, passed: 0, failed: 0, errors: 0, passRate: null, latestVerdict: null })
@@ -218,6 +219,7 @@ async function load() {
     bugs.value = data.bugs
     summary.value = data.summary
     workflowLabel.value = data.workflowLabel || wf
+    description.value = data.workflowCatalog?.description || 'Description unavailable'
     syncQueryParams(nav, { workflow: workflow.value, ...filterQueryValues(FILTER_KEYS) })
   } catch (err) {
     error.value = err.data?.error || err.message || 'Failed to load test history'

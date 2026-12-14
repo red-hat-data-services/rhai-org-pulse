@@ -137,9 +137,9 @@ module.exports = function registerRoutes(router, context) {
 
   // --- Helper to get baseUrl for proxy ---
 
-  async function upstream(upstreamPath, req, res) {
+  async function upstream(upstreamPath, req, res, retries) {
     const { baseUrl } = await getConfig(readFromStorage);
-    return proxyGet(baseUrl, upstreamPath, req.query, res);
+    return proxyGet(baseUrl, upstreamPath, req.query, res, retries);
   }
 
   // --- Proxy routes (AIPCC Dashboard API) ---
@@ -599,7 +599,9 @@ module.exports = function registerRoutes(router, context) {
    *         description: AIPCC Dashboard API not configured
    */
   router.get('/search', async function(req, res) {
-    await upstream('/search', req, res);
+    // Search against a struggling upstream must not fan out into retries of a
+    // multi-second request — a single attempt, same policy as timeouts.
+    await upstream('/search', req, res, 0);
   });
 
   /**

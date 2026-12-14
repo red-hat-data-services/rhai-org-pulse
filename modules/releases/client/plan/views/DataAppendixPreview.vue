@@ -159,7 +159,7 @@ function statusClass(over) {
     <strong>About TYPE column:</strong> TYPE (DP/TP/GA) is read from the Jira "Release Type" field. If unset, falls back to title prefix — matches both bracket format (<code>[TP]</code> / <code>[DP]</code>) and plain-text prefixes (<code>Tech Preview -</code> / <code>Dev Preview -</code>).
   </div>
 
-  <div class="ap-sec">Component Capacity</div>
+  <div class="ap-sec">Component Throughput</div>
   <div class="tbl-wrap" style="margin-bottom:18px"><table>
     <thead><tr><th>Component</th><th>EA1 Cap</th><th>EA2 Cap</th><th>GA Cap</th><th>EA1 Used</th><th>EA2 Used</th><th>GA Used</th><th>Status</th></tr></thead>
     <tbody>
@@ -174,7 +174,7 @@ function statusClass(over) {
     </tbody>
   </table></div>
 
-  <div class="ap-sec">Team — Features In-Plan vs p75 Capacity (advisory · from release-capacity-dataset)</div>
+  <div class="ap-sec">Team — Features In-Plan vs p75 Throughput (advisory · from release-capacity-dataset)</div>
   <div class="tbl-wrap" style="margin-bottom:18px"><table>
     <thead><tr><th>Team</th><th>EA1</th><th>EA2</th><th>GA</th><th>Total In-Plan</th><th>Note</th></tr></thead>
     <tbody>

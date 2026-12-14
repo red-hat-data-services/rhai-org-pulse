@@ -1,6 +1,6 @@
 const yaml = require('js-yaml');
 const { createJiraClient } = require('../../../shared/server/jira');
-const { gitlabFor } = require('./release-epic');
+const { githubFor } = require('./release-epic');
 
 // Keep these queries aligned with readiness-detector/constants.py.
 const SCAN_JQL = 'project in (AIPCC, RHAI) AND issuetype = Epic AND labels = release-automation AND status != Closed';
@@ -296,15 +296,15 @@ function jiraKeysIn(text) {
   return new Set([...String(text || '').matchAll(JIRA_KEY_PATTERN)].map(match => match[0]));
 }
 
-function matchMergeRequests(keys, mergeRequests) {
+function matchPullRequests(keys, pullRequests) {
   const wanted = new Set(keys);
-  const byIid = new Map();
-  for (const mr of mergeRequests || []) {
-    const referenced = [...jiraKeysIn(mr.title), ...jiraKeysIn(mr.source_branch)];
+  const byNumber = new Map();
+  for (const pr of pullRequests || []) {
+    const referenced = [...jiraKeysIn(pr.title), ...jiraKeysIn(pr.source_branch)];
     if (!referenced.some(key => wanted.has(key))) continue;
-    if (!byIid.has(mr.iid)) byIid.set(mr.iid, mr);
+    if (!byNumber.has(pr.number)) byNumber.set(pr.number, pr);
   }
-  return [...byIid.values()].sort((left, right) =>
+  return [...byNumber.values()].sort((left, right) =>
     String(right.created_at || '').localeCompare(String(left.created_at || '')));
 }
 
@@ -338,19 +338,19 @@ function titleMentionsRelease(text, { product, version }) {
   return versionIn(text, version);
 }
 
-// Older flows keyed their MRs to the epic instead of the readiness card, so
-// key matching leaves them invisible. Attribute such MRs to the card whose
-// PipelineRun was executing when the MR was filed: the title must mention the
+// Older flows keyed their PRs to the epic instead of the readiness card, so
+// key matching leaves them invisible. Attribute such PRs to the card whose
+// PipelineRun was executing when the PR was filed: the title must mention the
 // epic's product, version, and "release", and the creation time must fall in
 // the card's run window.
-function attributeMergeRequests(epic, cards, pipelineRunRefs, mergeRequests, claimedIids) {
+function attributePullRequests(epic, cards, pipelineRunRefs, pullRequests, claimedNumbers) {
   const claims = new Map();
-  const candidates = [...(mergeRequests || [])]
-    .filter(mr => !claimedIids.has(mr.iid))
+  const candidates = [...(pullRequests || [])]
+    .filter(pr => !claimedNumbers.has(pr.number))
     .sort((left, right) => String(left.created_at || '').localeCompare(String(right.created_at || '')));
-  for (const mr of candidates) {
-    if (!titleMentionsRelease(mr.title, epic.details)) continue;
-    const created = parseTimestamp(mr.created_at);
+  for (const pr of candidates) {
+    if (!titleMentionsRelease(pr.title, epic.details)) continue;
+    const created = parseTimestamp(pr.created_at);
     if (Number.isNaN(created)) continue;
     let best = null;
     for (const card of cards) {
@@ -360,7 +360,7 @@ function attributeMergeRequests(epic, cards, pipelineRunRefs, mergeRequests, cla
       if (created > triggered + FALLBACK_WINDOW_AFTER_MS) continue;
       if (!best || triggered > best.triggered) best = { card, triggered };
     }
-    if (best) claims.set(mr.iid, best.card.key);
+    if (best) claims.set(pr.number, best.card.key);
   }
   return claims;
 }
@@ -369,80 +369,80 @@ function isVersionBumpCard(child) {
   return /bump/i.test(child.summary || '');
 }
 
-function matchVersionBumpMergeRequests(epic, card, mergeRequests, claimedIids) {
+function matchVersionBumpPullRequests(epic, card, pullRequests, claimedNumbers) {
   const versions = String(card.summary || '').match(/\d+\.\d+(?:\.\d+)?/g) || [];
   if (!versions.length || !epic.details.product) return [];
   const matches = [];
-  for (const mr of mergeRequests || []) {
-    if (claimedIids.has(mr.iid)) continue;
-    if (!/bump/i.test(mr.title)) continue;
-    if (!sameProduct(mr.title, epic.details.product)) continue;
-    if (!versions.some(version => versionIn(mr.title, version) || versionIn(mr.source_branch, version))) continue;
-    matches.push(mr);
+  for (const pr of pullRequests || []) {
+    if (claimedNumbers.has(pr.number)) continue;
+    if (!/bump/i.test(pr.title)) continue;
+    if (!sameProduct(pr.title, epic.details.product)) continue;
+    if (!versions.some(version => versionIn(pr.title, version) || versionIn(pr.source_branch, version))) continue;
+    matches.push(pr);
   }
   return matches.sort((left, right) =>
     String(right.created_at || '').localeCompare(String(left.created_at || '')));
 }
 
-function buildReleaseLinks(epics, { jira, gitlab } = {}) {
+function buildReleaseLinks(epics, { jira, github } = {}) {
   return (async () => {
-    let mergeRequests = [];
-    if (gitlab) {
+    let pullRequests = [];
+    if (github) {
       try {
-        mergeRequests = await gitlab.listMergeRequests();
+        pullRequests = await github.listPullRequests();
       } catch (err) {
-        console.error('[release-status] Failed to fetch PMC merge requests:', err.message);
+        console.error('[release-status] Failed to fetch PMC pull requests:', err.message);
       }
     }
 
     const childKeys = epics.flatMap(epic => epic.children.map(child => child.key));
     const pipelineRunRefs = await fetchPipelineRunRefs(jira, childKeys);
 
-    const claimedIids = new Set();
+    const claimedNumbers = new Set();
     const links = {};
     for (const epic of epics) {
-      const cardMrs = new Map();
+      const cardPrs = new Map();
       for (const child of epic.children) {
-        const keyMrs = matchMergeRequests([child.key], mergeRequests);
-        cardMrs.set(child.key, keyMrs);
-        for (const mr of keyMrs) claimedIids.add(mr.iid);
+        const keyPrs = matchPullRequests([child.key], pullRequests);
+        cardPrs.set(child.key, keyPrs);
+        for (const pr of keyPrs) claimedNumbers.add(pr.number);
       }
 
       const fallbackCards = epic.children.filter(child =>
-        cardMrs.get(child.key).length === 0 && pipelineRunRefs.get(child.key)?.triggered_at);
-      const claims = attributeMergeRequests(epic, fallbackCards, pipelineRunRefs, mergeRequests, claimedIids);
-      for (const [iid, cardKey] of claims) {
-        const mr = mergeRequests.find(item => item.iid === iid);
-        cardMrs.set(cardKey, [...cardMrs.get(cardKey), mr]);
+        cardPrs.get(child.key).length === 0 && pipelineRunRefs.get(child.key)?.triggered_at);
+      const claims = attributePullRequests(epic, fallbackCards, pipelineRunRefs, pullRequests, claimedNumbers);
+      for (const [number, cardKey] of claims) {
+        const pr = pullRequests.find(item => item.number === number);
+        cardPrs.set(cardKey, [...cardPrs.get(cardKey), pr]);
       }
 
       for (const child of epic.children) {
-        if (cardMrs.get(child.key).length > 0 || !isVersionBumpCard(child)) continue;
-        const bumpMrs = matchVersionBumpMergeRequests(epic, child, mergeRequests, claimedIids);
-        if (bumpMrs.length) {
-          cardMrs.set(child.key, bumpMrs);
-          for (const mr of bumpMrs) claimedIids.add(mr.iid);
+        if (cardPrs.get(child.key).length > 0 || !isVersionBumpCard(child)) continue;
+        const bumpPrs = matchVersionBumpPullRequests(epic, child, pullRequests, claimedNumbers);
+        if (bumpPrs.length) {
+          cardPrs.set(child.key, bumpPrs);
+          for (const pr of bumpPrs) claimedNumbers.add(pr.number);
         }
       }
 
       const epicLinks = {
-        merge_requests: matchMergeRequests(
+        pull_requests: matchPullRequests(
           [epic.key, ...epic.children.map(child => child.key)],
-          mergeRequests
+          pullRequests
         ),
         pipeline_runs: [],
       };
       for (const child of epic.children) {
         const ref = pipelineRunRefs.get(child.key) || null;
         links[child.key] = {
-          merge_requests: cardMrs.get(child.key),
+          pull_requests: cardPrs.get(child.key),
           pipeline_run: ref,
         };
         if (ref) epicLinks.pipeline_runs.push(ref);
       }
-      epicLinks.merge_requests = [...new Map(
-        [...epicLinks.merge_requests, ...epic.children.flatMap(child => cardMrs.get(child.key))]
-          .map(mr => [mr.iid, mr])
+      epicLinks.pull_requests = [...new Map(
+        [...epicLinks.pull_requests, ...epic.children.flatMap(child => cardPrs.get(child.key))]
+          .map(pr => [pr.number, pr])
       ).values()].sort((left, right) =>
         String(right.created_at || '').localeCompare(String(left.created_at || '')));
       epicLinks.pipeline_runs.sort((left, right) =>
@@ -488,9 +488,9 @@ module.exports = function registerReleaseStatusRoutes(router, context) {
     return jira;
   }
 
-  function optionalGitlab() {
+  function optionalGithub() {
     try {
-      return gitlabFor(context);
+      return githubFor(context);
     } catch {
       return null;
     }
@@ -523,11 +523,11 @@ module.exports = function registerReleaseStatusRoutes(router, context) {
    * /api/modules/product-builds/release-status/links:
    *   get:
    *     tags: [Product Builds]
-   *     summary: Get PipelineRun and merge request links for the ongoing release epics
-   *     description: Returns a map keyed by Jira issue key. Each readiness card carries the PipelineRun that triggered it (from the readiness-detector comment, with an OpenShift console link and a Sumo Logic log link when its index is known) and the matching PMC merge requests; each epic carries the aggregated links. Served from a stale-while-revalidate cache.
+   *     summary: Get PipelineRun and pull request links for the ongoing release epics
+   *     description: Returns a map keyed by Jira issue key. Each readiness card carries the PipelineRun that triggered it (from the readiness-detector comment, with an OpenShift console link and a Sumo Logic log link when its index is known) and the matching PMC pull requests; each epic carries the aggregated links. Served from a stale-while-revalidate cache.
    *     responses:
    *       200:
-   *         description: Map of issue key to PipelineRun and merge request links
+   *         description: Map of issue key to PipelineRun and pull request links
    *       500:
    *         description: Failed to fetch release links
    */
@@ -536,7 +536,7 @@ module.exports = function registerReleaseStatusRoutes(router, context) {
       const links = await releaseLinksPayloadCache(async () => {
         const status = await releaseStatusPayloadCache(() => buildReleaseStatus(getJira()));
         const epics = status.groups.flatMap(group => group.epics);
-        return buildReleaseLinks(epics, { jira: getJira(), gitlab: optionalGitlab() });
+        return buildReleaseLinks(epics, { jira: getJira(), github: optionalGithub() });
       });
       res.json({ links });
     } catch (err) {
@@ -566,11 +566,11 @@ module.exports._testExports = {
   sumoLogsUrl,
   fetchPipelineRunRef,
   jiraKeysIn,
-  matchMergeRequests,
-  attributeMergeRequests,
+  matchPullRequests,
+  attributePullRequests,
   titleMentionsRelease,
   isVersionBumpCard,
-  matchVersionBumpMergeRequests,
+  matchVersionBumpPullRequests,
   buildReleaseLinks,
   buildReleaseStatus,
   createPayloadCache,

@@ -1,11 +1,12 @@
 /** Read-only OpenSearch client for workflow-validation telemetry. */
 
-const { ProxyAgent } = require('undici');
+const { fetch: undiciFetch, ProxyAgent } = require('undici');
 const { DEFAULT_URL, validateHttpUrl } = require('./config');
 const DEFAULT_TIMEOUT_MS = 15_000;
 const RUNS_INDEX = 'workflow-executions';
 const TASKS_INDEX = 'workflow-task-executions';
 const BUGS_INDEX = 'workflow-root-causes';
+const CATALOG_INDEX = 'workflow-catalog';
 const IMAGES_INDEX = 'workflow-execution-images';
 const SUITE_RUNS_INDEX = 'workflow-suite-runs';
 
@@ -40,7 +41,7 @@ function getOpenSearchConfig(secrets = {}, env = process.env, settings = {}) {
   return { url, httpProxy, httpsProxy, username, password, authenticated: !!(username && password), authenticationValid };
 }
 
-function createOpenSearchClient(config = {}, fetchImpl = fetch) {
+function createOpenSearchClient(config = {}, fetchImpl) {
   const url = String(config.url || DEFAULT_URL).replace(/\/+$/, '');
   const username = config.username || '';
   const password = config.password || '';
@@ -49,6 +50,8 @@ function createOpenSearchClient(config = {}, fetchImpl = fetch) {
   // This dispatcher is passed only to this client's requests. Do not set an
   // Undici global dispatcher: proxy settings must not affect other backend I/O.
   const dispatcher = proxyUrl ? new ProxyAgent(proxyUrl) : undefined;
+  // Keep fetch and the proxy dispatcher on the same Undici version.
+  const transport = fetchImpl || (dispatcher ? undiciFetch : fetch);
   if ((username && !password) || (!username && password)) {
     throw new Error('OpenSearch username and password must be configured together');
   }
@@ -64,7 +67,7 @@ function createOpenSearchClient(config = {}, fetchImpl = fetch) {
   async function request(path, options = {}) {
     let response;
     try {
-      response = await fetchImpl(`${url}${path}`, {
+      response = await transport(`${url}${path}`, {
         ...options,
         headers: { ...requestHeaders(), ...(options.headers || {}) },
         ...(dispatcher ? { dispatcher } : {}),
@@ -192,7 +195,7 @@ function taskFilters(q = {}) {
 }
 
 module.exports = {
-  RUNS_INDEX, TASKS_INDEX, BUGS_INDEX, IMAGES_INDEX, SUITE_RUNS_INDEX,
+  RUNS_INDEX, TASKS_INDEX, BUGS_INDEX, CATALOG_INDEX, IMAGES_INDEX, SUITE_RUNS_INDEX,
   getOpenSearchConfig, createOpenSearchClient, readAll,
   runFilters, taskFilters, bugFilters, timestampRange
 };

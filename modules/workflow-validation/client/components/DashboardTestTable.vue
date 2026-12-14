@@ -20,8 +20,11 @@
         >
           <td class="px-5 py-3"><StatusBadge :value="recordedTestOutcome(test)" /></td>
           <td class="px-4 py-3">
-            <button type="button" class="rounded text-left font-medium text-gray-800 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:text-gray-200"
-              @click.stop="$emit('select', test)">{{ test.workflow_label || test.workflow || 'Unknown test' }}</button>
+            <div class="flex items-center gap-1">
+              <button type="button" class="rounded text-left font-medium text-gray-800 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:text-gray-200"
+                @click.stop="$emit('select', test)">{{ test.workflow_label || test.workflow || 'Unknown test' }}</button>
+              <WorkflowSummary v-if="test.workflowCatalog?.summary" :summary="test.workflowCatalog.summary" />
+            </div>
             <div v-if="test.telemetry_origin" class="mt-0.5 text-xs font-normal text-gray-400 dark:text-gray-500">Origin: {{ test.telemetry_origin }}</div>
           </td>
           <td class="px-4 py-3 font-mono text-xs text-gray-600 dark:text-gray-300">{{ test.rhoai_version || '—' }}</td>
@@ -43,6 +46,7 @@
 import { computed, ref } from 'vue'
 import StatusBadge from './StatusBadge.vue'
 import ProductBugStatus from './ProductBugStatus.vue'
+import WorkflowSummary from './WorkflowSummary.vue'
 import { compareTableValues, formatDate, formatUsd, recordedTestOutcome } from '../composables/useWorkflowValidation'
 
 const props = defineProps({

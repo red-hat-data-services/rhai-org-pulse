@@ -12,6 +12,9 @@ configMapGenerator:
   - API_PUBLIC_URL=https://api-team-tracker.apps.int.spoke.prod.us-west-2.aws.paas.redhat.com
   - AUTH_EMAIL_DOMAIN=cluster.local
   - GOOGLE_OAUTH_CALLBACK_URL=https://team-tracker.apps.int.spoke.prod.us-west-2.aws.paas.redhat.com/api/modules/customer-insights/auth/google/callback
+  - ORGPULSE_FEDERATION_JWKS_URL=https://orgpulse-federation-orgpulse-stage.apps.rosa.appsreis01ue1.ai84.p3.openshiftapps.com/federation/.well-known/jwks.json
+  - ORGPULSE_FEDERATION_AUDIENCE=team-tracker
+  - ORGPULSE_FEDERATION_ISSUER=orgpulse
   - WORKFLOW_VALIDATION_OPENSEARCH_URL=https://search-workflow-validation-prod-7ceovjjyz762jeayr44zues3ie.us-east-1.es.amazonaws.com
   name: team-tracker-config
 
@@ -23,6 +26,6 @@ patches:
 
 images:
 - name: quay.io/org-pulse/team-tracker-backend
-  newTag: c3ec00e0e65d637aedf5d111a44cfca41e306838
+  newTag: 55913f1e63933c5a8b3ae9b7f77fca8963c60f1a
 - name: quay.io/org-pulse/team-tracker-frontend
-  newTag: c3ec00e0e65d637aedf5d111a44cfca41e306838
+  newTag: 955b75f2b58e984b4d569f3b795ef48e18726dfe

@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch, inject } from 'vue'
+import { ref, computed, watch, inject, nextTick } from 'vue'
 import { useAIImpact } from '../composables/useAIImpact.js'
 import { useAssessments } from '../composables/useAssessments.js'
 import { useFeatures } from '../composables/useFeatures.js'
@@ -8,6 +8,11 @@ import { PHASES } from '../constants.js'
 import PhaseContent from '../components/PhaseContent.vue'
 import RFEDetailModal from '../components/RFEDetailModal.vue'
 import AIImpactGuide from '../components/AIImpactGuide.vue'
+import {
+  buildRfeReviewUrlPatch,
+  hydrateRfeReviewFromParams,
+  syncRfeReviewUrlParams
+} from '../utils/rfe-review-url-filters.js'
 
 const moduleNav = inject('moduleNav')
 const tracker = inject('usageTracker', null)
@@ -23,6 +28,58 @@ const sortBy = ref('default')
 const passFailFilter = ref('all')
 const priorityFilter = ref('all')
 const statusFilter = ref('all')
+const filterRestoreError = ref('')
+let applyingFiltersFromUrl = false
+
+function applyFiltersFromUrl() {
+  applyingFiltersFromUrl = true
+  const hydrated = hydrateRfeReviewFromParams(moduleNav?.params?.value || {})
+  filterRestoreError.value = hydrated.error || ''
+  timeWindow.value = hydrated.timeWindow
+  filter.value = hydrated.aiInvolvement
+  searchQuery.value = hydrated.search
+  passFailFilter.value = hydrated.passFail
+  priorityFilter.value = hydrated.priority
+  statusFilter.value = hydrated.status
+  sortBy.value = hydrated.sort
+  chartExpanded.value = hydrated.chartsExpanded
+  nextTick(() => {
+    applyingFiltersFromUrl = false
+  })
+}
+
+function syncFiltersToUrl() {
+  if (applyingFiltersFromUrl || !moduleNav?.updateParams) return
+  syncRfeReviewUrlParams(
+    moduleNav,
+    buildRfeReviewUrlPatch({
+      timeWindow: timeWindow.value,
+      aiInvolvement: filter.value,
+      search: searchQuery.value,
+      passFail: passFailFilter.value,
+      priority: priorityFilter.value,
+      status: statusFilter.value,
+      sort: sortBy.value,
+      chartsExpanded: chartExpanded.value
+    })
+  )
+}
+
+applyFiltersFromUrl()
+
+watch(
+  () => moduleNav?.params?.value,
+  () => {
+    if (applyingFiltersFromUrl) return
+    applyFiltersFromUrl()
+  },
+  { deep: true }
+)
+
+watch(
+  [timeWindow, filter, searchQuery, chartExpanded, sortBy, passFailFilter, priorityFilter, statusFilter],
+  syncFiltersToUrl
+)
 
 const { rfeData, loading, error, load } = useAIImpact(timeWindow)
 const { assessments, loadAssessments, loadAssessmentDetail } = useAssessments()
@@ -98,14 +155,13 @@ function handleRetry() {
 
 function handleSelectRFE(rfe) {
   selectedRFE.value = rfe
-  moduleNav.navigateTo('rfe-review', { select: rfe.key })
+  syncRfeReviewUrlParams(moduleNav, { select: rfe.key })
   if (tracker) tracker.trackInteraction('ai-impact', 'rfe-review', 'select', rfe.key)
 }
 
 function handleCloseModal() {
   selectedRFE.value = null
-  const params = fromForYou.value ? { from: 'sotu' } : {}
-  moduleNav.navigateTo('rfe-review', params)
+  syncRfeReviewUrlParams(moduleNav, { select: undefined })
 }
 
 function handleNavigateToFeature(featureKey) {
@@ -144,11 +200,6 @@ watch([() => moduleNav.params.value, rfeData], ([params]) => {
   if (params?.select && rfeData.value?.issues) {
     const rfe = rfeData.value.issues.find(r => r.key === params.select)
     if (rfe && selectedRFE.value?.key !== rfe.key) {
-      filter.value = 'all'
-      searchQuery.value = ''
-      passFailFilter.value = 'all'
-      priorityFilter.value = 'all'
-      statusFilter.value = 'all'
       selectedRFE.value = rfe
       notFoundRFE.value = null
     } else if (!rfe) {
@@ -168,6 +219,13 @@ watch([() => moduleNav.params.value, rfeData], ([params]) => {
         &larr; Back to State of the Union
       </button>
     </div>
+    <p
+      v-if="filterRestoreError"
+      class="mx-4 mt-2 text-sm text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-md px-3 py-2 shrink-0"
+      role="alert"
+    >
+      {{ filterRestoreError }}
+    </p>
     <div class="flex flex-1 overflow-hidden">
     <PhaseContent
       :phase="phase"

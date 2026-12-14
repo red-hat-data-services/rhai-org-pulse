@@ -17,10 +17,11 @@ import { safeExternalUrl } from '../utils/external-url'
 const props = defineProps({ status: { type: Object, default: null } })
 const completed = { label: 'Completed', color: 'bg-emerald-700' }
 const badges = new Map([
-  ['running', { label: 'CI running', color: 'bg-blue-700' }],
+  ['running', { label: 'In progress', color: 'bg-blue-700' }],
   ['success', completed],
-  ['failed', completed],
-  ['canceled', { label: 'CI canceled', color: 'bg-gray-700' }]
+  ['completed', completed],
+  ['failed', { label: 'Error', color: 'bg-red-700' }],
+  ['canceled', { label: 'Canceled', color: 'bg-gray-700' }]
 ])
 const unknown = { label: 'Unknown', color: 'bg-gray-600' }
 const badge = computed(() => badges.get(props.status?.state) ?? unknown)

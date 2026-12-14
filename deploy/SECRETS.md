@@ -20,7 +20,7 @@ Used by: team-tracker, releases, ai-impact
 
 ### GitHub (`github`)
 
-Used by: team-tracker, ai-impact, system-health
+Used by: team-tracker, ai-impact, system-health, product-builds (PMC release workflows)
 
 **Preferred: GitHub App authentication** — generates short-lived installation
 tokens that auto-expire after 1 hour. Higher rate limits (12,500 GraphQL +
@@ -36,6 +36,9 @@ tokens that auto-expire after 1 hour. Higher rate limits (12,500 GraphQL +
 If all three `GITHUB_APP_*` vars are set, the backend generates installation
 tokens automatically and `GITHUB_TOKEN` is ignored. If App auth fails at
 startup, falls back to `GITHUB_TOKEN` if set.
+For product-builds, grant the installation access to
+`red-hat-data-services/aipcc-product-management-configs` with Contents: read
+and Pull requests: read permissions.
 
 ### GitLab (`gitlab`)
 

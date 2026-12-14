@@ -14,6 +14,7 @@
             <h2 class="text-2xl font-bold text-gray-900 dark:text-gray-100">{{ run.workflow_label || run.workflow || 'Unknown test' }}</h2>
           </div>
           <p class="text-sm text-gray-500 dark:text-gray-400 font-mono break-all">{{ run.execution_id }}</p>
+          <p class="mt-2 max-w-3xl text-sm text-gray-600 dark:text-gray-300">{{ run.workflowCatalog?.description || 'Description unavailable' }}</p>
         </div>
         <button v-if="run.workflow" class="text-sm font-medium text-blue-600 hover:underline dark:text-blue-400" @click="openTrend">View test trend →</button>
       </div>

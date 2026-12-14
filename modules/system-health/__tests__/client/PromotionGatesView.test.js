@@ -6,6 +6,7 @@ vi.mock('@shared/client/services/api', () => ({
 }))
 
 import { apiRequest } from '@shared/client/services/api'
+import { Line } from 'vue-chartjs'
 import PromotionGatesView from '../../client/views/PromotionGatesView.vue'
 
 function makeJob() {
@@ -129,16 +130,83 @@ describe('PromotionGatesView', () => {
     for (const stage of ['Child PRs', 'Builds', 'Early gate build', 'Early gate test', 'Merge']) {
       expect(wrapper.text()).toContain(stage)
     }
-    // The early gate build is required on our side even though state.json
-    // still marks it optional; component-builds is required from state.json
-    // and the early gate test stays optional.
+    // Both early gates are required on our side even though state.json
+    // still marks them optional; component-builds is required from state.json.
     const hintTexts = wrapper
       .findAll('span')
       .filter((s) => ['required', 'optional'].includes(s.text()))
       .map((s) => s.text())
-    expect(hintTexts).toEqual(['required', 'required', 'optional'])
+    expect(hintTexts).toEqual(['required', 'required', 'required'])
     expect(wrapper.text()).toContain('Not run')
     expect(wrapper.text()).toContain('eg-80-abc')
+  })
+
+  it('shows failed test components with their Jira tickets', async () => {
+    const job = makeJob()
+    job.early_gate.test = {
+      status: 'failed',
+      summary: {
+        failure_reason: 'RHOAI Health Check failed',
+        failed_components: [
+          {
+            name: 'testops',
+            status: null,
+            jira: 'RHAI-150604',
+            jira_url: 'https://redhat.atlassian.net/browse/RHAI-150604'
+          },
+          { name: 'kserve', status: 'NotReady', jira: null, jira_url: null }
+        ],
+        log_links: [{ label: 'Pod logs', url: 'https://example.com/logs' }],
+        jira_issues: [
+          // same ticket as testops' row: must not repeat in the footer
+          { key: 'RHAI-150604', url: 'https://redhat.atlassian.net/browse/RHAI-150604', action: 'created' }
+        ]
+      }
+    }
+    vi.mocked(apiRequest).mockResolvedValue(job)
+    const wrapper = await mountView()
+
+    // a section separate from the build-failure table, both can coexist
+    expect(wrapper.text()).toContain('Test failures')
+    expect(wrapper.text()).toContain('testops')
+    expect(wrapper.text()).toContain('kserve')
+    expect(wrapper.text()).toContain('Not ready')
+    // exactly one RHAI-150604 badge: on the component row, not the footer
+    expect(
+      wrapper.findAll('a').filter((a) => a.text() === 'RHAI-150604').length
+    ).toBe(1)
+    const jiraLink = wrapper.findAll('a').find((a) => a.text() === 'RHAI-150604')
+    expect(jiraLink).toBeDefined()
+    expect(jiraLink.attributes('href')).toBe(
+      'https://redhat.atlassian.net/browse/RHAI-150604'
+    )
+    const logLink = wrapper.findAll('a').find((a) => a.text() === 'Pod logs')
+    expect(logLink).toBeDefined()
+  })
+
+  it('shows the failure reason even when no component failed', async () => {
+    const job = makeJob()
+    job.early_gate.test = {
+      status: 'failed',
+      summary: {
+        failure_reason: 'RHOAI Health Check failed',
+        failed_components: [],
+        jira_issues: [
+          { key: 'RHAI-148349', url: 'https://redhat.atlassian.net/browse/RHAI-148349', action: 'created' }
+        ],
+        log_links: [{ label: 'Pod logs', url: 'https://example.com/logs' }]
+      }
+    }
+    vi.mocked(apiRequest).mockResolvedValue(job)
+    const wrapper = await mountView()
+
+    // the section survives with just the reason, ticket and log links
+    expect(wrapper.text()).toContain('Test failures')
+    expect(wrapper.text()).toContain('RHOAI Health Check failed')
+    const ticket = wrapper.findAll('a').find((a) => a.text() === 'RHAI-148349')
+    expect(ticket).toBeDefined()
+    expect(ticket.attributes('href')).toBe('https://redhat.atlassian.net/browse/RHAI-148349')
+    expect(wrapper.findAll('a').some((a) => a.text() === 'Pod logs')).toBe(true)
   })
 
   it('hints the early gates even when state.json omits the gates block', async () => {
@@ -151,7 +219,7 @@ describe('PromotionGatesView', () => {
       .findAll('span')
       .filter((s) => ['required', 'optional'].includes(s.text()))
       .map((s) => s.text())
-    expect(hintTexts).toEqual(['required', 'optional'])
+    expect(hintTexts).toEqual(['required', 'required'])
   })
 
   it('splits components into blocking and passing tables', async () => {
@@ -250,6 +318,44 @@ describe('PromotionGatesView', () => {
     expect(diffLink).toBeDefined()
     expect(diffLink.attributes('href')).toBe('https://github.com/red-hat-data-services/odh-dashboard/compare/stable...main')
   })
+
+  it('plots the failure-rate chart left to right, oldest day first', async () => {
+    // the API returns runs newest first, like the summary service does
+    const summary = {
+      runs: [
+        { pr_number: 80, date: '2026-11-05', attempts: 1, attempt_prs: [80], state: 'MERGED', release: '3.7 EA1', components: 2, passed: 1, failed: 1, pending: 0, blocked: 1, classes: { build_failure: 1 }, repos: [{ repo: 'odh-dashboard', class: null }, { repo: 'odh-model-controller', class: 'build_failure' }], creator_issues: 0, all_passed: false, gates_passed: false, links: {} },
+        { pr_number: 75, date: '2026-11-03', attempts: 1, attempt_prs: [75], state: 'MERGED', release: '3.7 EA1', components: 1, passed: 1, failed: 0, pending: 0, blocked: 0, classes: {}, repos: [{ repo: 'odh-dashboard', class: null }], creator_issues: 0, all_passed: true, gates_passed: true, links: {} }
+      ],
+      components: [{ repo: 'odh-model-controller', runs: 1, blocks: 1, top_class: 'build_failure' }],
+      classes: [{ class: 'build_failure', label: 'Build failure', count: 1 }],
+      releases: [{ release: '3.7 EA1', runs: 2 }],
+      totals: { runs: 2, runs_all_passed: 1, components: 3, passed: 2, failed: 1, pending: 0, blocked: 1, creator_issues: 0 }
+    }
+    vi.mocked(apiRequest).mockImplementation((url) =>
+      Promise.resolve(String(url).includes('/summary') ? summary : makeJob())
+    )
+    const wrapper = await mountView()
+
+    await wrapper.findAll('button').find((b) => b.text() === 'Trends').trigger('click')
+    let chart
+    await vi.waitFor(() => {
+      chart = wrapper.findComponent(Line)
+      expect(chart.exists()).toBe(true)
+    })
+
+    // oldest on the left, newest on the right
+    expect(chart.props('data').labels).toEqual(['11/03', '11/05'])
+    const blocked = chart.props('data').datasets.find((d) => d.label === 'Blocked components')
+    expect(blocked.data).toEqual([0, 50])
+
+    // the heatmap day headers and the rollup table run oldest first too
+    const dayHeaders = wrapper.findAll('th button[aria-label^="Open attempt for leader PR #"]')
+    expect(dayHeaders.map((b) => b.attributes('aria-label'))).toEqual([
+      'Open attempt for leader PR #75',
+      'Open attempt for leader PR #80'
+    ])
+    expect(wrapper.text().indexOf('2026-11-03')).toBeLessThan(wrapper.text().indexOf('2026-11-05'))
+  })
 })
 
 
@@ -308,5 +414,169 @@ describe('PromotionGatesView failing components', () => {
     const wrapper = await mountView()
 
     expect(wrapper.text()).toContain('build succeeded')
+  })
+})
+
+describe('PromotionGatesView attempt view', () => {
+  // One day, two attempts (78 superseded by 80): both must open their own job view.
+  const summaryWithAttempts = {
+    runs: [
+      {
+        pr_number: 80,
+        date: '2026-11-05',
+        attempts: 2,
+        attempt_prs: [78, 80],
+        state: 'OPEN',
+        release: '3.7 EA1',
+        components: 2,
+        passed: 1,
+        failed: 1,
+        pending: 0,
+        blocked: 1,
+        classes: { build_failure: 1 },
+        repos: [
+          { repo: 'odh-dashboard', class: null },
+          { repo: 'odh-model-controller', class: 'build_failure' }
+        ],
+        creator_issues: 0,
+        all_passed: false,
+        gates_passed: false,
+        links: {}
+      }
+    ],
+    components: [{ repo: 'odh-model-controller', runs: 1, blocks: 1, top_class: 'build_failure' }],
+    classes: [{ class: 'build_failure', label: 'Build failure', count: 1 }],
+    releases: [{ release: '3.7 EA1', runs: 1 }],
+    totals: { runs: 1, runs_all_passed: 0, components: 2, passed: 1, failed: 1, pending: 0, blocked: 1, creator_issues: 0 }
+  }
+
+  // Distinct component data from the latest job (odh-kserve, not
+  // odh-model-controller) so the attempt panel cannot pass on borrowed data.
+  function makeAttemptJob() {
+    const job = makeJob()
+    return {
+      ...job,
+      pr_number: 78,
+      trigger_id: 'gap-attempt-78',
+      source_url: 'https://github.com/red-hat-data-services/gated-artifacts-promoter/pull/78',
+      state_json: {
+        'pull-requests': [
+          {
+            repo: 'odh-kserve',
+            'pr-url': 'https://github.com/red-hat-data-services/kserve/pull/99',
+            'pr-status': 'build-failure',
+            'build-observations': {
+              'gate-reason': 'Required build failed',
+              runs: [
+                { name: 'odh-kserve-run', status: 'failure', reason: 'Step failed', url: 'https://konflux.example.com/runs/9' }
+              ]
+            }
+          }
+        ],
+        'creator-outcomes': [
+          {
+            repo: 'red-hat-data-services/odh-kserve',
+            'source-branch': 'main',
+            'target-branch': 'stable',
+            outcome: 'success',
+            reason: 'Updated pull request #99',
+            'pr-url': 'https://github.com/red-hat-data-services/kserve/pull/99',
+            'workflow-url': 'https://github.com/example/workflow-3'
+          }
+        ],
+        'promotion-gates': [
+          { id: 'component-builds', required: true, status: 'pending' },
+          { id: 'early-gate-build', required: false, status: 'failed' },
+          { id: 'early-gate-test', required: false, status: 'pending' }
+        ]
+      }
+    }
+  }
+
+  function mockRoutes({ attemptError } = {}) {
+    vi.mocked(apiRequest).mockImplementation((url) => {
+      const target = String(url)
+      if (target.includes('/summary')) return Promise.resolve(summaryWithAttempts)
+      if (target.includes('/jobs/78')) {
+        if (attemptError) return Promise.reject(attemptError)
+        return Promise.resolve(makeAttemptJob())
+      }
+      return Promise.resolve(makeJob())
+    })
+  }
+
+  async function openAttempt(wrapper, pr = 78) {
+    await wrapper.findAll('button').find((b) => b.text() === 'Trends').trigger('click')
+    const attemptButton = wrapper
+      .findAll('button')
+      .find((b) => b.attributes('aria-label') === `Open attempt for leader PR #${pr}`)
+    expect(attemptButton).toBeDefined()
+    await attemptButton.trigger('click')
+  }
+
+  it('opens the attempt detail view with the same layout as the latest job', async () => {
+    mockRoutes()
+    const wrapper = await mountView()
+
+    await openAttempt(wrapper)
+
+    await vi.waitFor(() => {
+      expect(wrapper.text()).toContain('gap-attempt-78')
+    })
+    // same layout as the latest job view, pinned to this attempt
+    const attemptPanel = wrapper.find('div[aria-label="Attempt #78"]')
+    expect(attemptPanel.exists()).toBe(true)
+    expect(attemptPanel.text()).toContain('Leader PR #78')
+    expect(attemptPanel.text()).toContain('Blocking components')
+    expect(attemptPanel.text()).toContain('Promotion blocked')
+    // the attempt's own component data, not the latest job's
+    expect(attemptPanel.text()).toContain('odh-kserve')
+    expect(attemptPanel.text()).not.toContain('odh-model-controller')
+    // the attempt tab is visible and the GitHub link points at the attempt
+    expect(wrapper.findAll('button').some((b) => b.text() === 'Attempt #78')).toBe(true)
+  })
+
+  it('renders both superseded attempts as separate links in the rollup', async () => {
+    mockRoutes()
+    const wrapper = await mountView()
+
+    await wrapper.findAll('button').find((b) => b.text() === 'Trends').trigger('click')
+
+    const labels = wrapper.findAll('button').map((b) => b.attributes('aria-label'))
+    expect(labels).toContain('Open attempt for leader PR #78')
+    expect(labels).toContain('Open attempt for leader PR #80')
+  })
+
+  it('shows an attempt-specific empty state when the stored job is missing', async () => {
+    const err = new Error('HTTP 404')
+    err.status = 404
+    mockRoutes({ attemptError: err })
+    const wrapper = await mountView()
+
+    await openAttempt(wrapper)
+
+    await vi.waitFor(() => {
+      expect(wrapper.text()).toContain('Attempt #78 is not in the dashboard data')
+    })
+    // the latest job view still works after a missing attempt
+    await wrapper.findAll('button').find((b) => b.text() === 'Latest job').trigger('click')
+    expect(wrapper.text()).toContain('gap-d7deac')
+  })
+
+  it('returns to the trends tab from the attempt view', async () => {
+    mockRoutes()
+    const wrapper = await mountView()
+
+    await openAttempt(wrapper)
+    await vi.waitFor(() => {
+      expect(wrapper.text()).toContain('gap-attempt-78')
+    })
+
+    await wrapper.findAll('button').find((b) => b.text() === '← Back to trends').trigger('click')
+
+    const labels = wrapper.findAll('button').map((b) => b.text())
+    expect(labels).not.toContain('Attempt #78')
+    // trends is visible again: the rollup table renders its attempts
+    expect(wrapper.findAll('button').some((b) => b.text() === 'Trends')).toBe(true)
   })
 })

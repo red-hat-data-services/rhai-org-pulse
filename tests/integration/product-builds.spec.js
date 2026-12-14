@@ -313,7 +313,7 @@ test.describe('Product Builds Module @product-builds', () => {
     expect(appErrors).toHaveLength(0);
   });
 
-  test('should filter the release list and show MR and PipelineRun links', async ({ page }) => {
+  test('should filter the release list and show PR and PipelineRun links', async ({ page }) => {
     const run = {
       namespace: 'aipcc-claudio--runtime-int',
       name: 'create-release-mr-run-abc',
@@ -321,9 +321,9 @@ test.describe('Product Builds Module @product-builds', () => {
       logs_url: 'https://rhcorporate.sumologic.com/log-search/create?query=itup',
       triggered_at: '2026-10-12T10:00:00Z',
     };
-    const mr = {
-      iid: 796, state: 'merged',
-      web_url: 'https://gitlab.com/redhat/rhel-ai/ci-cd/aipcc-product-management-configs/-/merge_requests/796',
+    const pr = {
+      number: 796, state: 'merged',
+      url: 'https://github.com/red-hat-data-services/aipcc-product-management-configs/pull/796',
     };
     const epic = (key, summary, labels, children = []) => ({
       key, summary,
@@ -351,9 +351,9 @@ test.describe('Product Builds Module @product-builds', () => {
       ],
     } }))
     await page.route('**/api/modules/product-builds/release-status/links', route => route.fulfill({ json: { links: {
-      'RHAI-2450': { merge_requests: [mr], pipeline_runs: [run] },
-      'RHAI-2452': { merge_requests: [], pipeline_run: null },
-      'RHAI-2453': { merge_requests: [mr], pipeline_run: run },
+      'RHAI-2450': { pull_requests: [pr], pipeline_runs: [run] },
+      'RHAI-2452': { pull_requests: [], pipeline_run: null },
+      'RHAI-2453': { pull_requests: [pr], pipeline_run: run },
     } } }))
 
     await page.goto('/#/product-builds/release-status');
@@ -362,8 +362,9 @@ test.describe('Product Builds Module @product-builds', () => {
 
     await expect(page.locator('[data-tree-root="RHAI-2450"]')).toBeVisible();
     await expect(page.locator('[data-tree-root="RHAI-2460"]')).toBeVisible();
-    await expect(page.locator('[data-tree-child="RHAI-2453"] [data-mr-link="796"]')).toHaveAttribute(
-      'href', 'https://gitlab.com/redhat/rhel-ai/ci-cd/aipcc-product-management-configs/-/merge_requests/796');
+    await expect(page.locator('[data-tree-child="RHAI-2453"] [data-pr-link="796"]')).toHaveAttribute(
+      'href', 'https://github.com/red-hat-data-services/aipcc-product-management-configs/pull/796');
+    await expect(page.locator('[data-tree-child="RHAI-2453"] [data-pr-link="796"]')).toContainText('PR #796');
     await expect(page.locator('[data-tree-child="RHAI-2453"] [data-pipelinerun-link="create-release-mr-run-abc"]')).toHaveAttribute('href', run.url);
     await expect(page.locator('[data-tree-child="RHAI-2453"] [data-logs-link="create-release-mr-run-abc"]')).toHaveAttribute('href', run.logs_url);
 

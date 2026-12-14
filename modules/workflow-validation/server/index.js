@@ -10,6 +10,7 @@ const {
   RUNS_INDEX,
   TASKS_INDEX,
   BUGS_INDEX,
+  CATALOG_INDEX,
   IMAGES_INDEX,
   getOpenSearchConfig,
   createOpenSearchClient,
@@ -447,12 +448,46 @@ module.exports = function registerRoutes(router, context) {
         size: pageSize,
         ...(searchAfter ? { search_after: searchAfter } : {})
       });
-      if (response.timed_out || response._shards?.failed) throw new Error('Incomplete OpenSearch result');
+      if (response.timed_out || response._shards?.failed) {
+        const error = new Error('Incomplete OpenSearch result');
+        error.code = 'OS_ERROR';
+        throw error;
+      }
       const page = response.hits?.hits || [];
       hits.push(...page);
       searchAfter = page.length === pageSize ? page.at(-1)?.sort : null;
     } while (searchAfter);
     return hits;
+  }
+
+  async function loadWorkflowCatalog(tests) {
+    const ids = [...new Set(tests.map((test) => test.workflow_id).filter(Boolean))];
+    const names = [...new Set(tests.filter((test) => !test.workflow_id).map((test) => test.workflow).filter(Boolean))];
+    const byId = new Map();
+    const byName = new Map();
+    if (ids.length || names.length) {
+      const hits = await searchAll(CATALOG_INDEX, {
+        query: { bool: { should: [
+          ...(ids.length ? [{ terms: { workflow_id: ids } }] : []),
+          ...(names.length ? [{ terms: { workflow: names } }] : [])
+        ], minimum_should_match: 1 } },
+        sort: [{ workflow_id: 'asc' }],
+        _source: ['workflow_id', 'workflow', 'summary', 'description']
+      }).catch((error) => {
+        // Catalog data is optional. Older clusters and reader roles may lack this index.
+        if (['OS_UNREACHABLE', 'OS_AUTH', 'OS_ERROR'].includes(error.code)) return [];
+        throw error;
+      });
+      for (const hit of hits) {
+        const { workflow_id, workflow, summary, description } = hit._source || {};
+        if (!workflow_id) continue;
+        const entry = { summary, description };
+        byId.set(workflow_id, entry);
+        // A shared directory name cannot identify a workflow on older executions.
+        if (workflow) byName.set(workflow, byName.has(workflow) ? undefined : entry);
+      }
+    }
+    return (test) => test.workflow_id ? byId.get(test.workflow_id) : byName.get(test.workflow);
   }
 
   async function executionLinks(q) {
@@ -1050,7 +1085,7 @@ module.exports = function registerRoutes(router, context) {
    *       - { in: query, name: testSuite, schema: { type: string } }
    *       - { in: query, name: invocationId, schema: { type: string } }
    *     responses:
-   *       200: { description: Chart series }
+   *       200: { description: Chart series and test results with catalog text for matched tests }
    *       400: { description: Missing test-suite or test-run scope }
    */
   router.get('/charts', requireAuth, safe(async function (req, res) {
@@ -1102,7 +1137,7 @@ module.exports = function registerRoutes(router, context) {
       query: runFilters(req.query),
       sort: [{ timestamp: 'desc' }, { execution_id: 'asc' }],
       _source: [
-        'execution_id', 'invocation_id', 'workflow', 'workflow_label', 'rhoai_version',
+        'execution_id', 'invocation_id', 'workflow', 'workflow_id', 'workflow_label', 'rhoai_version',
         'timestamp', 'verdict', 'tasks_passed', 'tasks_failed', 'duration_s', 'cost_usd',
         'telemetry_origin'
       ]
@@ -1114,15 +1149,19 @@ module.exports = function registerRoutes(router, context) {
     ]);
     // Naming mismatch: RCA run_id joins to execution invocation_id.
     // Execution run_id is obsolete legacy ETL data and is never this join key.
-    const dashboardInvocationIds = [...new Set(dashboardTestHits.map((hit) => hit._source?.invocation_id).filter(Boolean))];
-    const dashboardWorkflows = [...new Set(dashboardTestHits.map((hit) => hit._source?.workflow).filter(Boolean))];
-    const productBugs = await productBugFindings(req.query, {
-      invocationIds: dashboardInvocationIds,
-      // A workflow name alone spans many test runs and would attach
-      // historical bugs to the selected run. Only use it to narrow an exact
-      // invocation correlation; without invocation_id there is no safe link.
-      workflows: dashboardInvocationIds.length ? dashboardWorkflows : []
-    });
+    const tests = dashboardTestHits.map((hit) => ({ id: hit._id, ...hit._source }));
+    const dashboardInvocationIds = [...new Set(tests.map((test) => test.invocation_id).filter(Boolean))];
+    const dashboardWorkflows = [...new Set(tests.map((test) => test.workflow).filter(Boolean))];
+    const [productBugs, catalogFor] = await Promise.all([
+      productBugFindings(req.query, {
+        invocationIds: dashboardInvocationIds,
+        // A workflow name alone spans many test runs and would attach
+        // historical bugs to the selected run. Only use it to narrow an exact
+        // invocation correlation; without invocation_id there is no safe link.
+        workflows: dashboardInvocationIds.length ? dashboardWorkflows : []
+      }),
+      loadWorkflowCatalog(tests)
+    ]);
     const a = runsR.aggregations || {};
     const b = bugsR.aggregations || {};
     res.json({
@@ -1151,10 +1190,9 @@ module.exports = function registerRoutes(router, context) {
       bugsByCategory: bucketList(b.by_category).map((bkt) => ({ category: bkt.key, count: bkt.doc_count })),
       bugsByAction: bucketList(b.by_action).map((bkt) => ({ action: bkt.key, count: bkt.doc_count })),
       bugsByComponent: bucketList(b.by_component).map((bkt) => ({ component: bkt.key, count: bkt.doc_count })),
-      tests: dashboardTestHits.map((hit) => {
-        const test = { id: hit._id, ...hit._source };
-        return { ...test, productBugs: productBugsForTest(productBugs, test) };
-      }),
+      tests: tests.map((test) => ({
+        ...test, productBugs: productBugsForTest(productBugs, test), workflowCatalog: catalogFor(test)
+      })),
       newProductBugs: productBugs.filter((bug) => bug.opened === true),
       knownProductBugs: productBugs.filter((bug) => bug.opened !== true)
     });
@@ -1181,7 +1219,7 @@ module.exports = function registerRoutes(router, context) {
    *       - { in: query, name: sortBy, schema: { type: string, enum: [timestamp, verdict, workflow, version, tasks, duration] } }
    *       - { in: query, name: sortDir, schema: { type: string, enum: [asc, desc], default: desc } }
    *     responses:
-   *       200: { description: Runs page }
+   *       200: { description: Runs page with catalog text for matched tests }
    */
   router.get('/runs', requireAuth, safe(async function (req, res) {
     const size = paginationSize(req.query.size, 25);
@@ -1200,7 +1238,7 @@ module.exports = function registerRoutes(router, context) {
       ...(searchAfter ? { search_after: searchAfter } : {}),
       _source: [
         'schema_version', 'identity_version', 'execution_id', 'invocation_id',
-        'workflow', 'workflow_label', 'rhoai_version',
+        'workflow', 'workflow_id', 'workflow_label', 'rhoai_version',
         'verdict', 'tasks_total', 'tasks_passed', 'tasks_failed',
         'cost_usd', 'infra_cost_usd', 'duration_s', 'num_turns', 'model',
         'inference_provider', 'bug_count', 'timestamp', 'telemetry_origin'
@@ -1212,15 +1250,20 @@ module.exports = function registerRoutes(router, context) {
     const runs = pageHits.map((h) => ({ id: h._id, ...h._source }));
     // Naming mismatch: RCA run_id stores execution invocation_id.
     // Execution run_id is obsolete legacy ETL data and is never this join key.
-    const productBugs = await productBugFindings(req.query, {
-      invocationIds: [...new Set(runs.map((run) => run.invocation_id).filter(Boolean))],
-      workflows: [...new Set(runs.map((run) => run.workflow).filter(Boolean))]
-    });
+    const [productBugs, catalogFor] = await Promise.all([
+      productBugFindings(req.query, {
+        invocationIds: [...new Set(runs.map((run) => run.invocation_id).filter(Boolean))],
+        workflows: [...new Set(runs.map((run) => run.workflow).filter(Boolean))]
+      }),
+      loadWorkflowCatalog(runs)
+    ]);
     res.json({
       total: r.hits?.total?.value || 0,
       size,
       nextCursor: hits.length > size ? encodeCursor(pageHits.at(-1)?.sort) : null,
-      runs: runs.map((run) => ({ ...run, productBugs: productBugsForTest(productBugs, run) }))
+      runs: runs.map((run) => ({
+        ...run, productBugs: productBugsForTest(productBugs, run), workflowCatalog: catalogFor(run)
+      }))
     });
   }));
 
@@ -1233,7 +1276,7 @@ module.exports = function registerRoutes(router, context) {
    *     parameters:
    *       - { in: path, name: executionId, required: true, schema: { type: string } }
    *     responses:
-   *       200: { description: Run detail }
+   *       200: { description: Run detail with catalog text for a matched test }
    *       404: { description: Run not found }
    */
   router.get('/runs/:executionId', requireAuth, safe(async function (req, res) {
@@ -1246,10 +1289,13 @@ module.exports = function registerRoutes(router, context) {
     if (!hit) return res.status(404).json({ error: `Run not found: ${executionId}` });
     const run = { id: hit._id, ...hit._source };
 
-    const taskHits = await searchAll(TASKS_INDEX, {
-      query: { term: { execution_id: executionId } },
-      sort: [{ ordinal: 'asc' }, { task_execution_id: 'asc' }]
-    });
+    const [taskHits, catalogFor] = await Promise.all([
+      searchAll(TASKS_INDEX, {
+        query: { term: { execution_id: executionId } },
+        sort: [{ ordinal: 'asc' }, { task_execution_id: 'asc' }]
+      }),
+      loadWorkflowCatalog([run])
+    ]);
     const tasks = taskHits.map((taskHit) => ({ id: taskHit._id, ...taskHit._source }));
 
     let bugs = [];
@@ -1268,7 +1314,7 @@ module.exports = function registerRoutes(router, context) {
       });
       bugs = bugHits.map((h) => ({ id: h._id, ...h._source }));
     }
-    res.json({ run, tasks, bugs });
+    res.json({ run: { ...run, workflowCatalog: catalogFor(run) }, tasks, bugs });
   }));
 
   /**
@@ -1514,7 +1560,7 @@ module.exports = function registerRoutes(router, context) {
    *       - { in: query, name: dateFrom, schema: { type: string, format: date } }
    *       - { in: query, name: dateTo, schema: { type: string, format: date } }
    *     responses:
-   *       200: { description: Workflow history }
+   *       200: { description: Workflow history with catalog text when the workflow can be identified }
    *       400: { description: Missing workflow param }
    */
   router.get('/workflow-history', requireAuth, safe(async function (req, res) {
@@ -1527,11 +1573,13 @@ module.exports = function registerRoutes(router, context) {
       _source: [
         'execution_id', 'invocation_id', 'rhoai_version', 'verdict', 'timestamp',
         'duration_s', 'tasks_total', 'tasks_passed', 'tasks_failed',
-        'cost_usd', 'model', 'cluster_name', 'classification', 'confidence', 'workflow', 'workflow_label',
+        'cost_usd', 'model', 'cluster_name', 'classification', 'confidence', 'workflow', 'workflow_id', 'workflow_label',
         'telemetry_origin'
       ]
     });
     const runs = runHits.map((h) => ({ id: h._id, ...h._source }));
+    const catalogFor = await loadWorkflowCatalog(runs.length ? runs : [{ workflow }]);
+    const entry = catalogFor(runs[0] || { workflow });
 
     let bugs = [];
     // Naming mismatch: RCA run_id joins to execution invocation_id.
@@ -1561,6 +1609,8 @@ module.exports = function registerRoutes(router, context) {
     res.json({
       workflow,
       workflowLabel: runs.find((run) => run.workflow_label)?.workflow_label || workflow,
+      // A history grouped by the recorded name can contain several workflow IDs.
+      workflowCatalog: runs.every((run) => catalogFor(run) === entry) ? entry : undefined,
       summary: {
         runs: runs.length,
         passed,

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createServer } from 'node:http'
+import { setTimeout as delay } from 'node:timers/promises'
 
 const { ciJobReference, createCiStatusLookup } = require('../../server/ci-status')
 
@@ -15,18 +16,50 @@ describe('GitLab job status', () => {
     expect(ciJobReference({ ...announcement, ci_job_url: url.replace('/200', '/201') })).toBeNull()
   })
 
-  it('shows the first failed result directly and bypasses the cache on refresh', async () => {
+  it.each([
+    ['2026-12-09T02:26:06.358040Z 01O WFV_CI_COMPLETE job=200\r\n', 'completed', { status: 206 }],
+    ['WFV_CI_COMPLETE job=200\n', 'completed', { status: 200, headers: { 'Content-Length': '24' } }],
+    ['WFV_CI_COMPLETE job=200\n', 'failed', { status: 200, headers: { 'Content-Length': '65537' } }],
+    ['2026-12-09T02:26:06.358040Z 01O [workflow-reporter] RCA agent completed\r\n', 'completed', { status: 206 }],
+    ['$ echo "[workflow-reporter] RCA agent completed"\nRCA agent completed\n', 'failed', { status: 206 }],
+    ['$ printf "WFV_CI_COMPLETE job=200"\nWFV_CI_COMPLETE job=201\n', 'failed', { status: 206 }]
+  ])('classifies a failed job from its trace and bypasses the cache on refresh (%s)', async (trace, state, traceOptions) => {
     const payload = { id: 200, status: 'failed', pipeline: { id: 100, project_id: 387270 } }
-    const fetch = vi.fn().mockImplementation(() => Promise.resolve(Response.json(payload)))
+    const fetch = vi.fn().mockImplementation(async request => request.endsWith('/trace')
+      ? new Response(trace, traceOptions)
+      : Response.json(payload))
+    const lookup = createCiStatusLookup(() => 'test-secret', fetch)
+
+    await expect(lookup(job, { signal })).resolves.toEqual({ state, url })
+    await lookup(job, { signal })
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(fetch.mock.calls[0][0]).toBe('https://gitlab.cee.redhat.com/api/v4/projects/387270/jobs/200')
+    expect(fetch.mock.calls[0][1]).toMatchObject({ redirect: 'error' })
+    expect(fetch.mock.calls[1][0]).toBe('https://gitlab.cee.redhat.com/api/v4/projects/387270/jobs/200/trace')
+    expect(fetch.mock.calls[1][1].headers.Range).toBe('bytes=-65536')
+    await lookup(job, { signal, refresh: true })
+    expect(fetch).toHaveBeenCalledTimes(4)
+  })
+
+  it('keeps a failed job failed when the trace cannot be read', async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json({ id: 200, status: 'failed', pipeline: { id: 100, project_id: 387270 } }))
+      .mockRejectedValueOnce(new TypeError('trace request failed'))
     const lookup = createCiStatusLookup(() => 'test-secret', fetch)
 
     await expect(lookup(job, { signal })).resolves.toEqual({ state: 'failed', url })
-    await lookup(job, { signal })
-    expect(fetch).toHaveBeenCalledTimes(1)
-    expect(fetch.mock.calls[0][0]).toBe('https://gitlab.cee.redhat.com/api/v4/projects/387270/jobs/200')
-    expect(fetch.mock.calls[0][1]).toMatchObject({ redirect: 'error' })
-    await lookup(job, { signal, refresh: true })
-    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('reads the RCA completion line from a slow GitLab trace', async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json({ id: 200, status: 'failed', pipeline: { id: 100, project_id: 387270 } }))
+      .mockImplementationOnce(async (_url, options) => {
+        await delay(2200, undefined, { signal: options.signal })
+        return new Response('[workflow-reporter] RCA agent completed\n', { status: 206 })
+      })
+    const lookup = createCiStatusLookup(() => 'test-secret', fetch)
+
+    await expect(lookup(job, { signal })).resolves.toEqual({ state: 'completed', url })
   })
 
   it('shows Unknown for an unavailable response or a job from a different pipeline', async () => {

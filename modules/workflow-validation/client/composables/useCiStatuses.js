@@ -2,7 +2,8 @@ import { onBeforeUnmount, ref } from 'vue'
 import { useWorkflowValidation } from './useWorkflowValidation'
 
 const BATCH_SIZE = 10
-const BATCH_DEADLINE_MS = 4_000
+// A batch can read the job and then its trace, with separate 4-second limits.
+const BATCH_DEADLINE_MS = 9_000
 const unknown = { state: 'unknown' }
 const runKey = run => JSON.stringify([run.suite, run.invocationId])
 

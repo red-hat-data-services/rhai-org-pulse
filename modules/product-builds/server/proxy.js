@@ -1,6 +1,6 @@
 const retry = require('async-retry');
 
-const TIMEOUT_MS = 30_000;
+const TIMEOUT_MS = 60_000;
 const RETRIES = 3;
 
 function buildUpstreamUrl(baseUrl, path, query) {
@@ -17,7 +17,7 @@ function buildUpstreamUrl(baseUrl, path, query) {
   return url.toString();
 }
 
-async function proxyGet(baseUrl, upstreamPath, query, res) {
+async function proxyGet(baseUrl, upstreamPath, query, res, retries = RETRIES) {
   if (!baseUrl) {
     return res.status(503).json({
       error: 'Product Builds API not configured. Set the base URL in Settings.'
@@ -40,7 +40,7 @@ async function proxyGet(baseUrl, upstreamPath, query, res) {
       }
       if (r.status >= 500) throw new Error(`HTTP ${r.status}`);
       return r;
-    }, { retries: RETRIES, minTimeout: 500 });
+    }, { retries, minTimeout: 500 });
 
     const body = await upstream.json();
     const totalCount = upstream.headers.get('X-Total-Count');
