@@ -388,13 +388,13 @@ function fillClass(cell) {
 }
 
 /**
- * Repos blocking most often, one cell per run: the class that blocked it, a
- * green cell when it took part and passed, blank when it was not in that run.
+ * Every component, one cell per run: the class that blocked it, a green cell
+ * when it took part and passed, blank when it was not in that run.
  * Cells for a failed repo link to the Jira the GAP bot filed for it.
  */
 const heatmapRows = computed(() => {
   const runs = displayRuns.value
-  const rows = trendComponents.value.slice(0, 12).map((row) => {
+  const rows = trendComponents.value.map((row) => {
     const cells = runs.map((run) => {
       const entry = (run.repos || []).find((repo) => repo.repo === row.repo)
       if (!entry) {
@@ -757,7 +757,7 @@ onMounted(loadLatest)
           <section class="rounded-lg border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800">
             <div class="flex flex-wrap items-baseline justify-between gap-2 border-b border-gray-100 px-4 py-3 dark:border-gray-700">
               <div>
-                <h2 class="text-sm font-semibold text-gray-900 dark:text-gray-100">Promotion history - frequent blockers</h2>
+                <h2 class="text-sm font-semibold text-gray-900 dark:text-gray-100">Promotion history</h2>
               </div>
               <div class="flex flex-wrap items-center gap-3 text-[11px] text-gray-500 dark:text-gray-400">
                 <span class="inline-flex items-center gap-1"><span class="h-2 w-2 rounded-sm bg-red-500" />Build failure</span>

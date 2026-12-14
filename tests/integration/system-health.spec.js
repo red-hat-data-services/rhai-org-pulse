@@ -2205,7 +2205,7 @@ test.describe('Promotion Gates @system-health', () => {
     await expect(trends.locator('text=Fully promoted')).toBeVisible();
     await expect(trends.getByText('1 of 2 runs')).toBeVisible();
     await expect(trends.locator('h2', { hasText: 'How often does promotion fail?' })).toBeVisible();
-    await expect(trends.locator('h2', { hasText: 'Promotion history - frequent blockers' })).toBeVisible();
+    await expect(trends.locator('h2', { hasText: 'Promotion history' })).toBeVisible();
     // the legend entry that exists only in this tab
     await expect(trends.locator('text=Not in run')).toBeVisible();
 
