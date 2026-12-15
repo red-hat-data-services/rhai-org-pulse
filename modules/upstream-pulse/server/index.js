@@ -1,6 +1,8 @@
 const { getAllPeople } = require('../../../shared/server/roster');
 
-const DEFAULT_BASE_URL = 'http://backend.ambient-code--upstream-pulse.svc.cluster.local:3000';
+// Canonical instance since the RHAI tenant migration; override with
+// UPSTREAM_PULSE_API_URL if a deployment targets a different instance.
+const DEFAULT_BASE_URL = 'http://backend.rhai-org-pulse--upstream-pulse.svc.cluster.local:3000';
 const PROXY_TIMEOUT = 90_000;
 const CACHE_TTL = 3 * 60 * 1000;
 
@@ -184,7 +186,7 @@ function getServiceIdentityHeaders() {
 }
 
 async function pushRosterToUpstream(storage) {
-  const allPeople = getAllPeople(storage);
+  const allPeople = await getAllPeople(storage);
 
   const people = [];
   for (const p of allPeople) {
