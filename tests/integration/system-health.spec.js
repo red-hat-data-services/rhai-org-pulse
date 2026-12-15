@@ -2306,32 +2306,28 @@ test.describe('Promotion Gates @system-health', () => {
     await expect(dashboardBox).toHaveText('');
     await expect(modelControllerBox).toBeVisible();
     await expect(modelControllerBox).toHaveText('');
-    // compact mode groups attempts first by month, then by date
-    await expect(history.locator('thead tr').nth(1)).toContainText('11/03');
-    await expect(history.locator('thead tr').nth(1)).toContainText('11/05');
+    // compact mode groups attempts first by month, then by date, newest first
+    const historyAttemptButtons = history.locator('th button', { hasText: /^#\d+[✓✕⟳]$/ });
+    await expect(historyAttemptButtons).toHaveCount(4);
+    await expect(historyAttemptButtons.nth(0)).toContainText('#82⟳');
+    await expect(historyAttemptButtons.nth(1)).toContainText('#81✕');
+    await expect(historyAttemptButtons.nth(2)).toContainText('#80✕');
+    await expect(historyAttemptButtons.nth(3)).toContainText('#75✓');
     await expect(history.locator('thead tr').nth(1).locator('th').nth(1)).toHaveAttribute('colspan', '3');
-    await expect(history.locator('th button', { hasText: '#75' })).toContainText('✓');
-    await expect(history.locator('th button', { hasText: '#80' })).toContainText('✕');
-    await expect(history.locator('th button', { hasText: '#81' })).toContainText('✕');
-    await expect(history.locator('th button', { hasText: '#82' })).toContainText('⟳');
 
-    // the rollup flattens the same attempts into one row per leader PR
+    // the rollup flattens the same attempts into one row per leader PR, newest first
     const rollup = trends.locator('section', { has: page.locator('h2', { hasText: 'Run rollup' }) });
     await expect(rollup.locator('tbody tr')).toHaveCount(4);
     const rollupRows = rollup.locator('tbody tr');
-    await expect(rollupRows.nth(0).locator('td').nth(1)).not.toContainText('✓');
-    await expect(rollupRows.nth(0).locator('td').nth(1)).not.toContainText('✕');
-    await expect(rollupRows.nth(1).locator('td').nth(1)).not.toContainText('✓');
-    await expect(rollupRows.nth(1).locator('td').nth(1)).not.toContainText('✕');
-    await expect(rollupRows.nth(2).locator('td').nth(1)).not.toContainText('✓');
-    await expect(rollupRows.nth(2).locator('td').nth(1)).not.toContainText('✕');
-    await expect(rollupRows.nth(3).locator('td').nth(1)).not.toContainText('✓');
-    await expect(rollupRows.nth(3).locator('td').nth(1)).not.toContainText('✕');
-    await expect(rollupRows.nth(0).locator('td').nth(3)).toContainText('✓');
+    await expect(rollupRows.nth(0).locator('td').nth(1)).toContainText('#82');
+    await expect(rollupRows.nth(1).locator('td').nth(1)).toContainText('#81');
+    await expect(rollupRows.nth(2).locator('td').nth(1)).toContainText('#80');
+    await expect(rollupRows.nth(3).locator('td').nth(1)).toContainText('#75');
+    await expect(rollupRows.nth(0).locator('td').nth(3)).toContainText('⟳');
+    await expect(rollupRows.nth(0).locator('td span[title^="Promotion in progress"]')).toBeVisible();
     await expect(rollupRows.nth(1).locator('td').nth(3)).toContainText('—');
     await expect(rollupRows.nth(2).locator('td').nth(3)).toContainText('—');
-    await expect(rollupRows.nth(3).locator('td').nth(3)).toContainText('⟳');
-    await expect(rollupRows.nth(3).locator('td span[title^="Promotion in progress"]')).toBeVisible();
+    await expect(rollupRows.nth(3).locator('td').nth(3)).toContainText('✓');
     // the not-promoted rows explain themselves in their tooltips
     await expect(rollup.locator('td span[title^="Not promoted"]')).toHaveCount(2);
 
