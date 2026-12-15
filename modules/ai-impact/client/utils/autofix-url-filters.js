@@ -14,8 +14,12 @@ export const AUTOFIX_URL_KEYS = {
   status: 'afStatus',
   project: 'afProject',
   issueType: 'afIssueType',
-  component: 'afComponent'
+  component: 'afComponent',
+  sort: 'afSort',
+  sortDir: 'afSortDir'
 }
+
+export const AUTOFIX_SORT_KEYS = ['key', 'summary', 'status', 'state', 'effort', 'component', 'created']
 
 export const AUTOFIX_TIME_OPTIONS = [
   'week',
@@ -112,6 +116,12 @@ export function hydrateAutofixTableFromParams(params = {}) {
     component = componentParam.slice(0, 256)
   }
 
+  const sort = pickEnum(params[AUTOFIX_URL_KEYS.sort], AUTOFIX_SORT_KEYS, 'created')
+  if (params[AUTOFIX_URL_KEYS.sort] && params[AUTOFIX_URL_KEYS.sort] !== sort) {
+    errors.push('Saved sort column is invalid.')
+  }
+  const sortDir = params[AUTOFIX_URL_KEYS.sortDir] === 'asc' ? 'asc' : 'desc'
+
   return {
     search,
     stateFilter,
@@ -119,6 +129,8 @@ export function hydrateAutofixTableFromParams(params = {}) {
     project,
     issueType,
     component,
+    sort,
+    sortDir,
     error: errors.join(' ')
   }
 }
@@ -131,16 +143,24 @@ export function hydrateAutofixTableFromParams(params = {}) {
  *   project: string,
  *   issueType: string,
  *   component: string,
+ *   sort: string,
+ *   sortDir: string,
  * }} state
  */
 export function buildAutofixTableUrlPatch(state) {
+  const sort = AUTOFIX_SORT_KEYS.includes(state.sort) ? state.sort : 'created'
+  const sortDir = state.sortDir === 'asc' ? 'asc' : 'desc'
+  const defaultSort = sort === 'created' && sortDir === 'desc'
+
   return {
     [AUTOFIX_URL_KEYS.search]: serializeSearch(state.search),
     [AUTOFIX_URL_KEYS.state]: serializeJsonArray(state.stateFilter),
     [AUTOFIX_URL_KEYS.status]: serializeJsonArray(state.statusFilter),
     [AUTOFIX_URL_KEYS.project]: serializeAllOrValue(state.project),
     [AUTOFIX_URL_KEYS.issueType]: serializeAllOrValue(state.issueType),
-    [AUTOFIX_URL_KEYS.component]: serializeAllOrValue(state.component)
+    [AUTOFIX_URL_KEYS.component]: serializeAllOrValue(state.component),
+    [AUTOFIX_URL_KEYS.sort]: defaultSort ? undefined : sort,
+    [AUTOFIX_URL_KEYS.sortDir]: defaultSort ? undefined : sortDir
   }
 }
 

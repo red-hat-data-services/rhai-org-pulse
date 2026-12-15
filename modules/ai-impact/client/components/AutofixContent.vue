@@ -59,6 +59,8 @@ const statusDropdownRef = ref(null)
 const selectedProject = ref('all')
 const selectedIssueType = ref('all')
 const selectedComponent = ref('all')
+const sortKey = ref('created')
+const sortDir = ref('desc')
 const filterRestoreError = ref('')
 let applyingTableFiltersFromUrl = false
 
@@ -74,6 +76,8 @@ function applyTableFiltersFromUrl() {
   selectedProject.value = hydrated.project
   selectedIssueType.value = hydrated.issueType
   selectedComponent.value = hydrated.component
+  sortKey.value = hydrated.sort
+  sortDir.value = hydrated.sortDir
   nextTick(() => {
     applyingTableFiltersFromUrl = false
   })
@@ -89,9 +93,25 @@ function syncTableFiltersToUrl() {
       statusFilter: statusFilter.value,
       project: selectedProject.value,
       issueType: selectedIssueType.value,
-      component: selectedComponent.value
+      component: selectedComponent.value,
+      sort: sortKey.value,
+      sortDir: sortDir.value
     })
   )
+}
+
+function setSort(key) {
+  if (sortKey.value === key) {
+    sortDir.value = sortDir.value === 'asc' ? 'desc' : 'asc'
+  } else {
+    sortKey.value = key
+    sortDir.value = key === 'created' ? 'desc' : 'asc'
+  }
+}
+
+function sortIcon(key) {
+  if (sortKey.value !== key) return '↕'
+  return sortDir.value === 'asc' ? '↑' : '↓'
 }
 
 applyTableFiltersFromUrl()
@@ -106,7 +126,7 @@ watch(
 )
 
 watch(
-  [searchQuery, stateFilter, statusFilter, selectedProject, selectedIssueType, selectedComponent],
+  [searchQuery, stateFilter, statusFilter, selectedProject, selectedIssueType, selectedComponent, sortKey, sortDir],
   syncTableFiltersToUrl,
   { deep: true }
 )
@@ -451,7 +471,7 @@ const timeFilteredIssues = computed(() => {
 })
 
 const filteredIssues = computed(() => {
-  return timeFilteredIssues.value.filter(issue => {
+  const list = timeFilteredIssues.value.filter(issue => {
     const matchesState = stateFilter.value.length === 0 || stateFilter.value.includes(issue.pipelineState)
     const matchesStatus = statusFilter.value.length === 0 || statusFilter.value.includes(issue.status)
     const q = searchQuery.value.toLowerCase()
@@ -460,6 +480,30 @@ const filteredIssues = computed(() => {
       issue.summary.toLowerCase().includes(q) ||
       (issue.assignee && issue.assignee.toLowerCase().includes(q))
     return matchesState && matchesStatus && matchesSearch
+  })
+
+  const dir = sortDir.value === 'asc' ? 1 : -1
+  return [...list].sort((a, b) => {
+    switch (sortKey.value) {
+      case 'key':
+        return dir * a.key.localeCompare(b.key)
+      case 'summary':
+        return dir * (a.summary || '').localeCompare(b.summary || '')
+      case 'status':
+        return dir * (a.status || '').localeCompare(b.status || '')
+      case 'state':
+        return dir * (a.pipelineState || '').localeCompare(b.pipelineState || '')
+      case 'effort':
+        return dir * (a.effortTier || '').localeCompare(b.effortTier || '')
+      case 'component': {
+        const ac = (a.components || []).join(', ')
+        const bc = (b.components || []).join(', ')
+        return dir * ac.localeCompare(bc)
+      }
+      case 'created':
+      default:
+        return dir * (a.created || '').localeCompare(b.created || '')
+    }
   })
 })
 
@@ -1460,13 +1504,34 @@ function buildJiraLabelUrl(jiraLabels, excludeLabels) {
               <table class="w-full text-sm">
                 <thead>
                   <tr class="border-b border-gray-200 dark:border-gray-700">
-                    <th class="px-5 py-2 text-left text-gray-500 dark:text-gray-400 font-medium">Key</th>
-                    <th class="px-5 py-2 text-left text-gray-500 dark:text-gray-400 font-medium">Summary</th>
-                    <th class="px-5 py-2 text-left text-gray-500 dark:text-gray-400 font-medium">Status</th>
-                    <th class="px-5 py-2 text-left text-gray-500 dark:text-gray-400 font-medium">State</th>
-                    <th class="px-5 py-2 text-left text-gray-500 dark:text-gray-400 font-medium">Effort</th>
-                    <th class="px-5 py-2 text-left text-gray-500 dark:text-gray-400 font-medium">Component</th>
-                    <th class="px-5 py-2 text-left text-gray-500 dark:text-gray-400 font-medium">Created</th>
+                    <th
+                      class="px-5 py-2 text-left text-gray-500 dark:text-gray-400 font-medium cursor-pointer select-none hover:text-gray-700 dark:hover:text-gray-200"
+                      @click="setSort('key')"
+                    >Key <span class="ml-1 opacity-60">{{ sortIcon('key') }}</span></th>
+                    <th
+                      class="px-5 py-2 text-left text-gray-500 dark:text-gray-400 font-medium cursor-pointer select-none hover:text-gray-700 dark:hover:text-gray-200"
+                      @click="setSort('summary')"
+                    >Summary <span class="ml-1 opacity-60">{{ sortIcon('summary') }}</span></th>
+                    <th
+                      class="px-5 py-2 text-left text-gray-500 dark:text-gray-400 font-medium cursor-pointer select-none hover:text-gray-700 dark:hover:text-gray-200"
+                      @click="setSort('status')"
+                    >Status <span class="ml-1 opacity-60">{{ sortIcon('status') }}</span></th>
+                    <th
+                      class="px-5 py-2 text-left text-gray-500 dark:text-gray-400 font-medium cursor-pointer select-none hover:text-gray-700 dark:hover:text-gray-200"
+                      @click="setSort('state')"
+                    >State <span class="ml-1 opacity-60">{{ sortIcon('state') }}</span></th>
+                    <th
+                      class="px-5 py-2 text-left text-gray-500 dark:text-gray-400 font-medium cursor-pointer select-none hover:text-gray-700 dark:hover:text-gray-200"
+                      @click="setSort('effort')"
+                    >Effort <span class="ml-1 opacity-60">{{ sortIcon('effort') }}</span></th>
+                    <th
+                      class="px-5 py-2 text-left text-gray-500 dark:text-gray-400 font-medium cursor-pointer select-none hover:text-gray-700 dark:hover:text-gray-200"
+                      @click="setSort('component')"
+                    >Component <span class="ml-1 opacity-60">{{ sortIcon('component') }}</span></th>
+                    <th
+                      class="px-5 py-2 text-left text-gray-500 dark:text-gray-400 font-medium cursor-pointer select-none hover:text-gray-700 dark:hover:text-gray-200 whitespace-nowrap"
+                      @click="setSort('created')"
+                    >Created <span class="ml-1 opacity-60">{{ sortIcon('created') }}</span></th>
                   </tr>
                 </thead>
                 <tbody>

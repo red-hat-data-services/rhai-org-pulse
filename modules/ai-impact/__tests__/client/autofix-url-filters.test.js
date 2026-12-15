@@ -23,7 +23,9 @@ describe('autofix-url-filters', () => {
       statusFilter: ['Done'],
       project: 'RHOAIENG',
       issueType: 'Bug',
-      component: 'Model Server'
+      component: 'Model Server',
+      sort: 'key',
+      sortDir: 'asc'
     })
     const params = patchEntries({ ...timeParams, ...tableParams })
 
@@ -38,6 +40,8 @@ describe('autofix-url-filters', () => {
       project: 'RHOAIENG',
       issueType: 'Bug',
       component: 'Model Server',
+      sort: 'key',
+      sortDir: 'asc',
       error: ''
     })
   })
@@ -57,7 +61,9 @@ describe('autofix-url-filters', () => {
         statusFilter: [],
         project: 'all',
         issueType: 'all',
-        component: 'all'
+        component: 'all',
+        sort: 'created',
+        sortDir: 'desc'
       })
     )
     expect(updateParams).toHaveBeenCalledWith(
