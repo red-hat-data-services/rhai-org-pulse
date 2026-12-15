@@ -7,8 +7,12 @@ import {
 /** Query keys for Feature Decomposer (`select` = strategy strat_id). */
 export const DECOMPOSER_URL_KEYS = {
   timeWindow: 'fdTime',
-  search: 'fdSearch'
+  search: 'fdSearch',
+  sort: 'fdSort',
+  sortDir: 'fdSortDir'
 }
+
+export const DECOMPOSER_SORT_KEYS = ['strategy', 'title', 'epics', 'criticalPath', 'score', 'review']
 
 export const DECOMPOSER_TIME_OPTIONS = ['all', 'week', 'month', '3months']
 
@@ -27,16 +31,28 @@ export function hydrateFeatureDecomposerFromParams(params = {}) {
     search = searchParam.slice(0, 256)
   }
 
-  return { timeWindow, search, error: errors.join(' ') }
+  const sort = pickEnum(params[DECOMPOSER_URL_KEYS.sort], DECOMPOSER_SORT_KEYS, 'strategy')
+  if (params[DECOMPOSER_URL_KEYS.sort] && params[DECOMPOSER_URL_KEYS.sort] !== sort) {
+    errors.push('Saved sort column is invalid.')
+  }
+  const sortDir = params[DECOMPOSER_URL_KEYS.sortDir] === 'desc' ? 'desc' : 'asc'
+
+  return { timeWindow, search, sort, sortDir, error: errors.join(' ') }
 }
 
 /**
- * @param {{ timeWindow: string, search: string }} state
+ * @param {{ timeWindow: string, search: string, sort: string, sortDir: string }} state
  */
 export function buildFeatureDecomposerUrlPatch(state) {
+  const sort = DECOMPOSER_SORT_KEYS.includes(state.sort) ? state.sort : 'strategy'
+  const sortDir = state.sortDir === 'desc' ? 'desc' : 'asc'
+  const defaultSort = sort === 'strategy' && sortDir === 'asc'
+
   return {
     [DECOMPOSER_URL_KEYS.timeWindow]: state.timeWindow !== 'month' ? state.timeWindow : undefined,
-    [DECOMPOSER_URL_KEYS.search]: serializeSearch(state.search)
+    [DECOMPOSER_URL_KEYS.search]: serializeSearch(state.search),
+    [DECOMPOSER_URL_KEYS.sort]: defaultSort ? undefined : sort,
+    [DECOMPOSER_URL_KEYS.sortDir]: defaultSort ? undefined : sortDir
   }
 }
 
