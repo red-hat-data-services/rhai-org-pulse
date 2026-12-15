@@ -1,5 +1,10 @@
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, inject, nextTick, onMounted, onBeforeUnmount } from 'vue'
+import {
+  buildAutofixTableUrlPatch,
+  hydrateAutofixTableFromParams,
+  syncAutofixUrlParams
+} from '../utils/autofix-url-filters.js'
 import { Line, Bar } from 'vue-chartjs'
 import {
   Chart as ChartJS,
@@ -54,6 +59,57 @@ const statusDropdownRef = ref(null)
 const selectedProject = ref('all')
 const selectedIssueType = ref('all')
 const selectedComponent = ref('all')
+const filterRestoreError = ref('')
+let applyingTableFiltersFromUrl = false
+
+const moduleNav = inject('moduleNav', null)
+
+function applyTableFiltersFromUrl() {
+  applyingTableFiltersFromUrl = true
+  const hydrated = hydrateAutofixTableFromParams(moduleNav?.params?.value || {})
+  filterRestoreError.value = hydrated.error || ''
+  searchQuery.value = hydrated.search
+  stateFilter.value = hydrated.stateFilter
+  statusFilter.value = hydrated.statusFilter
+  selectedProject.value = hydrated.project
+  selectedIssueType.value = hydrated.issueType
+  selectedComponent.value = hydrated.component
+  nextTick(() => {
+    applyingTableFiltersFromUrl = false
+  })
+}
+
+function syncTableFiltersToUrl() {
+  if (applyingTableFiltersFromUrl || !moduleNav?.updateParams) return
+  syncAutofixUrlParams(
+    moduleNav,
+    buildAutofixTableUrlPatch({
+      search: searchQuery.value,
+      stateFilter: stateFilter.value,
+      statusFilter: statusFilter.value,
+      project: selectedProject.value,
+      issueType: selectedIssueType.value,
+      component: selectedComponent.value
+    })
+  )
+}
+
+applyTableFiltersFromUrl()
+
+watch(
+  () => moduleNav?.params?.value,
+  () => {
+    if (applyingTableFiltersFromUrl) return
+    applyTableFiltersFromUrl()
+  },
+  { deep: true }
+)
+
+watch(
+  [searchQuery, stateFilter, statusFilter, selectedProject, selectedIssueType, selectedComponent],
+  syncTableFiltersToUrl,
+  { deep: true }
+)
 
 const TERMINAL_STATES = new Set([
   'autofix-merged', 'autofix-rejected', 'autofix-max-retries'
@@ -807,6 +863,14 @@ function buildJiraLabelUrl(jiraLabels, excludeLabels) {
       </svg>
       <span>{{ windowDateRange }}</span>
     </div>
+
+    <p
+      v-if="filterRestoreError"
+      class="mx-6 mt-2 text-sm text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-md px-3 py-2"
+      role="alert"
+    >
+      {{ filterRestoreError }}
+    </p>
 
     <!-- Content -->
     <div class="flex-1 overflow-auto">

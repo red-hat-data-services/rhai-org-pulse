@@ -350,6 +350,54 @@ test.describe('AI Impact Views @ai-impact', () => {
 });
 
 /**
+ * Jira AutoFix — shareable URL filter state
+ */
+test.describe('AI Impact Jira AutoFix URL filters @ai-impact', () => {
+  test.beforeEach(async ({ page }) => {
+    setupErrorTracking(page);
+    await page.addInitScript(() => {
+      localStorage.setItem('ai-impact-guide-dismissed', 'true');
+    });
+    await page.goto('/#/ai-impact/autofix');
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+  });
+
+  test.afterEach(async ({ page }, testInfo) => {
+    logCapturedErrors(page, testInfo);
+  });
+
+  test('persists time window and search in the URL across reload', async ({ page }) => {
+    const timeSelect = page.locator('header select').last();
+    const visible = await timeSelect.isVisible().catch(() => false);
+    if (!visible) {
+      test.skip();
+      return;
+    }
+
+    await timeSelect.selectOption('last30');
+    const searchInput = page.getByPlaceholder('Search issues...');
+    await searchInput.fill('demo-key');
+
+    await expect.poll(() => {
+      const hash = page.url().split('#')[1] || '';
+      const query = hash.includes('?') ? hash.split('?')[1] : '';
+      const params = new URLSearchParams(query);
+      return [params.get('afTime'), params.get('afSearch')];
+    }).toEqual(['last30', 'demo-key']);
+
+    await page.reload();
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    await expect(timeSelect).toHaveValue('last30');
+    await expect(searchInput).toHaveValue('demo-key');
+
+    expect(page.errors).toHaveLength(0);
+  });
+});
+
+/**
  * RFE Review — shareable URL filter state
  */
 test.describe('AI Impact RFE Review URL filters @ai-impact', () => {
