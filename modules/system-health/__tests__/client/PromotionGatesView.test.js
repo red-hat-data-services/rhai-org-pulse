@@ -406,17 +406,35 @@ describe('PromotionGatesView', () => {
     // the API returns runs newest first, like the summary service does
     const summary = {
       runs: [
+        { pr_number: 81, date: '2026-11-06', attempts: 1, attempt_prs: [81], state: 'OPEN', release: '3.7 EA1', components: 1, passed: 0, failed: 0, pending: 1, blocked: 0, classes: { build_pending: 1 }, repos: [{ repo: 'odh-kserve', class: 'build_pending' }], creator_issues: 0, all_passed: false, gates_passed: true, links: {} },
         { pr_number: 80, date: '2026-11-05', attempts: 1, attempt_prs: [80], state: 'MERGED', release: '3.7 EA1', components: 2, passed: 1, failed: 1, pending: 0, blocked: 1, classes: { build_failure: 1 }, repos: [{ repo: 'odh-dashboard', class: null }, { repo: 'odh-model-controller', class: 'build_failure' }], creator_issues: 0, all_passed: false, gates_passed: false, links: {} },
         { pr_number: 75, date: '2026-11-03', attempts: 1, attempt_prs: [75], state: 'MERGED', release: '3.7 EA1', components: 1, passed: 1, failed: 0, pending: 0, blocked: 0, classes: {}, repos: [{ repo: 'odh-dashboard', class: null }], creator_issues: 0, all_passed: true, gates_passed: true, links: {} }
       ],
       components: [{ repo: 'odh-model-controller', runs: 1, blocks: 1, top_class: 'build_failure' }],
       classes: [{ class: 'build_failure', label: 'Build failure', count: 1 }],
-      releases: [{ release: '3.7 EA1', runs: 2 }],
-      totals: { runs: 2, runs_all_passed: 1, components: 3, passed: 2, failed: 1, pending: 0, blocked: 1, creator_issues: 0 }
+      releases: [{ release: '3.7 EA1', runs: 3 }],
+      totals: { runs: 3, runs_all_passed: 1, components: 4, passed: 2, failed: 1, pending: 1, blocked: 1, creator_issues: 0 }
     }
+    const inProgressJob = makeJob()
+    inProgressJob.pr_number = 81
+    inProgressJob.state = 'OPEN'
+    inProgressJob.state_json['pull-requests'] = [{
+      repo: 'odh-kserve',
+      'pr-url': 'https://github.com/red-hat-data-services/kserve/pull/99',
+      'pr-status': 'build-pending',
+      'build-observations': { runs: [] }
+    }]
+    inProgressJob.state_json['creator-outcomes'] = []
+    inProgressJob.state_json['promotion-gates'] = [
+      { id: 'component-builds', required: true, status: 'pending' },
+      { id: 'early-gate-build', required: true, status: 'pending' },
+      { id: 'early-gate-test', required: false, status: 'pending' }
+    ]
+    inProgressJob.early_gate.build.status = 'pending'
     vi.mocked(apiRequest).mockImplementation((url) => {
       const target = String(url)
       if (target.includes('/jobs/75')) return Promise.resolve(makeSuccessfulJob())
+      if (target.includes('/jobs/81')) return Promise.resolve(inProgressJob)
       return Promise.resolve(target.includes('/summary') ? summary : makeJob())
     })
     const wrapper = await mountView()
@@ -429,17 +447,20 @@ describe('PromotionGatesView', () => {
     })
 
     // oldest on the left, newest on the right
-    expect(chart.props('data').labels).toEqual(['11/03', '11/05'])
+    expect(chart.props('data').labels).toEqual(['11/03', '11/05', '11/06'])
     const blocked = chart.props('data').datasets.find((d) => d.label === 'Blocked components')
-    expect(blocked.data).toEqual([0, 50])
+    expect(blocked.data).toEqual([0, 50, 0])
+    const promoted = chart.props('data').datasets.find((d) => d.label === 'Fully promoted')
+    expect(promoted.data).toEqual([100, 0, 0])
 
     // the heatmap day headers and the rollup table run oldest first too
     const dayHeaders = wrapper.findAll('th button[aria-label^="Open attempt for leader PR #"]')
     expect(dayHeaders.map((b) => b.attributes('aria-label'))).toEqual([
       'Open attempt for leader PR #75 — promotion succeeded',
-      'Open attempt for leader PR #80 — promotion did not succeed'
+      'Open attempt for leader PR #80 — promotion did not succeed',
+      'Open attempt for leader PR #81 — promotion in progress'
     ])
-    expect(dayHeaders.map((b) => b.text())).toEqual(['#75✓', '#80✕'])
+    expect(dayHeaders.map((b) => b.text())).toEqual(['#75✓', '#80✕', '#81⟳'])
     expect(wrapper.text().indexOf('2026-11-03')).toBeLessThan(wrapper.text().indexOf('2026-11-05'))
   })
 })
