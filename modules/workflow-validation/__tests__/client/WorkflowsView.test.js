@@ -49,7 +49,7 @@ describe('Workflow Validation Trends suite selection', () => {
     const select = await openTrends()
 
     expect(select.element.value).toBe(suite)
-    expect(getTestSuites).toHaveBeenLastCalledWith(expect.objectContaining({ suite }))
+    expect(getTestSuites).toHaveBeenLastCalledWith(expect.objectContaining({ suite }), { signal: expect.any(AbortSignal) })
   })
 
   it.each(['testRun', 'suite'])('preserves an explicit Ad Hoc selection in the %s URL parameter', async (parameter) => {
@@ -58,7 +58,7 @@ describe('Workflow Validation Trends suite selection', () => {
     const select = await openTrends()
 
     expect(select.element.value).toBe('ad-hoc')
-    expect(getTestSuites).toHaveBeenLastCalledWith(expect.objectContaining({ suite: 'ad-hoc' }))
+    expect(getTestSuites).toHaveBeenLastCalledWith(expect.objectContaining({ suite: 'ad-hoc' }), { signal: expect.any(AbortSignal) })
   })
 
   it('allows the user to switch from the default to Ad Hoc', async () => {
@@ -69,7 +69,7 @@ describe('Workflow Validation Trends suite selection', () => {
     await flushPromises()
 
     expect(select.element.value).toBe('ad-hoc')
-    expect(getTestSuites).toHaveBeenLastCalledWith(expect.objectContaining({ suite: 'ad-hoc' }))
+    expect(getTestSuites).toHaveBeenLastCalledWith(expect.objectContaining({ suite: 'ad-hoc' }), { signal: expect.any(AbortSignal) })
   })
 
   it('keeps the latest-run fallback when Release Gate is unavailable', async () => {
@@ -79,6 +79,6 @@ describe('Workflow Validation Trends suite selection', () => {
     const select = await openTrends()
 
     expect(select.element.value).toBe('ad-hoc')
-    expect(getTestSuites).toHaveBeenLastCalledWith(expect.objectContaining({ suite: 'ad-hoc' }))
+    expect(getTestSuites).toHaveBeenLastCalledWith(expect.objectContaining({ suite: 'ad-hoc' }), { signal: expect.any(AbortSignal) })
   })
 })

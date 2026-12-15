@@ -284,6 +284,9 @@ Dashboard opens Recent Runs with Aramco and Release Gate selected on a fresh URL
 Workflow Validation shows a loading bar for foreground requests that last at
 least 300 ms. It estimates time from recent successful waits in the current
 browser session. When a request exceeds that estimate, the bar shows elapsed time.
+Recent Runs, Jira, Compare, and Trends keep the filters visible while their
+results load. The bar appears over the blurred results area and clears when
+the results are ready, including when several requests are needed for one load.
 Each page shows up to 20 matching suite/invocation groups. Each row shows the suite, version, RHOAI
 build date and time (`RHOAI build (UTC)`), and execution time (`Executed at (UTC)`). Select a row or press Enter to open its exact run.
 Build and execution timestamps use the same single-line date/time format.

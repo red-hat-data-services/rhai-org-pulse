@@ -814,30 +814,205 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(page.getByRole('table').locator('tbody tr').first()).toContainText('run-00')
   })
 
-  test('shows an estimated wait on Recent Runs and Compare while their requests are pending', async ({ page }) => {
+  test('centers the Recent Runs estimate below the filters', async ({ page }) => {
     const recent = Promise.withResolvers()
-    const comparison = Promise.withResolvers()
     await page.route('**/api/modules/workflow-validation/test-suites?**', async route => {
       await recent.promise
       return route.fulfill({ json: recentPage([{ ...summaryRows[0], suite: 'release_gate' }]) })
     })
-    await page.route('**/api/modules/workflow-validation/compare-runs**', async route => {
-      await comparison.promise
-      return route.fulfill({ json: { runs: [] } })
-    })
     await page.goto('/#/workflow-validation/recent-runs')
+    const filters = page.getByRole('form', { name: 'Run filters' })
+    const results = page.getByTestId('workflow-results')
     const recentBar = page.getByRole('progressbar', { name: 'Loading recent runs…' })
-    await expect(recentBar).toBeVisible()
-    await expect(recentBar).toHaveAttribute('aria-valuetext', /About \d+ s left/)
-    recent.resolve()
+    try {
+      await expect(filters.getByRole('searchbox', { name: 'Run ID' })).toBeEnabled()
+      await expect(filters.getByRole('button', { name: 'Suite runs only' })).toBeEnabled()
+      await expect(results).toHaveCSS('filter', /blur\(/)
+      await expect(results).toHaveAttribute('inert', '')
+      await expect(recentBar).toBeVisible()
+      await expect(recentBar).toHaveAttribute('aria-valuetext', /About \d+ s left/)
+      const [filterBox, resultsBox, barBox] = await Promise.all([
+        filters.boundingBox(), results.boundingBox(), page.getByTestId('workflow-load-progress').boundingBox()
+      ])
+      expect(barBox.y).toBeGreaterThan(filterBox.y + filterBox.height)
+      expect(barBox.x + barBox.width / 2).toBeCloseTo(resultsBox.x + resultsBox.width / 2, 0)
+      expect(barBox.y + barBox.height / 2).toBeCloseTo(resultsBox.y + resultsBox.height / 2, 0)
+    } finally {
+      recent.resolve()
+    }
     await expect(page.getByText('Showing 1–1 of 1 runs')).toBeVisible()
+    await expect(results).toHaveAttribute('aria-busy', 'false')
+    await expect(results).toHaveCSS('filter', 'none')
     await expect(recentBar).toHaveCount(0)
+  })
 
-    await page.getByRole('button', { name: 'Compare', exact: true }).click()
-    const compareBar = page.getByRole('progressbar', { name: 'Loading comparison…' })
-    await expect(compareBar).toBeVisible()
-    comparison.resolve()
-    await expect(compareBar).toHaveCount(0)
+  test('keeps Compare filters active while the latest comparison loads under the blur', async ({ page }) => {
+    const runOptions = Promise.withResolvers()
+    const initial = Promise.withResolvers()
+    const latest = Promise.withResolvers()
+    const runs = ['target', 'baseline', 'earlier'].map((invocationId, index) => ({ invocationId,
+      latestTimestamp: new Date(Date.UTC(2026, 10, 19 - index)).toISOString(), tests: 1 }))
+    await page.route('**/api/modules/workflow-validation/filters', route =>
+      route.fulfill({ json: { versions: [], testSuites: [{ value: 'release_gate', count: 3 }] } }))
+    await page.route(url => url.pathname.endsWith('/workflow-validation/compare-runs'), async route => {
+      await runOptions.promise
+      return route.fulfill({ json: { runs } })
+    })
+    await page.route(url => url.pathname.endsWith('/workflow-validation/run-compare'), async route => {
+      const changed = new URL(route.request().url()).searchParams.get('baselineInvocation') === 'earlier'
+      await (changed ? latest.promise : initial.promise)
+      const workflowLabel = changed ? 'Latest comparison result' : 'Older comparison result'
+      return route.fulfill({ json: { rows: [{ workflow: workflowLabel, workflowLabel, change: 'same' }] } })
+    })
+
+    const filters = page.getByRole('group', { name: 'Comparison filters' })
+    const results = page.getByTestId('workflow-results')
+    const bar = page.getByRole('progressbar', { name: 'Loading comparison…' })
+    try {
+      await page.goto('/#/workflow-validation/compare')
+      await expect(bar).toBeVisible()
+      const originalBar = await bar.elementHandle()
+      runOptions.resolve()
+      const baseline = filters.getByRole('combobox', { name: 'Baseline Test Run' })
+      await expect(baseline).toBeEnabled()
+      await expect(baseline).toHaveValue('baseline')
+      await expect(results).toHaveCSS('filter', /blur\(/)
+      await expect(results).toHaveAttribute('inert', '')
+      expect(await originalBar.evaluate(element => element.isConnected)).toBe(true)
+      const [filterBox, barBox] = await Promise.all([filters.boundingBox(), bar.boundingBox()])
+      expect(barBox.y).toBeGreaterThan(filterBox.y + filterBox.height)
+
+      await baseline.selectOption('earlier')
+      await expect(results).toHaveAttribute('aria-busy', 'true')
+      latest.resolve()
+      await expect(page.getByRole('button', { name: 'Latest comparison result' })).toBeVisible()
+      await expect(results).toHaveCSS('filter', 'none')
+      await expect(bar).toHaveCount(0)
+    } finally {
+      runOptions.resolve()
+      initial.resolve()
+      latest.resolve()
+    }
+  })
+
+  test('shows Trends filters while charts and run history load under the blur', async ({ page }) => {
+    const resultsLookup = Promise.withResolvers()
+    await page.route('**/api/modules/workflow-validation/filters', route => route.fulfill({ json: {
+      versions: [{ value: '3.6', count: 1 }], testSuites: [{ value: 'release_gate', count: 1 }]
+    } }))
+    await page.route(url => url.pathname.endsWith('/workflow-validation/test-suites'), async route => {
+      await resultsLookup.promise
+      return route.fulfill({ json: { rows: [{ suite: 'release_gate', invocationId: 'run-1', rhoaiVersion: '3.6',
+        timestamp: '2026-11-18T12:00:00Z', tests: 2, passed: 2, failed: 0, passRate: 1, productBugs: [] }] } })
+    })
+
+    const filters = page.getByRole('group', { name: 'Trend filters' })
+    const results = page.getByTestId('workflow-results')
+    const bar = page.getByRole('progressbar', { name: 'Loading workflow trends…' })
+    try {
+      await page.goto('/#/workflow-validation/workflows?datePreset=all')
+      await expect(filters.getByRole('combobox', { name: 'Date Range' })).toBeEnabled()
+      await expect(filters.getByRole('combobox', { name: 'Test Suite' })).toHaveValue('release_gate')
+      await expect(results).toHaveCSS('filter', /blur\(/)
+      await expect(results).toHaveAttribute('inert', '')
+      await expect(bar).toBeVisible()
+      const [filterBox, barBox] = await Promise.all([filters.boundingBox(), bar.boundingBox()])
+      expect(barBox.y).toBeGreaterThan(filterBox.y + filterBox.height)
+    } finally {
+      resultsLookup.resolve()
+    }
+    await expect(page.getByRole('heading', { name: 'Run History' })).toBeVisible()
+    await expect(results).toHaveCSS('filter', 'none')
+    await expect(bar).toHaveCount(0)
+  })
+
+  test('lets users choose a Trends suite before the default lookup finishes', async ({ page }) => {
+    const fallback = Promise.withResolvers()
+    const defaultLookups = []
+    const chosenRuns = []
+    await page.route('**/api/modules/workflow-validation/filters', route => route.fulfill({ json: {
+      versions: [{ value: '3.6', count: 1 }], testSuites: [{ value: 'smoke', count: 1 }, { value: 'productization', count: 1 }]
+    } }))
+    await page.route(url => url.pathname.endsWith('/workflow-validation/test-suites'), async route => {
+      const params = new URL(route.request().url()).searchParams
+      const suite = params.get('suite')
+      if (!suite) {
+        defaultLookups.push(Object.fromEntries(params))
+        await fallback.promise
+        return route.fulfill({ json: { rows: [{ suite: 'smoke' }] } })
+      }
+      chosenRuns.push(Object.fromEntries(params))
+      return route.fulfill({ json: { rows: [{ suite, invocationId: 'chosen-run', rhoaiVersion: '3.6',
+        timestamp: '2026-11-18T12:00:00Z', tests: 2, passed: 2, failed: 0, passRate: 1, productBugs: [] }] } })
+    })
+
+    const filters = page.getByRole('group', { name: 'Trend filters' })
+    const suite = filters.getByRole('combobox', { name: 'Test Suite' })
+    try {
+      await page.goto('/#/workflow-validation/workflows?datePreset=all')
+      await expect.poll(() => defaultLookups).toEqual([{ limit: '1', includeBugs: 'false' }])
+      await expect(suite).toBeEnabled()
+      await filters.getByRole('combobox', { name: 'RHOAI Version' }).selectOption('3.6')
+      await expect.poll(() => defaultLookups.at(-1)).toMatchObject({ version: '3.6', limit: '1', includeBugs: 'false' })
+      await suite.selectOption('productization')
+      await expect(page.getByRole('heading', { name: 'Run History' })).toBeVisible()
+      await expect(page.getByTestId('workflow-results')).toHaveAttribute('aria-busy', 'false')
+      await expect(suite).toHaveValue('productization')
+      expect(chosenRuns).toEqual([{ suite: 'productization', version: '3.6' }])
+    } finally {
+      fallback.resolve()
+    }
+  })
+
+  test('keeps Jira filters visible and blurs results until both Jira responses are ready', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 900 })
+    await page.emulateMedia({ colorScheme: 'dark' })
+    const filtersLookup = Promise.withResolvers()
+    const issues = Promise.withResolvers()
+    const priority = Promise.withResolvers()
+    await page.route('**/api/modules/workflow-validation/filters', async route => {
+      await filtersLookup.promise
+      return route.fulfill({ json: { versions: [], workflows: [], testSuites: [] } })
+    })
+    await page.route('**/api/modules/workflow-validation/bugs?**', async route => {
+      await issues.promise
+      return route.fulfill({ json: { bugs: [], total: 0, nextCursor: null, byAction: [], kpis: { total: 0, opened: 0, distinctJira: 0 } } })
+    })
+    await page.route(url => url.pathname.endsWith('/api/modules/workflow-validation/bugs/open-priority'), async route => {
+      await priority.promise
+      return route.fulfill({ json: { total: 0, blocker: 0, critical: 0, issues: [] } })
+    })
+
+    const filters = page.getByRole('group', { name: 'Jira filters' })
+    const results = page.getByTestId('workflow-results')
+    const bar = page.getByRole('progressbar', { name: 'Loading Jira issues…' })
+    try {
+      await page.goto('/#/workflow-validation/activity')
+      await expect(filters).toBeVisible()
+      await expect(results).toHaveAttribute('aria-busy', 'true')
+      await expect(results).toHaveCSS('filter', /blur\(/)
+      await expect(bar).toBeVisible()
+      const [filterBox, resultsBox, barBox] = await Promise.all([
+        filters.boundingBox(), results.boundingBox(), page.getByTestId('workflow-load-progress').boundingBox()
+      ])
+      expect(barBox.y).toBeGreaterThan(filterBox.y + filterBox.height)
+      expect(barBox.x + barBox.width / 2).toBeCloseTo(resultsBox.x + resultsBox.width / 2, 0)
+
+      filtersLookup.resolve()
+      await expect(filters.getByRole('combobox', { name: 'View By' })).toBeEnabled()
+      const issuesResponse = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/workflow-validation/bugs'))
+      issues.resolve()
+      await (await issuesResponse).finished()
+      await expect(results).toHaveAttribute('aria-busy', 'true')
+      await expect(bar).toBeVisible()
+    } finally {
+      filtersLookup.resolve()
+      issues.resolve()
+      priority.resolve()
+    }
+    await expect(page.getByRole('heading', { name: 'Jira Issues', exact: true })).toBeVisible()
+    await expect(results).toHaveCSS('filter', 'none')
+    await expect(bar).toHaveCount(0)
   })
 
   test('retains nearby pages after backend cache expiry and fetches only a missing edge page', async ({ page }) => {
@@ -2050,6 +2225,8 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await suite.selectOption('release_gate')
     await expect(run).toHaveValue('release-1')
     await expect(page).toHaveURL(/testSuite=release_gate&invocationId=release-1/)
+    await expect(page.getByTestId('workflow-results')).toHaveAttribute('aria-busy', 'false')
+    await expect(page.getByRole('progressbar', { name: 'Loading Jira issues…' })).toHaveCount(0)
     const released = page.waitForResponse(response => response.url().includes(requestPath + 'test-suites?suite=smoke'))
     releaseOldLookup()
     await (await released).finished()

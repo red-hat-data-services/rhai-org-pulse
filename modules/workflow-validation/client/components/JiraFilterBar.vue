@@ -83,12 +83,12 @@ import { defaultDateRange, formatDate, formatSuiteName, highestNumberedVersion, 
 const filters = defineModel('filters', { type: Object, required: true })
 const emit = defineEmits(['change'])
 const ready = defineModel('ready', { type: Boolean, default: false })
+const loading = defineModel('loading', { type: Boolean, default: true })
 const { getFilters, getTestSuite, getTestSuites, getWorkflows } = useWorkflowValidation()
 const options = ref({ versions: [], workflows: [], testSuites: [] })
 const workflows = ref([])
 const suiteRuns = ref([])
 const initialized = ref(false)
-const loading = ref(true)
 const loadError = ref(false)
 let selectionRequest = 0
 const inputClass = 'min-w-0 max-w-full text-sm font-normal rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100 px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-red-500/40'
