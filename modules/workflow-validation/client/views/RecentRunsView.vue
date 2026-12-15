@@ -36,10 +36,10 @@
       </div>
       <div class="mt-4 flex flex-wrap gap-3">
         <button ref="clearFiltersButton" type="button" :class="buttonClass" @click="clearFilters">Clear filters</button>
-        <button type="button" :aria-pressed="draft.bugsOnly" :disabled="loading || searchPending"
+        <button type="button" :aria-pressed="draft.bugsOnly"
           :class="[buttonClass, draft.bugsOnly ? 'bg-primary-50 ring-1 ring-primary-400 dark:bg-primary-900/30' : '']"
           @click="draft.bugsOnly = !draft.bugsOnly; applyFilters()">Contains bugs only</button>
-        <button type="button" :aria-pressed="draft.suiteRunsOnly" :disabled="loading || searchPending"
+        <button type="button" :aria-pressed="draft.suiteRunsOnly"
           :class="[buttonClass, draft.suiteRunsOnly ? 'bg-primary-50 ring-1 ring-primary-400 dark:bg-primary-900/30' : '']"
           @click="draft.suiteRunsOnly = !draft.suiteRunsOnly; applyFilters()">Suite runs only</button>
       </div>
@@ -54,105 +54,106 @@
         </li>
       </ul>
     </form>
-    <div v-if="error || restoreError" role="alert" class="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-5 dark:border-amber-800 dark:bg-amber-900/20">
-      <p class="text-sm text-gray-800 dark:text-gray-200">{{ restoreError || error }}</p>
-      <p v-if="hasLoaded" class="mt-1 text-sm text-gray-600 dark:text-gray-300">The previous results are still shown.</p>
-      <button v-if="!restoreError" type="button" :disabled="loading || searchPending" class="mt-2 text-sm font-semibold text-primary-700 dark:text-primary-300" @click="retryRuns">{{ restartRequired ? 'Return to first page' : 'Retry' }}</button>
-    </div>
-    <p v-if="searchPending || (loading && !hasLoadProgress)" role="status" class="mb-4 text-sm text-gray-500 dark:text-gray-400">{{ hasLoaded ? 'Updating recent runs…' : 'Loading recent runs…' }}</p>
-    <p v-if="bugFilterIncomplete" role="status" class="mb-4 text-sm text-amber-700 dark:text-amber-300">Some bug counts are unavailable. This filter shows only verified matches.</p>
-    <VersionSummaryPanel v-if="hasLoaded" class="mb-5" :summary="summary" :aria-busy="loading || searchPending"
-      :show-bug-search="!loading && !searchPending && !error && !restoreError && !invalidDateRange" />
-    <div v-if="hasLoaded" :aria-busy="loading" class="overflow-hidden rounded-xl border border-gray-100 bg-white dark:border-gray-700 dark:bg-gray-800">
-      <div ref="tableScroll" role="region" aria-label="Recent runs table" tabindex="0" @focusin="revealFocusedRow($event.target)"
-        class="table-scroll relative overflow-auto focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-500">
-        <table class="compact-summary w-full min-w-[66rem] table-fixed text-left text-sm">
-          <caption class="sr-only">Recent Workflow Validation runs. Select a run to open its details.</caption>
-          <colgroup>
-            <col v-for="(width, index) in columnWidths" :key="index" :style="{ width: `${width}%` }">
-          </colgroup>
-          <thead class="sticky top-0 z-10 bg-white text-xs uppercase tracking-wide text-gray-500 dark:bg-gray-800 dark:text-gray-400">
-            <tr>
-              <th v-for="column in columns" :key="column.field" scope="col" :aria-label="column.label" :aria-sort="applied.sortField === column.field ? (applied.sortDir === 'asc' ? 'ascending' : 'descending') : 'none'" class="p-0">
-                <button type="button" :aria-label="column.sortLabel"
-                  class="flex min-h-12 w-full cursor-pointer items-center justify-between gap-3 px-5 py-3 text-left hover:bg-gray-50 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-500 dark:hover:bg-gray-700/30"
-                  @click="setSort(column)">
-                  <span>{{ column.label }}</span>
-                  <span aria-hidden="true" class="shrink-0 text-sm">{{ applied.sortField === column.field ? (applied.sortDir === 'asc' ? '↑' : '↓') : '↕' }}</span>
-                </button>
-              </th>
-              <th scope="col" aria-label="Issues found" class="px-5 py-3">Issues found</th>
-              <th v-for="column in countColumns" :key="column.key" scope="col" :aria-label="column.label" class="px-4 py-3 text-right">{{ column.label }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="run in runs" :key="JSON.stringify([run.suite, run.invocationId])" :tabindex="canOpen(run) ? 0 : undefined" :aria-label="canOpen(run) ? `Open run ${run.invocationId}` : undefined"
-              class="border-b border-gray-50 dark:border-gray-700" :class="canOpen(run) ? 'cursor-pointer hover:bg-gray-50 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-500 dark:hover:bg-gray-700/30' : ''"
-              @click="openRun(run, $event)" @keydown.enter.prevent="openRun(run, $event)">
-              <td class="px-5 py-4">
-                <div class="font-medium text-gray-900 dark:text-gray-100">{{ run.suite ? formatSuiteName(run.suite) : 'Test suite unavailable' }}
-                  <span v-if="run.suiteRun === true" data-testid="run-kind" title="This run has a suite plan with expected workflows."
-                    class="ml-1 inline-block whitespace-nowrap rounded-full bg-primary-50 px-2 py-0.5 text-xs font-medium text-primary-700 dark:bg-primary-900/30 dark:text-primary-200">Suite run</span>
-                  <span v-else-if="run.suiteRun === false" data-testid="run-kind" title="This run was not started as a test suite, so it has no expected set of workflows."
-                    class="ml-1 inline-block whitespace-nowrap rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-600 dark:bg-gray-700 dark:text-gray-300">Ad hoc</span>
-                </div>
-                <div class="mt-1 break-all font-mono text-xs text-gray-500 dark:text-gray-400">{{ run.invocationId }}</div>
-              </td>
-              <td class="break-words px-5 py-4 font-mono text-xs text-gray-600 dark:text-gray-300">{{ run.rhoaiVersion ? versionLabel(run.rhoaiVersion) : 'Version unavailable' }}</td>
-              <td class="whitespace-nowrap px-5 py-4 text-gray-600 dark:text-gray-300">
-                <time v-if="run.buildDateStatus === 'verified' && validTime(run.buildDate)" :datetime="run.buildDate">
-                  <span class="inline-block whitespace-nowrap">{{ recordedTime(run.buildDate).split(', ')[0] }},</span>{{ ' ' }}<span class="inline-block whitespace-nowrap">{{ recordedTime(run.buildDate).split(', ')[1] }}</span>
-                </time>
-                <span v-else title="No verified RHOAI operator image build time is recorded for this run.">unavailable</span>
-                <div class="mt-1 text-xs">
-                  <button v-if="run.fbcFragment" type="button" aria-haspopup="dialog"
-                    class="cursor-pointer rounded font-medium text-primary-700 underline hover:text-primary-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 dark:text-primary-300"
-                    @click.stop="openFbc(run.fbcFragment, $event.currentTarget)" @keydown.enter.stop>{{ run.fbcFragment.status === 'unavailable' ? 'FBC unavailable' : 'View FBC' }}</button>
-                  <span v-else class="text-gray-500 dark:text-gray-400">FBC not recorded</span>
-                </div>
-              </td>
-              <td class="whitespace-nowrap px-5 py-4 text-gray-600 dark:text-gray-300">
-                <time v-if="validTime(run.timestamp)" :datetime="run.timestamp">
-                  <span class="inline-block whitespace-nowrap">{{ recordedTime(run.timestamp).split(', ')[0] }},</span>{{ ' ' }}<span class="inline-block whitespace-nowrap">{{ recordedTime(run.timestamp).split(', ')[1] }}</span>
-                </time>
-                <template v-else-if="run.hasExecutions === false">
-                  <span class="block">No execution recorded</span>
-                  <time v-if="validTime(run.announcedAt)" :datetime="run.announcedAt" class="mt-1 block text-xs text-gray-500 dark:text-gray-400">
-                    Announced {{ recordedTime(run.announcedAt) }}
-                  </time>
-                </template>
-                <span v-else>Unavailable</span>
-              </td>
-              <td class="px-5 py-4">
-                <a v-if="run.bugTickets?.status === 'ready' && safeExternalUrl(run.bugTickets.url)"
-                  :href="safeExternalUrl(run.bugTickets.url)" target="_blank" rel="noopener noreferrer"
-                  :aria-label="`Open Jira issues for run ${run.invocationId} (opens in a new tab)`"
-                  class="whitespace-nowrap font-medium text-primary-700 underline hover:text-primary-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 dark:text-primary-300"
-                  @click.stop @keydown.enter.stop>Jira issues <span aria-hidden="true">↗</span></a>
-                <span v-else-if="run.bugTickets?.status === 'empty'" class="text-xs text-gray-500 dark:text-gray-400" title="No eligible Jira issues are recorded for this run.">No issues recorded</span>
-                <span v-else class="text-xs text-gray-500 dark:text-gray-400" title="Issue associations or Jira labels could not be verified. Use Refresh to retry.">Issues unavailable</span>
-              </td>
-              <td v-for="column in countColumns" :key="column.key" class="px-4 py-4 text-right tabular-nums" :title="countTitle(run, column)"
-                :class="run[column.key] > 0 && column.tone ? column.tone : 'text-gray-600 dark:text-gray-300'">
-                <span>{{ countText(run, column) }}</span>
-                <span v-if="column.key === 'workflows' && run.suiteRun === true" data-testid="run-workflows-missing"
-                  class="mt-1 block whitespace-normal text-xs leading-tight text-gray-500 dark:text-gray-400">
-                  {{ missingResultsText(run) }}
-                </span>
-                <CiStatusBadge v-if="column.key === 'workflows' && run.ciStatusAvailable"
-                  :status="ciStatusFor(run)" class="mt-1" />
-              </td>
-            </tr>
-            <tr v-if="!runs.length"><td colspan="11" class="px-5 py-12 text-center text-gray-500 dark:text-gray-400">{{ page.total ? 'This page has changed. Use Previous to return to the first page.' : hasFilters ? 'No runs match these filters.' : 'No runs are available.' }}</td></tr>
-          </tbody>
-        </table>
+    <WorkflowLoadingResults label="Loading recent runs…" :loading="loading || searchPending" :placeholder="!hasLoaded">
+      <div v-if="error || restoreError" role="alert" class="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-5 dark:border-amber-800 dark:bg-amber-900/20">
+        <p class="text-sm text-gray-800 dark:text-gray-200">{{ restoreError || error }}</p>
+        <p v-if="hasLoaded" class="mt-1 text-sm text-gray-600 dark:text-gray-300">The previous results are still shown.</p>
+        <button v-if="!restoreError" type="button" :disabled="loading || searchPending" class="mt-2 text-sm font-semibold text-primary-700 dark:text-primary-300" @click="retryRuns">{{ restartRequired ? 'Return to first page' : 'Retry' }}</button>
       </div>
-      <nav aria-label="Recent run pages" class="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
-        <p aria-live="polite" class="text-sm text-gray-600 dark:text-gray-300">Showing {{ page.start }}–{{ page.end }} of {{ page.total }} runs</p>
-        <div class="flex gap-3"><button type="button" aria-label="Previous page" :disabled="loading || searchPending || page.previousCursor === null" :class="buttonClass" @click="loadPage(page.previousCursor)">Previous</button><button type="button" aria-label="Next page" :disabled="loading || searchPending || page.nextCursor === null" :class="buttonClass" @click="loadPage(page.nextCursor)">Next</button></div>
-      </nav>
-      <p class="border-t border-gray-100 px-5 py-3 text-xs text-gray-500 dark:border-gray-700 dark:text-gray-400">— means a count is unavailable. For a suite run, Workflows shows planned workflows with a recorded result / planned workflows. Passed, Failed, and Skipped count tasks.</p>
-    </div>
+      <p v-if="bugFilterIncomplete" role="status" class="mb-4 text-sm text-amber-700 dark:text-amber-300">Some bug counts are unavailable. This filter shows only verified matches.</p>
+      <VersionSummaryPanel v-if="hasLoaded" class="mb-5" :summary="summary"
+        :show-bug-search="!loading && !searchPending && !error && !restoreError && !invalidDateRange" />
+      <div v-if="hasLoaded" class="overflow-hidden rounded-xl border border-gray-100 bg-white dark:border-gray-700 dark:bg-gray-800">
+        <div ref="tableScroll" role="region" aria-label="Recent runs table" tabindex="0" @focusin="revealFocusedRow($event.target)"
+          class="table-scroll relative overflow-auto focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-500">
+          <table class="compact-summary w-full min-w-[66rem] table-fixed text-left text-sm">
+            <caption class="sr-only">Recent Workflow Validation runs. Select a run to open its details.</caption>
+            <colgroup>
+              <col v-for="(width, index) in columnWidths" :key="index" :style="{ width: `${width}%` }">
+            </colgroup>
+            <thead class="sticky top-0 z-10 bg-white text-xs uppercase tracking-wide text-gray-500 dark:bg-gray-800 dark:text-gray-400">
+              <tr>
+                <th v-for="column in columns" :key="column.field" scope="col" :aria-label="column.label" :aria-sort="applied.sortField === column.field ? (applied.sortDir === 'asc' ? 'ascending' : 'descending') : 'none'" class="p-0">
+                  <button type="button" :aria-label="column.sortLabel"
+                    class="flex min-h-12 w-full cursor-pointer items-center justify-between gap-3 px-5 py-3 text-left hover:bg-gray-50 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-500 dark:hover:bg-gray-700/30"
+                    @click="setSort(column)">
+                    <span>{{ column.label }}</span>
+                    <span aria-hidden="true" class="shrink-0 text-sm">{{ applied.sortField === column.field ? (applied.sortDir === 'asc' ? '↑' : '↓') : '↕' }}</span>
+                  </button>
+                </th>
+                <th scope="col" aria-label="Issues found" class="px-5 py-3">Issues found</th>
+                <th v-for="column in countColumns" :key="column.key" scope="col" :aria-label="column.label" class="px-4 py-3 text-right">{{ column.label }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="run in runs" :key="JSON.stringify([run.suite, run.invocationId])" :tabindex="canOpen(run) ? 0 : undefined" :aria-label="canOpen(run) ? `Open run ${run.invocationId}` : undefined"
+                class="border-b border-gray-50 dark:border-gray-700" :class="canOpen(run) ? 'cursor-pointer hover:bg-gray-50 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-500 dark:hover:bg-gray-700/30' : ''"
+                @click="openRun(run, $event)" @keydown.enter.prevent="openRun(run, $event)">
+                <td class="px-5 py-4">
+                  <div class="font-medium text-gray-900 dark:text-gray-100">{{ run.suite ? formatSuiteName(run.suite) : 'Test suite unavailable' }}
+                    <span v-if="run.suiteRun === true" data-testid="run-kind" title="This run has a suite plan with expected workflows."
+                      class="ml-1 inline-block whitespace-nowrap rounded-full bg-primary-50 px-2 py-0.5 text-xs font-medium text-primary-700 dark:bg-primary-900/30 dark:text-primary-200">Suite run</span>
+                    <span v-else-if="run.suiteRun === false" data-testid="run-kind" title="This run was not started as a test suite, so it has no expected set of workflows."
+                      class="ml-1 inline-block whitespace-nowrap rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-600 dark:bg-gray-700 dark:text-gray-300">Ad hoc</span>
+                  </div>
+                  <div class="mt-1 break-all font-mono text-xs text-gray-500 dark:text-gray-400">{{ run.invocationId }}</div>
+                </td>
+                <td class="break-words px-5 py-4 font-mono text-xs text-gray-600 dark:text-gray-300">{{ run.rhoaiVersion ? versionLabel(run.rhoaiVersion) : 'Version unavailable' }}</td>
+                <td class="whitespace-nowrap px-5 py-4 text-gray-600 dark:text-gray-300">
+                  <time v-if="run.buildDateStatus === 'verified' && validTime(run.buildDate)" :datetime="run.buildDate">
+                    <span class="inline-block whitespace-nowrap">{{ recordedTime(run.buildDate).split(', ')[0] }},</span>{{ ' ' }}<span class="inline-block whitespace-nowrap">{{ recordedTime(run.buildDate).split(', ')[1] }}</span>
+                  </time>
+                  <span v-else title="No verified RHOAI operator image build time is recorded for this run.">unavailable</span>
+                  <div class="mt-1 text-xs">
+                    <button v-if="run.fbcFragment" type="button" aria-haspopup="dialog"
+                      class="cursor-pointer rounded font-medium text-primary-700 underline hover:text-primary-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 dark:text-primary-300"
+                      @click.stop="openFbc(run.fbcFragment, $event.currentTarget)" @keydown.enter.stop>{{ run.fbcFragment.status === 'unavailable' ? 'FBC unavailable' : 'View FBC' }}</button>
+                    <span v-else class="text-gray-500 dark:text-gray-400">FBC not recorded</span>
+                  </div>
+                </td>
+                <td class="whitespace-nowrap px-5 py-4 text-gray-600 dark:text-gray-300">
+                  <time v-if="validTime(run.timestamp)" :datetime="run.timestamp">
+                    <span class="inline-block whitespace-nowrap">{{ recordedTime(run.timestamp).split(', ')[0] }},</span>{{ ' ' }}<span class="inline-block whitespace-nowrap">{{ recordedTime(run.timestamp).split(', ')[1] }}</span>
+                  </time>
+                  <template v-else-if="run.hasExecutions === false">
+                    <span class="block">No execution recorded</span>
+                    <time v-if="validTime(run.announcedAt)" :datetime="run.announcedAt" class="mt-1 block text-xs text-gray-500 dark:text-gray-400">
+                      Announced {{ recordedTime(run.announcedAt) }}
+                    </time>
+                  </template>
+                  <span v-else>Unavailable</span>
+                </td>
+                <td class="px-5 py-4">
+                  <a v-if="run.bugTickets?.status === 'ready' && safeExternalUrl(run.bugTickets.url)"
+                    :href="safeExternalUrl(run.bugTickets.url)" target="_blank" rel="noopener noreferrer"
+                    :aria-label="`Open Jira issues for run ${run.invocationId} (opens in a new tab)`"
+                    class="whitespace-nowrap font-medium text-primary-700 underline hover:text-primary-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 dark:text-primary-300"
+                    @click.stop @keydown.enter.stop>Jira issues <span aria-hidden="true">↗</span></a>
+                  <span v-else-if="run.bugTickets?.status === 'empty'" class="text-xs text-gray-500 dark:text-gray-400" title="No eligible Jira issues are recorded for this run.">No issues recorded</span>
+                  <span v-else class="text-xs text-gray-500 dark:text-gray-400" title="Issue associations or Jira labels could not be verified. Use Refresh to retry.">Issues unavailable</span>
+                </td>
+                <td v-for="column in countColumns" :key="column.key" class="px-4 py-4 text-right tabular-nums" :title="countTitle(run, column)"
+                  :class="run[column.key] > 0 && column.tone ? column.tone : 'text-gray-600 dark:text-gray-300'">
+                  <span>{{ countText(run, column) }}</span>
+                  <span v-if="column.key === 'workflows' && run.suiteRun === true" data-testid="run-workflows-missing"
+                    class="mt-1 block whitespace-normal text-xs leading-tight text-gray-500 dark:text-gray-400">
+                    {{ missingResultsText(run) }}
+                  </span>
+                  <CiStatusBadge v-if="column.key === 'workflows' && run.ciStatusAvailable"
+                    :status="ciStatusFor(run)" class="mt-1" />
+                </td>
+              </tr>
+              <tr v-if="!runs.length"><td colspan="11" class="px-5 py-12 text-center text-gray-500 dark:text-gray-400">{{ page.total ? 'This page has changed. Use Previous to return to the first page.' : hasFilters ? 'No runs match these filters.' : 'No runs are available.' }}</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <nav aria-label="Recent run pages" class="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+          <p aria-live="polite" class="text-sm text-gray-600 dark:text-gray-300">Showing {{ page.start }}–{{ page.end }} of {{ page.total }} runs</p>
+          <div class="flex gap-3"><button type="button" aria-label="Previous page" :disabled="loading || searchPending || page.previousCursor === null" :class="buttonClass" @click="loadPage(page.previousCursor)">Previous</button><button type="button" aria-label="Next page" :disabled="loading || searchPending || page.nextCursor === null" :class="buttonClass" @click="loadPage(page.nextCursor)">Next</button></div>
+        </nav>
+        <p class="border-t border-gray-100 px-5 py-3 text-xs text-gray-500 dark:border-gray-700 dark:text-gray-400">— means a count is unavailable. For a suite run, Workflows shows planned workflows with a recorded result / planned workflows. Passed, Failed, and Skipped count tasks.</p>
+      </div>
+    </WorkflowLoadingResults>
     <RunFbcDialog v-if="selectedFbc" :fragment="selectedFbc" @close="closeFbc" />
   </div>
 </template>
@@ -160,7 +161,7 @@
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { X } from 'lucide-vue-next'
 import { formatSuiteName, syncQueryParams, useWorkflowValidation } from '../composables/useWorkflowValidation'
-import { WORKFLOW_LOAD_PROGRESS, useTrackedWorkflowLoad } from '../composables/useWorkflowLoadProgress'
+import { useTrackedWorkflowLoad } from '../composables/useWorkflowLoadProgress'
 import { useRecentRunsPageCache } from '../composables/useRecentRunsPageCache'
 import { useCiStatuses } from '../composables/useCiStatuses'
 import CiStatusBadge from '../components/CiStatusBadge.vue'
@@ -168,12 +169,12 @@ import RecentVersionSelect from '../components/RecentVersionSelect.vue'
 import RecentFilterSelect from '../components/RecentFilterSelect.vue'
 import RunFbcDialog from '../components/RunFbcDialog.vue'
 import VersionSummaryPanel from '../components/VersionSummaryPanel.vue'
+import WorkflowLoadingResults from '../components/WorkflowLoadingResults.vue'
 import * as versionRules from '../../lib/versions.js'
 import { safeExternalUrl } from '../utils/external-url'
 import '../styles/mobile-menu.css'
 const { normalizeVersions, versionLabel } = versionRules
 const nav = inject('moduleNav', null)
-const hasLoadProgress = Boolean(inject(WORKFLOW_LOAD_PROGRESS, null))
 const { getRecentRuns } = useWorkflowValidation()
 const trackLoad = useTrackedWorkflowLoad()
 const pageCache = useRecentRunsPageCache(getRecentRuns)

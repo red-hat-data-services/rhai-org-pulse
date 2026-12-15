@@ -266,9 +266,9 @@ export function useWorkflowValidation() {
   const getOpenPriorityBugs = (params, options) => request('open-priority-bugs', `bugs/open-priority${buildQuery(params, {})}`, options)
   const getWorkflows = (extra = {}) => withFilters('workflows', ['version', 'q', 'testSuite', 'dateFrom', 'dateTo'], extra)
   const getWorkflowHistory = (workflow) => withFilters('workflow-history', ['version', 'dateFrom', 'dateTo'], { workflow })
-  const getCompareRuns = (testSuite = '') => request('compare-runs', `compare-runs${buildQuery({ testSuite }, {})}`)
-  const getRunCompare = (baselineInvocation, targetInvocation, testSuite) => request('run-compare', `run-compare${buildQuery({ baselineInvocation, targetInvocation, testSuite }, {})}`)
-  const getTestSuites = (params = {}) => request('test-suites', `test-suites${buildQuery(params, {})}`)
+  const getCompareRuns = (testSuite = '', ...options) => request('compare-runs', `compare-runs${buildQuery({ testSuite }, {})}`, ...options)
+  const getRunCompare = (baselineInvocation, targetInvocation, testSuite, ...options) => request('run-compare', `run-compare${buildQuery({ baselineInvocation, targetInvocation, testSuite }, {})}`, ...options)
+  const getTestSuites = (params = {}, ...options) => request('test-suites', `test-suites${buildQuery(params, {})}`, ...options)
   const getTestSuite = (suite, invocationId) => request('test-suite', `test-suites/${encodeURIComponent(suite)}/${encodeURIComponent(invocationId)}`)
 
   return {

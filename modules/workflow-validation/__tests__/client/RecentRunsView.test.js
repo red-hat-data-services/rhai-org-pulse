@@ -481,7 +481,7 @@ describe('Recent Runs', () => {
     apiRequest.mockReturnValue(new Promise(done => { resolve = done }))
     wrapper = mount(RecentRunsView)
     await flushPromises()
-    expect(wrapper.get('[role="status"]').text()).toContain('Loading')
+    expect(wrapper.get('[data-testid="workflow-results"]').attributes('aria-busy')).toBe('true')
     expect(wrapper.text()).not.toContain('No runs are available')
     resolve(page([]))
     await flushPromises()

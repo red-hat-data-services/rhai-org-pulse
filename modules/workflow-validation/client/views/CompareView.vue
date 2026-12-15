@@ -5,46 +5,44 @@
       <p class="text-sm text-gray-500 dark:text-gray-400 mt-0.5">Compare test results from two runs of the same test suite.</p>
     </div>
 
-    <div v-if="error" class="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-xl p-10 text-center">
-      <ServerCrashIcon :size="28" class="mx-auto mb-3 text-amber-500" />
-      <h3 class="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-2">Unable to load comparison</h3>
-      <p class="text-sm text-gray-600 dark:text-gray-400 max-w-md mx-auto">{{ error }}</p>
-      <button class="mt-4 px-4 py-2 rounded-lg bg-red-600 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50" :disabled="loading" @click="load">{{ loading ? 'Retrying…' : 'Retry' }}</button>
+    <div class="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-100 dark:border-gray-700/60 p-4 mb-6">
+      <fieldset aria-label="Comparison filters" class="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-4">
+        <div>
+          <label class="block text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-1.5">Test Suite</label>
+          <select v-model="selectedRun" aria-label="Test Suite" :class="inputClass" :disabled="!testRuns.length" @change="loadComparison({ refreshRuns: true })">
+            <option v-for="run in testRuns" :key="run.value" :value="run.value">{{ formatSuiteName(run.value) }}</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-1.5">Baseline Test Run</label>
+          <select v-model="baseline" aria-label="Baseline Test Run" :class="inputClass" :disabled="loadingRuns || runs.length < 2" @change="loadComparison()">
+            <option v-for="run in runs" :key="run.invocationId" :value="run.invocationId">{{ runLabel(run) }}</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-1.5">Target Test Run</label>
+          <select v-model="target" aria-label="Target Test Run" :class="inputClass" :disabled="loadingRuns || runs.length < 2" @change="loadComparison()">
+            <option v-for="run in runs" :key="run.invocationId" :value="run.invocationId">{{ runLabel(run) }}</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-1.5">Test</label>
+          <select v-model="selectedTest" aria-label="Test" :class="inputClass" :disabled="!result || loading" @change="syncComparisonQuery">
+            <option value="">All tests</option>
+            <option v-for="test in availableTests" :key="test.workflow" :value="test.workflow">{{ test.label }}</option>
+          </select>
+        </div>
+      </fieldset>
     </div>
 
-    <template v-else>
-      <div class="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-100 dark:border-gray-700/60 p-4 mb-6">
-        <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
-          <div>
-            <label class="block text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-1.5">Test Suite</label>
-            <select v-model="selectedRun" aria-label="Test Suite" :class="inputClass" @change="loadVersions">
-              <option v-for="run in testRuns" :key="run.value" :value="run.value">{{ formatSuiteName(run.value) }}</option>
-            </select>
-          </div>
-          <div>
-            <label class="block text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-1.5">Baseline Test Run</label>
-            <select v-model="baseline" aria-label="Baseline Test Run" :class="inputClass" @change="compare">
-              <option v-for="run in runs" :key="run.invocationId" :value="run.invocationId">{{ runLabel(run) }}</option>
-            </select>
-          </div>
-          <div>
-            <label class="block text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-1.5">Target Test Run</label>
-            <select v-model="target" aria-label="Target Test Run" :class="inputClass" @change="compare">
-              <option v-for="run in runs" :key="run.invocationId" :value="run.invocationId">{{ runLabel(run) }}</option>
-            </select>
-          </div>
-          <div>
-            <label class="block text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-1.5">Test</label>
-            <select v-model="selectedTest" aria-label="Test" :class="inputClass" :disabled="!result" @change="syncComparisonQuery">
-              <option value="">All tests</option>
-              <option v-for="test in availableTests" :key="test.workflow" :value="test.workflow">{{ test.label }}</option>
-            </select>
-          </div>
-        </div>
+    <WorkflowLoadingResults label="Loading comparison…" :loading="loading" :placeholder="!result">
+      <div v-if="error" class="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-xl p-10 text-center">
+        <ServerCrashIcon :size="28" class="mx-auto mb-3 text-amber-500" />
+        <h3 class="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-2">Unable to load comparison</h3>
+        <p class="text-sm text-gray-600 dark:text-gray-400 max-w-md mx-auto">{{ error }}</p>
+        <button class="mt-4 px-4 py-2 rounded-lg bg-red-600 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50" :disabled="loading" @click="loadComparison({ refreshFilters: true })">{{ loading ? 'Retrying…' : 'Retry' }}</button>
       </div>
-
-      <div v-if="loading" class="text-center py-10 text-gray-400 dark:text-gray-500">Comparing test runs…</div>
-      <p v-else-if="runs.length < 2" class="text-center py-10 text-sm text-gray-400 dark:text-gray-500">At least two recorded instances of this test run are required for comparison.</p>
+      <p v-else-if="!loading && runs.length < 2" class="text-center py-10 text-sm text-gray-400 dark:text-gray-500">At least two recorded instances of this test run are required for comparison.</p>
 
       <template v-else-if="result">
         <div class="grid grid-cols-2 md:grid-cols-5 gap-4 mb-6">
@@ -94,16 +92,17 @@
           </div>
         </div>
       </template>
-    </template>
+    </WorkflowLoadingResults>
   </div>
 </template>
 
 <script setup>
-import { computed, inject, onMounted, ref } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ServerCrash as ServerCrashIcon } from 'lucide-vue-next'
 import MetricCard from '../components/MetricCard.vue'
 import ProductBugStatus from '../components/ProductBugStatus.vue'
 import StatusBadge from '../components/StatusBadge.vue'
+import WorkflowLoadingResults from '../components/WorkflowLoadingResults.vue'
 import { compareTableValues, displayedTestOutcome, filters, formatDate, formatSuiteName, syncQueryParams, useWorkflowValidation } from '../composables/useWorkflowValidation'
 
 const nav = inject('moduleNav')
@@ -117,7 +116,9 @@ const baseline = ref(initialParams.baselineInvocation || '')
 const target = ref(initialParams.targetInvocation || '')
 const selectedTest = ref(initialParams.test || initialParams.workflow || '')
 const result = ref(null)
-const loading = ref(false)
+const loading = ref(true)
+const loadingRuns = ref(true)
+let request
 const error = ref('')
 const sortBy = ref('targetTimestamp')
 const sortDir = ref('desc')
@@ -168,60 +169,56 @@ function setSort(column) {
 }
 function sortMark(column) { return sortBy.value === column ? (sortDir.value === 'desc' ? '↓' : '↑') : '' }
 
-async function compare() {
-  if (!baseline.value || !target.value) return
+async function loadComparison({ refreshFilters = false, refreshRuns = false } = {}) {
+  request?.abort()
+  request = new AbortController()
+  const { signal } = request
   loading.value = true
+  loadingRuns.value = refreshFilters || refreshRuns
   error.value = ''
   try {
-    result.value = await getRunCompare(baseline.value, target.value, selectedRun.value)
-    const requestedTest = nav.params?.value?.workflow
-    if (!selectedTest.value && requestedTest && result.value.rows.some(row => row.workflow === requestedTest)) selectedTest.value = requestedTest
-    if (selectedTest.value && !result.value.rows.some(row => row.workflow === selectedTest.value)) selectedTest.value = ''
-    syncComparisonQuery()
-  } catch (err) {
-    result.value = null
-    error.value = err.data?.error || err.message || 'Failed to compare test runs'
-  } finally {
-    loading.value = false
-  }
-}
-
-async function loadVersions() {
-  loading.value = true
-  error.value = ''
-  result.value = null
-  try {
-    const data = await getCompareRuns(selectedRun.value)
-    runs.value = [...(data.runs || [])].sort((a, b) => String(b.latestTimestamp || '').localeCompare(String(a.latestTimestamp || '')))
-    if (runs.value.length >= 2) {
+    if (refreshFilters) {
+      const options = await getFilters()
+      if (signal.aborted) return
+      testRuns.value = [...(options.testSuites || [])].sort((a, b) => (b.count || 0) - (a.count || 0))
+      selectedRun.value = selectedRun.value || testRuns.value[0]?.value || ''
+    }
+    if (loadingRuns.value) {
+      const data = await getCompareRuns(selectedRun.value, { signal })
+      if (signal.aborted) return
+      runs.value = [...(data.runs || [])].sort((a, b) => String(b.latestTimestamp || '').localeCompare(String(a.latestTimestamp || '')))
+      loadingRuns.value = false
+      if (runs.value.length < 2) {
+        result.value = null
+        return
+      }
       const available = new Set(runs.value.map((run) => run.invocationId))
       if (!available.has(target.value)) target.value = runs.value[0].invocationId
       if (!available.has(baseline.value) || baseline.value === target.value) {
         baseline.value = runs.value.find((run) => run.invocationId !== target.value)?.invocationId || ''
       }
-      await compare()
     }
+    if (!baseline.value || !target.value) return
+    const comparison = await getRunCompare(baseline.value, target.value, selectedRun.value, { signal })
+    if (signal.aborted) return
+    result.value = comparison
+    const requestedTest = nav?.params?.value?.workflow
+    if (!selectedTest.value && requestedTest && comparison.rows.some(row => row.workflow === requestedTest)) selectedTest.value = requestedTest
+    if (selectedTest.value && !comparison.rows.some(row => row.workflow === selectedTest.value)) selectedTest.value = ''
+    syncComparisonQuery()
   } catch (err) {
-    runs.value = []
-    error.value = err.data?.error || err.message || 'Failed to load test runs'
+    if (signal.aborted) return
+    if (loadingRuns.value) runs.value = []
+    result.value = null
+    error.value = err.data?.error || err.message || 'Failed to load comparison'
   } finally {
-    loading.value = false
+    if (!signal.aborted) {
+      loading.value = false
+      loadingRuns.value = false
+    }
   }
 }
 
-async function load() {
-  loading.value = true
-  error.value = ''
-  try {
-    const options = await getFilters()
-    testRuns.value = [...(options.testSuites || [])].sort((a, b) => (b.count || 0) - (a.count || 0))
-    selectedRun.value = selectedRun.value || testRuns.value[0]?.value || ''
-    await loadVersions()
-  } catch (err) {
-    error.value = err.data?.error || err.message || 'Failed to load comparison filters'
-    loading.value = false
-  }
-}
-
-onMounted(load)
+onMounted(() => loadComparison({ refreshFilters: true }))
+onBeforeUnmount(() => request?.abort())
 </script>

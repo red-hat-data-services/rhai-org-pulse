@@ -6,7 +6,7 @@ Stories: [RHAI-10567](https://redhat.atlassian.net/browse/RHAI-10567) and
 
 ## Page and navigation
 
-Dashboard opens Recent Runs inside Workflow Validation. The initial view shows
+The Runs tab opens Recent Runs inside Workflow Validation. The initial view shows
 20 runs, newest first, with Previous and Next controls. A run is one
 `telemetry_suite` and `invocation_id` pair. Keep different invocations separate.
 

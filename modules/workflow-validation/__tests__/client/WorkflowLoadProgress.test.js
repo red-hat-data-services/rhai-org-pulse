@@ -82,4 +82,30 @@ describe('Workflow Validation load progress', () => {
     await flushPromises()
     expect(bar().exists()).toBe(false)
   })
+
+  it('keeps the inline bar visible between requests until the results finish loading', async () => {
+    await wrapper.setProps({ inline: true, loading: true })
+    await timePasses(400)
+    expect(bar().exists()).toBe(false)
+    const options = Promise.withResolvers()
+    const first = progress.track('load-options', () => options.promise)
+    await timePasses(400)
+    const indicator = bar().element
+    expect(indicator).toBeTruthy()
+
+    options.resolve()
+    await first
+    await timePasses(100)
+    expect(bar().element).toBe(indicator)
+    expect(bar().attributes('aria-valuetext')).toMatch(/About \d+ s left/)
+
+    const results = Promise.withResolvers()
+    const second = progress.track('load-results', () => results.promise)
+    await nextTick()
+    expect(bar().element).toBe(indicator)
+    await wrapper.setProps({ loading: false })
+    expect(bar().exists()).toBe(false)
+    results.resolve()
+    await second
+  })
 })
