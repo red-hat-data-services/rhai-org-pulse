@@ -350,6 +350,52 @@ test.describe('AI Impact Views @ai-impact', () => {
 });
 
 /**
+ * Documentation — shareable URL filter state
+ */
+test.describe('AI Impact Documentation URL filters @ai-impact', () => {
+  test.beforeEach(async ({ page }) => {
+    setupErrorTracking(page);
+    await page.addInitScript(() => {
+      localStorage.setItem('ai-impact-guide-dismissed', 'true');
+    });
+    await page.goto('/#/ai-impact/documentation');
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+  });
+
+  test.afterEach(async ({ page }, testInfo) => {
+    logCapturedErrors(page, testInfo);
+  });
+
+  test('persists search, filter, and sort in the URL across reload', async ({ page }) => {
+    const searchInput = page.getByPlaceholder('Search issues...');
+    await searchInput.fill('strat');
+
+    const filterSelect = page.locator('select').filter({ has: page.locator('option[value="contributed"]') }).first();
+    await filterSelect.selectOption('contributed');
+
+    const keyHeader = page.getByRole('columnheader', { name: /Key/ }).first();
+    await keyHeader.click();
+
+    await expect.poll(() => {
+      const hash = page.url().split('#')[1] || '';
+      const query = hash.includes('?') ? hash.split('?')[1] : '';
+      const params = new URLSearchParams(query);
+      return [params.get('docSearch'), params.get('docFilter'), params.get('docSort'), params.get('docSortDir')];
+    }).toEqual(['strat', 'contributed', 'key', 'asc']);
+
+    await page.reload();
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    await expect(searchInput).toHaveValue('strat');
+    await expect(filterSelect).toHaveValue('contributed');
+
+    expect(page.errors).toHaveLength(0);
+  });
+});
+
+/**
  * Build & Release (Component Onboarding) — status badges, filters, metrics
  */
 test.describe('AI Impact Build & Release @ai-impact', () => {

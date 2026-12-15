@@ -1,5 +1,10 @@
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, inject, nextTick, onMounted, onBeforeUnmount } from 'vue'
+import {
+  buildDocumentationUrlPatch,
+  hydrateDocumentationFromParams,
+  syncDocumentationUrlParams
+} from '../utils/documentation-url-filters.js'
 import { Line, Bar } from 'vue-chartjs'
 import {
   Chart as ChartJS,
@@ -40,8 +45,122 @@ const props = defineProps({
 
 const emit = defineEmits(['retry'])
 
+const moduleNav = inject('moduleNav', null)
 const searchQuery = ref('')
 const docFilter = ref('all')
+const readySortKey = ref('aiGenerated')
+const readySortDir = ref('asc')
+const completedSortKey = ref('key')
+const completedSortDir = ref('asc')
+const filterRestoreError = ref('')
+let applyingFiltersFromUrl = false
+
+function applyFiltersFromUrl() {
+  applyingFiltersFromUrl = true
+  const hydrated = hydrateDocumentationFromParams(moduleNav?.params?.value || {})
+  filterRestoreError.value = hydrated.error || ''
+  searchQuery.value = hydrated.search
+  docFilter.value = hydrated.docFilter
+  readySortKey.value = hydrated.sort
+  readySortDir.value = hydrated.sortDir
+  completedSortKey.value = hydrated.completedSort
+  completedSortDir.value = hydrated.completedSortDir
+  nextTick(() => {
+    applyingFiltersFromUrl = false
+  })
+}
+
+function syncFiltersToUrl() {
+  if (applyingFiltersFromUrl || !moduleNav?.updateParams) return
+  syncDocumentationUrlParams(
+    moduleNav,
+    buildDocumentationUrlPatch({
+      search: searchQuery.value,
+      docFilter: docFilter.value,
+      sort: readySortKey.value,
+      sortDir: readySortDir.value,
+      completedSort: completedSortKey.value,
+      completedSortDir: completedSortDir.value
+    })
+  )
+}
+
+applyFiltersFromUrl()
+
+watch(
+  () => moduleNav?.params?.value,
+  () => {
+    if (applyingFiltersFromUrl) return
+    applyFiltersFromUrl()
+  },
+  { deep: true }
+)
+
+watch([searchQuery, docFilter, readySortKey, readySortDir, completedSortKey, completedSortDir], syncFiltersToUrl)
+
+const highlightKey = computed(() => {
+  const raw = moduleNav?.params?.value?.highlight
+  return typeof raw === 'string' && raw ? raw : ''
+})
+
+function aiGeneratedSortKey(issue) {
+  if (issue.hasDocContributed) return 2
+  if (issue.hasDocSkipped) return 1
+  return 0
+}
+
+function compareIssues(a, b, sortKey, sortDir) {
+  const dir = sortDir === 'asc' ? 1 : -1
+  switch (sortKey) {
+    case 'summary':
+      return dir * (a.summary || '').localeCompare(b.summary || '')
+    case 'status':
+      return dir * (a.status || '').localeCompare(b.status || '')
+    case 'aiGenerated':
+      return dir * (aiGeneratedSortKey(a) - aiGeneratedSortKey(b))
+    case 'ccsEpic':
+      return dir * (a.ccsEpic?.key || '').localeCompare(b.ccsEpic?.key || '')
+    case 'mrLinks':
+      return dir * ((a.mrLinks?.length || 0) - (b.mrLinks?.length || 0))
+    case 'key':
+    default:
+      return dir * (a.key || '').localeCompare(b.key || '')
+  }
+}
+
+function setReadySort(key) {
+  if (readySortKey.value === key) {
+    readySortDir.value = readySortDir.value === 'asc' ? 'desc' : 'asc'
+  } else {
+    readySortKey.value = key
+    readySortDir.value = key === 'mrLinks' ? 'desc' : 'asc'
+  }
+}
+
+function setCompletedSort(key) {
+  if (completedSortKey.value === key) {
+    completedSortDir.value = completedSortDir.value === 'asc' ? 'desc' : 'asc'
+  } else {
+    completedSortKey.value = key
+    completedSortDir.value = key === 'mrLinks' ? 'desc' : 'asc'
+  }
+}
+
+function sortIcon(activeKey, key, dir) {
+  if (activeKey !== key) return '↕'
+  return dir === 'asc' ? '↑' : '↓'
+}
+
+function scrollToHighlight() {
+  if (!highlightKey.value) return
+  nextTick(() => {
+    const el = document.getElementById(`doc-ready-row-${highlightKey.value}`)
+      || document.getElementById(`doc-completed-row-${highlightKey.value}`)
+    el?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  })
+}
+
+watch([() => props.docData?.issues, highlightKey], scrollToHighlight, { immediate: true })
 
 const jiraHost = computed(() => props.docData?.jiraHost || 'https://redhat.atlassian.net')
 const isEmpty = computed(() => !props.docData?.fetchedAt)
@@ -69,14 +188,16 @@ const filteredIssues = computed(() => {
     )
   }
 
-  return issues.slice().sort((a, b) => {
-    const aScore = a.hasDocContributed ? 2 : a.hasDocSkipped ? 1 : 0
-    const bScore = b.hasDocContributed ? 2 : b.hasDocSkipped ? 1 : 0
-    return aScore - bScore
-  })
+  return [...issues].sort((a, b) => compareIssues(a, b, readySortKey.value, readySortDir.value))
 })
 
-const completedIssues = computed(() => props.docData?.completedIssues || [])
+const completedIssuesRaw = computed(() => props.docData?.completedIssues || [])
+
+const sortedCompletedIssues = computed(() => {
+  return [...completedIssuesRaw.value].sort((a, b) =>
+    compareIssues(a, b, completedSortKey.value, completedSortDir.value)
+  )
+})
 const cumulativeStats = computed(() => props.docData?.cumulativeStats || null)
 
 // ─── Graph A: Documentation Demand ───
@@ -395,8 +516,15 @@ function mrLabel(url) {
         <!-- Issue Tables -->
         <div class="px-6 flex items-center gap-2 mb-4">
           <h3 class="text-sm font-semibold text-gray-900 dark:text-gray-100">Jira Issue Details</h3>
-          <span class="text-xs text-gray-400 dark:text-gray-500">{{ filteredIssues.length }} features{{ completedIssues.length ? `, ${completedIssues.length} recently completed` : '' }}</span>
+          <span class="text-xs text-gray-400 dark:text-gray-500">{{ filteredIssues.length }} features{{ sortedCompletedIssues.length ? `, ${sortedCompletedIssues.length} recently completed` : '' }}</span>
         </div>
+        <p
+          v-if="filterRestoreError"
+          class="mx-6 mb-4 text-sm text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-md px-3 py-2"
+          role="alert"
+        >
+          {{ filterRestoreError }}
+        </p>
         <div class="px-6 pb-6">
           <div class="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 overflow-hidden">
             <div class="px-5 py-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between gap-3">
@@ -426,19 +554,39 @@ function mrLabel(url) {
               <table class="w-full text-sm">
                 <thead>
                   <tr class="border-b border-gray-200 dark:border-gray-700">
-                    <th class="px-5 py-2 text-left text-gray-500 dark:text-gray-400 font-medium">Key</th>
-                    <th class="px-5 py-2 text-left text-gray-500 dark:text-gray-400 font-medium">Summary</th>
-                    <th class="px-3 py-2 text-center text-gray-500 dark:text-gray-400 font-medium w-20">Status</th>
-                    <th class="px-2 py-2 text-center text-gray-500 dark:text-gray-400 font-medium whitespace-nowrap">AI Generated</th>
-                    <th class="px-5 py-2 text-left text-gray-500 dark:text-gray-400 font-medium">CCS Epic</th>
-                    <th class="px-5 py-2 text-left text-gray-500 dark:text-gray-400 font-medium">MR Link(s)</th>
+                    <th
+                      class="px-5 py-2 text-left text-gray-500 dark:text-gray-400 font-medium cursor-pointer select-none hover:text-gray-700 dark:hover:text-gray-200"
+                      @click="setReadySort('key')"
+                    >Key <span class="ml-1 opacity-60">{{ sortIcon(readySortKey, 'key', readySortDir) }}</span></th>
+                    <th
+                      class="px-5 py-2 text-left text-gray-500 dark:text-gray-400 font-medium cursor-pointer select-none hover:text-gray-700 dark:hover:text-gray-200"
+                      @click="setReadySort('summary')"
+                    >Summary <span class="ml-1 opacity-60">{{ sortIcon(readySortKey, 'summary', readySortDir) }}</span></th>
+                    <th
+                      class="px-3 py-2 text-center text-gray-500 dark:text-gray-400 font-medium w-20 cursor-pointer select-none hover:text-gray-700 dark:hover:text-gray-200"
+                      @click="setReadySort('status')"
+                    >Status <span class="ml-1 opacity-60">{{ sortIcon(readySortKey, 'status', readySortDir) }}</span></th>
+                    <th
+                      class="px-2 py-2 text-center text-gray-500 dark:text-gray-400 font-medium whitespace-nowrap cursor-pointer select-none hover:text-gray-700 dark:hover:text-gray-200"
+                      @click="setReadySort('aiGenerated')"
+                    >AI Generated <span class="ml-1 opacity-60">{{ sortIcon(readySortKey, 'aiGenerated', readySortDir) }}</span></th>
+                    <th
+                      class="px-5 py-2 text-left text-gray-500 dark:text-gray-400 font-medium cursor-pointer select-none hover:text-gray-700 dark:hover:text-gray-200"
+                      @click="setReadySort('ccsEpic')"
+                    >CCS Epic <span class="ml-1 opacity-60">{{ sortIcon(readySortKey, 'ccsEpic', readySortDir) }}</span></th>
+                    <th
+                      class="px-5 py-2 text-left text-gray-500 dark:text-gray-400 font-medium cursor-pointer select-none hover:text-gray-700 dark:hover:text-gray-200"
+                      @click="setReadySort('mrLinks')"
+                    >MR Link(s) <span class="ml-1 opacity-60">{{ sortIcon(readySortKey, 'mrLinks', readySortDir) }}</span></th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr
                     v-for="issue in filteredIssues"
+                    :id="`doc-ready-row-${issue.key}`"
                     :key="issue.key"
                     class="border-b border-gray-100 dark:border-gray-800 hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors"
+                    :class="{ 'bg-blue-50 dark:bg-blue-900/20': highlightKey === issue.key }"
                   >
                     <td class="px-5 py-2">
                       <a
@@ -515,24 +663,41 @@ function mrLabel(url) {
                 <h3 class="text-sm font-semibold text-gray-900 dark:text-gray-100">Completed with Documentation</h3>
                 <span class="text-xs text-gray-400 dark:text-gray-500">Resolved/Closed in last 30 days</span>
               </div>
-              <span class="text-xs text-gray-400 dark:text-gray-500">{{ completedIssues.length }} issues</span>
+              <span class="text-xs text-gray-400 dark:text-gray-500">{{ sortedCompletedIssues.length }} issues</span>
             </div>
             <div class="overflow-x-auto">
               <table class="w-full text-sm">
                 <thead>
                   <tr class="border-b border-gray-200 dark:border-gray-700">
-                    <th class="px-5 py-2 text-left text-gray-500 dark:text-gray-400 font-medium">Key</th>
-                    <th class="px-5 py-2 text-left text-gray-500 dark:text-gray-400 font-medium">Summary</th>
-                    <th class="px-3 py-2 text-center text-gray-500 dark:text-gray-400 font-medium w-20">Status</th>
-                    <th class="px-5 py-2 text-left text-gray-500 dark:text-gray-400 font-medium">CCS Epic</th>
-                    <th class="px-5 py-2 text-left text-gray-500 dark:text-gray-400 font-medium">MR Link(s)</th>
+                    <th
+                      class="px-5 py-2 text-left text-gray-500 dark:text-gray-400 font-medium cursor-pointer select-none hover:text-gray-700 dark:hover:text-gray-200"
+                      @click="setCompletedSort('key')"
+                    >Key <span class="ml-1 opacity-60">{{ sortIcon(completedSortKey, 'key', completedSortDir) }}</span></th>
+                    <th
+                      class="px-5 py-2 text-left text-gray-500 dark:text-gray-400 font-medium cursor-pointer select-none hover:text-gray-700 dark:hover:text-gray-200"
+                      @click="setCompletedSort('summary')"
+                    >Summary <span class="ml-1 opacity-60">{{ sortIcon(completedSortKey, 'summary', completedSortDir) }}</span></th>
+                    <th
+                      class="px-3 py-2 text-center text-gray-500 dark:text-gray-400 font-medium w-20 cursor-pointer select-none hover:text-gray-700 dark:hover:text-gray-200"
+                      @click="setCompletedSort('status')"
+                    >Status <span class="ml-1 opacity-60">{{ sortIcon(completedSortKey, 'status', completedSortDir) }}</span></th>
+                    <th
+                      class="px-5 py-2 text-left text-gray-500 dark:text-gray-400 font-medium cursor-pointer select-none hover:text-gray-700 dark:hover:text-gray-200"
+                      @click="setCompletedSort('ccsEpic')"
+                    >CCS Epic <span class="ml-1 opacity-60">{{ sortIcon(completedSortKey, 'ccsEpic', completedSortDir) }}</span></th>
+                    <th
+                      class="px-5 py-2 text-left text-gray-500 dark:text-gray-400 font-medium cursor-pointer select-none hover:text-gray-700 dark:hover:text-gray-200"
+                      @click="setCompletedSort('mrLinks')"
+                    >MR Link(s) <span class="ml-1 opacity-60">{{ sortIcon(completedSortKey, 'mrLinks', completedSortDir) }}</span></th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr
-                    v-for="issue in completedIssues"
+                    v-for="issue in sortedCompletedIssues"
+                    :id="`doc-completed-row-${issue.key}`"
                     :key="issue.key"
                     class="border-b border-gray-100 dark:border-gray-800 hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors"
+                    :class="{ 'bg-blue-50 dark:bg-blue-900/20': highlightKey === issue.key }"
                   >
                     <td class="px-5 py-2">
                       <a
@@ -580,7 +745,7 @@ function mrLabel(url) {
                       <span v-else class="text-gray-400 dark:text-gray-500">&mdash;</span>
                     </td>
                   </tr>
-                  <tr v-if="completedIssues.length === 0">
+                  <tr v-if="sortedCompletedIssues.length === 0">
                     <td colspan="5" class="px-5 py-8 text-center text-gray-500 dark:text-gray-400">
                       No completed issues with documentation contributions in the last 30 days.
                     </td>
