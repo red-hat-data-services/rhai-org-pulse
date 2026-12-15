@@ -279,7 +279,7 @@ contract, representative tests, and affected Vue transformations together.
 
 ## Recent Runs landing page
 
-Dashboard opens Recent Runs with Aramco and Release Gate selected on a fresh URL.
+The Runs tab opens Recent Runs with Aramco and Release Gate selected on a fresh URL.
 
 Workflow Validation shows a loading bar for foreground requests that last at
 least 300 ms. It estimates time from recent successful waits in the current
