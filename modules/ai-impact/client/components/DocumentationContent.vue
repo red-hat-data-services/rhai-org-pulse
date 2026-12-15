@@ -563,9 +563,11 @@ function mrLabel(url) {
                       @click="setReadySort('summary')"
                     >Summary <span class="ml-1 opacity-60">{{ sortIcon(readySortKey, 'summary', readySortDir) }}</span></th>
                     <th
-                      class="px-3 py-2 text-center text-gray-500 dark:text-gray-400 font-medium w-20 cursor-pointer select-none hover:text-gray-700 dark:hover:text-gray-200"
+                      class="px-3 py-2 text-center text-gray-500 dark:text-gray-400 font-medium whitespace-nowrap min-w-[5.5rem] cursor-pointer select-none hover:text-gray-700 dark:hover:text-gray-200"
                       @click="setReadySort('status')"
-                    >Status <span class="ml-1 opacity-60">{{ sortIcon(readySortKey, 'status', readySortDir) }}</span></th>
+                    >
+                      <span class="inline-flex items-center justify-center gap-1">Status <span class="opacity-60">{{ sortIcon(readySortKey, 'status', readySortDir) }}</span></span>
+                    </th>
                     <th
                       class="px-2 py-2 text-center text-gray-500 dark:text-gray-400 font-medium whitespace-nowrap cursor-pointer select-none hover:text-gray-700 dark:hover:text-gray-200"
                       @click="setReadySort('aiGenerated')"
@@ -598,7 +600,7 @@ function mrLabel(url) {
                     </td>
                     <td class="px-5 py-2 text-gray-900 dark:text-gray-100 max-w-xs truncate">{{ issue.summary }}</td>
                     <td class="px-3 py-2 text-center">
-                      <span class="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-400">
+                      <span class="inline-block px-2 py-0.5 rounded-full text-xs font-semibold whitespace-nowrap bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-400">
                         {{ issue.status }}
                       </span>
                     </td>
@@ -678,9 +680,11 @@ function mrLabel(url) {
                       @click="setCompletedSort('summary')"
                     >Summary <span class="ml-1 opacity-60">{{ sortIcon(completedSortKey, 'summary', completedSortDir) }}</span></th>
                     <th
-                      class="px-3 py-2 text-center text-gray-500 dark:text-gray-400 font-medium w-20 cursor-pointer select-none hover:text-gray-700 dark:hover:text-gray-200"
+                      class="px-3 py-2 text-center text-gray-500 dark:text-gray-400 font-medium whitespace-nowrap min-w-[5.5rem] cursor-pointer select-none hover:text-gray-700 dark:hover:text-gray-200"
                       @click="setCompletedSort('status')"
-                    >Status <span class="ml-1 opacity-60">{{ sortIcon(completedSortKey, 'status', completedSortDir) }}</span></th>
+                    >
+                      <span class="inline-flex items-center justify-center gap-1">Status <span class="opacity-60">{{ sortIcon(completedSortKey, 'status', completedSortDir) }}</span></span>
+                    </th>
                     <th
                       class="px-5 py-2 text-left text-gray-500 dark:text-gray-400 font-medium cursor-pointer select-none hover:text-gray-700 dark:hover:text-gray-200"
                       @click="setCompletedSort('ccsEpic')"
@@ -710,7 +714,7 @@ function mrLabel(url) {
                     <td class="px-5 py-2 text-gray-900 dark:text-gray-100 max-w-xs truncate">{{ issue.summary }}</td>
                     <td class="px-3 py-2 text-center">
                       <span
-                        class="inline-block px-2 py-0.5 rounded-full text-xs font-semibold"
+                        class="inline-block px-2 py-0.5 rounded-full text-xs font-semibold whitespace-nowrap"
                         :class="issue.status === 'Closed'
                           ? 'bg-gray-100 dark:bg-gray-600/20 text-gray-600 dark:text-gray-400'
                           : 'bg-green-100 dark:bg-green-500/20 text-green-700 dark:text-green-400'"
