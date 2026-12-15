@@ -441,16 +441,16 @@ function completionStatusDotClass(status) {
             Component <span class="ml-1 opacity-60">{{ sortIcon('component') }}</span>
           </th>
           <th
-            class="px-4 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider w-20 cursor-pointer select-none hover:text-gray-700 dark:hover:text-gray-200"
+            class="px-4 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider whitespace-nowrap min-w-[5.5rem] cursor-pointer select-none hover:text-gray-700 dark:hover:text-gray-200"
             @click="setSort('product')"
           >
-            Product <span class="ml-1 opacity-60">{{ sortIcon('product') }}</span>
+            <span class="inline-flex items-center gap-1">Product <span class="opacity-60">{{ sortIcon('product') }}</span></span>
           </th>
           <th
-            class="px-4 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider w-20 cursor-pointer select-none hover:text-gray-700 dark:hover:text-gray-200"
+            class="px-4 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider whitespace-nowrap min-w-[6rem] cursor-pointer select-none hover:text-gray-700 dark:hover:text-gray-200"
             @click="setSort('activity')"
           >
-            Activity <span class="ml-1 opacity-60">{{ sortIcon('activity') }}</span>
+            <span class="inline-flex items-center gap-1">Activity <span class="opacity-60">{{ sortIcon('activity') }}</span></span>
           </th>
           <th
             class="px-4 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider w-28 cursor-pointer select-none hover:text-gray-700 dark:hover:text-gray-200"
