@@ -85,7 +85,6 @@ export const viewOwners = {
   'team-tracker/manage':                           'Alex Corvin',
   'team-tracker/manager-dashboard':                'Alex Corvin',
   'team-tracker/org-dashboard':                    'Alex Corvin',
-  'team-tracker/org-explorer':                     'Dipanshu Gupta',
   'team-tracker/people':                           'Dipanshu Gupta',
   'team-tracker/person-detail':                    'Dipanshu Gupta',
   'team-tracker/reports':                          'Alex Corvin',
@@ -99,16 +98,6 @@ export const viewOwners = {
   'upstream-pulse/portfolio':                      'Dipanshu Gupta',
   'upstream-pulse/project-detail':                 'Dipanshu Gupta',
   'upstream-pulse/strategy':                       'Dipanshu Gupta',
-
-  // workflow-validation
-  'workflow-validation/activity':                  'Adam Drew',
-  'workflow-validation/compare':                   'Adam Drew',
-  'workflow-validation/overview':                  'Adam Drew',
-  'workflow-validation/recent-runs':               'ggedalia',
-  'workflow-validation/run-detail':                'Adam Drew',
-  'workflow-validation/runs':                      'Adam Drew',
-  'workflow-validation/workflow-history':          'Adam Drew',
-  'workflow-validation/workflows':                 'Adam Drew',
 
   // ── Sub-tab owners (module/view/tab) ──
   // These override the view-level owner when a specific tab is active.

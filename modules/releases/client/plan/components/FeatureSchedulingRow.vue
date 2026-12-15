@@ -81,9 +81,17 @@ const fpdorTooltip = computed(() => buildFpdorTooltip(props.feature))
       <span class="text-xs text-gray-900 dark:text-gray-100 block truncate" :title="feature['Title']">{{ feature['Title'] || '—' }}</span>
     </td>
 
-    <!-- Outcome -->
+    <!-- Outcome: links to Jira, same pattern as Feature Key (Arjay/Yuval Dec 15 2026 meeting) -->
     <td class="px-3 py-2.5 max-w-[8rem]">
-      <span class="text-xs text-gray-700 dark:text-gray-300 block truncate" :title="feature['Outcome'] || undefined">{{ feature['Outcome'] || '—' }}</span>
+      <a
+        v-if="feature['Outcome']"
+        :href="jiraBaseUrl + '/' + feature['Outcome']"
+        target="_blank"
+        rel="noopener noreferrer"
+        :title="feature['Outcome']"
+        class="font-mono text-xs text-primary-600 dark:text-blue-400 hover:underline block truncate"
+      >{{ feature['Outcome'] }}</a>
+      <span v-else class="text-xs text-gray-700 dark:text-gray-300">—</span>
     </td>
 
     <!-- Target Version -->

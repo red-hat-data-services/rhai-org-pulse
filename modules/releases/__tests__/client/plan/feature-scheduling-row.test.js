@@ -39,6 +39,23 @@ describe('FeatureSchedulingRow', () => {
     expect(wrapper.text()).not.toContain('C')
   })
 
+  it('links the Outcome cell to Jira when an outcome key is present (Dec 15 2026 meeting)', () => {
+    const wrapper = mount(FeatureSchedulingRow, {
+      props: { feature: feature({ Outcome: 'RHAISTRAT-3004' }) }
+    })
+    const outcomeLink = wrapper.findAll('a').find(a => a.text() === 'RHAISTRAT-3004')
+    expect(outcomeLink).toBeTruthy()
+    expect(outcomeLink.attributes('href')).toBe('https://issues.redhat.com/browse/RHAISTRAT-3004')
+  })
+
+  it('shows a dash in the Outcome cell when no outcome key is set', () => {
+    const wrapper = mount(FeatureSchedulingRow, {
+      props: { feature: feature({ Outcome: '' }) }
+    })
+    expect(wrapper.findAll('a').some(a => a.text() === '—')).toBe(false)
+    expect(wrapper.text()).toContain('—')
+  })
+
   it('shows the FPDoR tier breakdown as a hover tooltip, not permanent inline pills (PR #1877)', () => {
     const wrapper = mount(FeatureSchedulingRow, {
       props: { feature: feature({ FPDoR: '15/17', _wFPDoR: 85, _failedItems: ['Priority'] }) }
