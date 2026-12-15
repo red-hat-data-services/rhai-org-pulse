@@ -16,7 +16,19 @@ import { useChartTheme } from '../composables/useChartTheme.js'
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Title, Tooltip, Legend, Filler)
 import PromotionGatesJobDetail from '../components/PromotionGatesJobDetail.vue'
-import { usePromotionGates, repoUrl, statusLabel, statusBadgeClass, prNumberFromUrl } from '../composables/usePromotionGates'
+import {
+  usePromotionGates,
+  repoUrl,
+  statusLabel,
+  statusBadgeClass,
+  prNumberFromUrl,
+  promotionAttemptPrs,
+  promotionVerdict,
+  repoKey,
+  summarizePullRequests,
+  isBlockingPr,
+  prStatus
+} from '../composables/usePromotionGates'
 import { useJobDetail } from '../composables/useJobDetail'
 
 const nav = inject('moduleNav', null)
@@ -35,6 +47,7 @@ const {
   summary: trendSummary,
   summaryLoading,
   summaryError,
+  attemptJobs,
   loadSummary,
   releaseBranches,
   loadLatest
@@ -64,14 +77,6 @@ const attemptParam = computed(() => {
 
 /** Leader PR of the attempt being viewed, from the URL or in-page state. */
 const attemptPr = computed(() => attemptParam.value ?? localAttempt.value)
-
-/** Leader PRs to link for a display run: every attempt of that day, superseded
- * retries included; falls back to the run's own PR for older payloads. */
-function attemptPrs(run) {
-  const list = (run && run.attempt_prs ? run.attempt_prs : []).filter((n) => Number.isInteger(n) && n > 0)
-  if (list.length) return list
-  return run && run.pr_number ? [run.pr_number] : []
-}
 
 const activeTab = computed(() => {
   const fromNav = nav && nav.params && nav.params.value ? nav.params.value.tab : null
@@ -123,11 +128,125 @@ const TREND_PERIODS = [
 const trendDays = ref(30)
 
 const trendRuns = computed(() => (trendSummary.value && trendSummary.value.runs) || [])
-/** The API returns runs newest first; every time-ordered presentation — the
- * failure-rate chart, the heatmap columns and the rollup table — reads time
- * left to right, so they all read them oldest first. */
+/** The API returns day summaries newest first. Reverse them once so the
+ * failure-rate chart and the attempt rows derived below all read oldest
+ * to newest, left to right. */
 const displayRuns = computed(() => [...trendRuns.value].reverse())
-const trendComponents = computed(() => (trendSummary.value && trendSummary.value.components) || [])
+
+/** Convert a child-PR status to the class key used by the heatmap. */
+function statusClass(status) {
+  if (status === 'success') return null
+  if (status === 'build-failure') return 'build_failure'
+  if (status === 'merge-failure') return 'merge_failure'
+  if (status === 'build-pending' || status === 'pending') return 'build_pending'
+  return status || 'build_failure'
+}
+
+/** Build an attempt row from its own stored job document. */
+function attemptFromJob(run, pr, job) {
+  const stateJson = (job && job.state_json) || {}
+  const pullRequests = stateJson['pull-requests'] || []
+  const creatorOutcomes = stateJson['creator-outcomes'] || []
+  const counts = summarizePullRequests(pullRequests)
+  const failed = pullRequests.filter(isBlockingPr).length
+  const pending = pullRequests.filter((item) => {
+    const status = prStatus(item)
+    return status === 'build-pending' || status === 'pending'
+  }).length
+  const classes = {}
+  const repos = pullRequests.map((item) => {
+    const itemClass = statusClass(prStatus(item))
+    if (itemClass) classes[itemClass] = (classes[itemClass] || 0) + 1
+    return { repo: item.repo, class: itemClass }
+  })
+  const links = {}
+  for (const link of (job && job.failure_links) || []) {
+    if (link && link.repo && link.jira_url) (links[repoKey(link.repo)] ||= []).push(link.jira_url)
+  }
+  const childPrUrls = {}
+  for (const item of pullRequests) {
+    if (item && item['pr-url']) childPrUrls[repoKey(item.repo)] = item['pr-url']
+  }
+  const verdict = promotionVerdict(job)
+  return {
+    ...run,
+    pr_number: pr,
+    state: (job && job.state) || run.state,
+    components: pullRequests.length,
+    passed: counts.ok,
+    failed,
+    pending,
+    blocked: failed,
+    classes,
+    repos,
+    creator_issues: creatorOutcomes.filter((item) => String(item.outcome || '').toLowerCase() !== 'success').length,
+    all_passed: verdict === 'complete',
+    gates_passed: verdict !== 'blocked',
+    links,
+    child_pr_urls: childPrUrls,
+    attempts: 1,
+    attempt_prs: [pr]
+  }
+}
+
+/** Fallback while an attempt detail is loading or unavailable. */
+function attemptFromSummary(run, pr, prs) {
+  const isFinalAttempt = pr === prs[prs.length - 1]
+  const links = {}
+  for (const [repo, urls] of Object.entries(run.links || {})) {
+    links[repoKey(repo)] = urls
+  }
+  return {
+    ...run,
+    pr_number: pr,
+    all_passed: Boolean(run.all_passed) && (prs.length === 1 || isFinalAttempt),
+    gates_passed: run.gates_passed !== false && (prs.length === 1 || isFinalAttempt),
+    links,
+    attempts: 1,
+    attempt_prs: [pr]
+  }
+}
+
+/** One row/column per leader PR, ordered oldest attempt to newest. */
+const attemptRuns = computed(() =>
+  displayRuns.value.flatMap((run) => {
+    const prs = promotionAttemptPrs(run)
+    return prs.map((pr) => {
+      const job = attemptJobs.value[pr]
+      return job ? attemptFromJob(run, pr, job) : attemptFromSummary(run, pr, prs)
+    })
+  })
+)
+
+function attemptOutcomeLabel(run) {
+  return run.all_passed ? 'promotion succeeded' : 'promotion did not succeed'
+}
+
+function attemptSymbol(run) {
+  return run.all_passed ? '✓' : '✕'
+}
+
+function attemptSymbolClass(run) {
+  return run.all_passed
+    ? 'text-emerald-600 dark:text-emerald-400'
+    : 'text-red-600 dark:text-red-400'
+}
+
+/** Every repository represented by any attempt. The summary's component list
+ * contains blocking-frequency rows and can omit clean components, so the table
+ * rows are derived from the attempt data instead. */
+const historyComponents = computed(() => {
+  const byRepo = new Map()
+  for (const run of attemptRuns.value) {
+    for (const repo of run.repos || []) {
+      if (!repo || !repo.repo) continue
+      const key = repoKey(repo.repo)
+      if (!byRepo.has(key)) byRepo.set(key, { repo: repo.repo, runs: 0, blocks: 0, top_class: null })
+    }
+  }
+  return [...byRepo.values()]
+})
+
 const trendTotals = computed(
   () => (trendSummary.value && trendSummary.value.totals) || { runs: 0, runs_all_passed: 0, components: 0, passed: 0, failed: 0, blocked: 0, creator_issues: 0 }
 )
@@ -207,7 +326,7 @@ const { textColor: chartTextColor, gridColor: chartGridColor } = useChartTheme()
 const chartRepoFilter = ref('')
 
 const chartRepoOptions = computed(() =>
-  trendComponents.value.map((row) => row.repo).sort((a, b) => a.localeCompare(b))
+  historyComponents.value.map((row) => row.repo).sort((a, b) => a.localeCompare(b))
 )
 
 // A period switch can shrink the component list; drop a selection that no
@@ -221,7 +340,7 @@ watch(chartRepoOptions, (repos) => {
 /** One run, one repo: 100 when it blocked the batch, 0 when it passed,
  * null when it was absent or still building (no point plotted). */
 function repoBlockedValue(run, repo) {
-  const entry = (run.repos || []).find((item) => item.repo === repo)
+  const entry = (run.repos || []).find((item) => repoKey(item.repo) === repoKey(repo))
   if (!entry || entry.class === 'build_pending') return null
   return entry.class ? 100 : 0
 }
@@ -334,24 +453,28 @@ function shortDate(iso) {
   return `${month}/${day}`
 }
 
-/** Abbreviated weekday from an ISO date, computed in UTC so it never drifts. */
-function weekday(iso) {
-  if (!iso) return ''
-  const [year, month, day] = iso.split('-').map(Number)
-  if (!year || !month || !day) return ''
-  return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(Date.UTC(year, month - 1, day)).getUTCDay()]
-}
-
 /**
  * Longer windows shrink each day to a single dot, so 30 or 90 days stay one
  * readable grid instead of a wall of labels.
  */
 const compactHeatmap = computed(() => trendDays.value > 7)
 
+/** Date spans for the header: every attempt of one day belongs to one group. */
+const heatmapDateGroups = computed(() => {
+  const groups = []
+  for (const run of attemptRuns.value) {
+    const key = run.date || ''
+    const last = groups[groups.length - 1]
+    if (last && last.key === key) last.count += 1
+    else groups.push({ key, label: key ? shortDate(key) : '—', count: 1 })
+  }
+  return groups
+})
+
 /** Month spans for the compact header, one per consecutive month of runs. */
 const heatmapMonths = computed(() => {
   const groups = []
-  for (const run of displayRuns.value) {
+  for (const run of attemptRuns.value) {
     const [year, month] = (run.date || '').split('-')
     if (!year || !month) continue
     const key = `${year}-${month}`
@@ -369,11 +492,6 @@ function monthName(month) {
   ][Number(month) - 1] || ''
 }
 
-function dayOfMonth(iso) {
-  if (!iso) return ''
-  return String(Number(iso.split('-')[2]))
-}
-
 const CLASS_SOFT = {
   build_failure: 'bg-red-300/80 dark:bg-red-800/90',
   build_pending: 'bg-amber-300/80 dark:bg-amber-800/90',
@@ -388,19 +506,20 @@ function fillClass(cell) {
 }
 
 /**
- * Repos blocking most often, one cell per run: the class that blocked it, a
- * green cell when it took part and passed, blank when it was not in that run.
+ * Every component, one cell per run: the class that blocked it, a green cell
+ * when it took part and passed, blank when it was not in that run.
  * Cells for a failed repo link to the Jira the GAP bot filed for it.
  */
 const heatmapRows = computed(() => {
-  const runs = displayRuns.value
-  const rows = trendComponents.value.slice(0, 12).map((row) => {
+  const runs = attemptRuns.value
+  const rows = historyComponents.value.map((row) => {
     const cells = runs.map((run) => {
-      const entry = (run.repos || []).find((repo) => repo.repo === row.repo)
+      const entry = (run.repos || []).find((repo) => repoKey(repo.repo) === repoKey(row.repo))
       if (!entry) {
         return {
           pr: run.pr_number,
           class: null,
+          prUrl: null,
           seen: false,
           label: '—',
           tint: 'bg-gray-50 text-gray-400 dark:bg-gray-700/40 dark:text-gray-500',
@@ -413,6 +532,7 @@ const heatmapRows = computed(() => {
         return {
           pr: run.pr_number,
           class: null,
+          prUrl: (run.child_pr_urls || {})[repoKey(row.repo)] || null,
           seen: true,
           label: 'Passed',
           tint: 'bg-emerald-50 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300',
@@ -424,7 +544,7 @@ const heatmapRows = computed(() => {
       // Jira links exist only for repos that actually failed, not pending ones.
       // A repo can carry several tickets (one per scope); the first opens the
       // cell, the tooltip lists them all.
-      const urls = entry.class !== 'build_pending' ? (run.links || {})[row.repo] || [] : []
+      const urls = entry.class !== 'build_pending' ? (run.links || {})[repoKey(row.repo)] || [] : []
       const link = urls[0] || null
       const keys = urls.map(jiraKeyFromUrl).filter(Boolean)
       let title = `${CLASS_LABEL[entry.class] || entry.class} in PR #${run.pr_number}`
@@ -432,6 +552,7 @@ const heatmapRows = computed(() => {
       return {
         pr: run.pr_number,
         class: entry.class,
+        prUrl: (run.child_pr_urls || {})[repoKey(row.repo)] || null,
         seen: true,
         label: CLASS_LABEL[entry.class] || entry.class,
         tint: CLASS_TINT[entry.class] || 'bg-gray-50 text-gray-700 dark:bg-gray-700/40 dark:text-gray-300',
@@ -441,7 +562,8 @@ const heatmapRows = computed(() => {
       }
     })
     const seen = cells.filter((cell) => cell.seen).length
-    return { repo: row.repo, blocks: row.blocks, seen, cells }
+    const blocks = cells.filter((cell) => cell.class && cell.class !== 'build_pending').length
+    return { repo: row.repo, blocks, seen, cells }
   })
   // The rows are chosen by block count, but shown alphabetically so an owner
   // can find their component by name instead of scanning a ranking.
@@ -757,7 +879,7 @@ onMounted(loadLatest)
           <section class="rounded-lg border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800">
             <div class="flex flex-wrap items-baseline justify-between gap-2 border-b border-gray-100 px-4 py-3 dark:border-gray-700">
               <div>
-                <h2 class="text-sm font-semibold text-gray-900 dark:text-gray-100">Promotion history - frequent blockers</h2>
+                <h2 class="text-sm font-semibold text-gray-900 dark:text-gray-100">Promotion history</h2>
               </div>
               <div class="flex flex-wrap items-center gap-3 text-[11px] text-gray-500 dark:text-gray-400">
                 <span class="inline-flex items-center gap-1"><span class="h-2 w-2 rounded-sm bg-red-500" />Build failure</span>
@@ -772,44 +894,62 @@ onMounted(loadLatest)
                 <thead>
                   <template v-if="compactHeatmap">
                     <tr>
-                      <th rowspan="2" class="sticky left-0 bg-white px-2 py-1 text-left font-medium text-gray-500 dark:bg-gray-800 dark:text-gray-400">Repository</th>
+                      <th rowspan="3" class="sticky left-0 bg-white px-2 py-1 text-left font-medium text-gray-500 dark:bg-gray-800 dark:text-gray-400">Repository</th>
                       <th
                         v-for="group in heatmapMonths"
                         :key="group.key"
                         :colspan="group.count"
                         class="border-b border-gray-100 px-1 py-1 text-center text-[11px] font-medium text-gray-500 dark:border-gray-700 dark:text-gray-400"
                       >{{ group.label }}</th>
+                      <th rowspan="3" class="px-2 py-1 text-right font-medium text-gray-500 dark:text-gray-400">Failed</th>
+                    </tr>
+                    <tr>
+                      <th
+                        v-for="group in heatmapDateGroups"
+                        :key="group.key"
+                        :colspan="group.count"
+                        class="border-b border-gray-100 px-1 py-1 text-center text-[10px] font-medium text-gray-500 dark:border-gray-700 dark:text-gray-400"
+                      >{{ group.label }}</th>
+                    </tr>
+                    <tr>
+                      <th
+                        v-for="run in attemptRuns"
+                        :key="run.pr_number"
+                        class="min-w-[2rem] px-0.5 py-1 text-center text-[10px] font-normal text-gray-400 dark:text-gray-500"
+                      ><button
+                        type="button"
+                        class="rounded px-0.5 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-700/60 dark:hover:text-gray-200"
+                        :title="`Leader PR #${run.pr_number} (${shortDate(run.date)}) — ${attemptOutcomeLabel(run)}`"
+                        :aria-label="`Open attempt for leader PR #${run.pr_number} — ${attemptOutcomeLabel(run)}`"
+                        @click="openAttempt(run.pr_number)"
+                      ><span class="block">#{{ run.pr_number }}</span><span :class="attemptSymbolClass(run)">{{ attemptSymbol(run) }}</span></button></th>
+                    </tr>
+                  </template>
+                  <template v-else>
+                    <tr>
+                      <th rowspan="2" class="sticky left-0 bg-white px-2 py-1 text-left font-medium text-gray-500 dark:bg-gray-800 dark:text-gray-400">Repository</th>
+                      <th
+                        v-for="group in heatmapDateGroups"
+                        :key="group.key"
+                        :colspan="group.count"
+                        class="border-b border-gray-100 px-1 py-1 text-center text-[10px] font-medium text-gray-500 dark:border-gray-700 dark:text-gray-400"
+                      >{{ group.label }}</th>
                       <th rowspan="2" class="px-2 py-1 text-right font-medium text-gray-500 dark:text-gray-400">Failed</th>
                     </tr>
                     <tr>
                       <th
-                        v-for="run in displayRuns"
+                        v-for="run in attemptRuns"
                         :key="run.pr_number"
-                        class="min-w-[1.1rem] px-0.5 py-1 text-center text-[10px] font-normal text-gray-400 dark:text-gray-500"
+                        class="px-1 py-1 text-center font-medium text-gray-400 dark:text-gray-500"
                       ><button
                         type="button"
-                        class="rounded px-0.5 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-700/60 dark:hover:text-gray-200"
-                        :title="`Leader PR #${run.pr_number} — open the attempt view`"
-                        :aria-label="`Open attempt for leader PR #${run.pr_number}`"
+                        class="rounded px-1 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-700/60 dark:hover:text-gray-200"
+                        :title="`Leader PR #${run.pr_number} (${shortDate(run.date)}) — ${attemptOutcomeLabel(run)}`"
+                        :aria-label="`Open attempt for leader PR #${run.pr_number} — ${attemptOutcomeLabel(run)}`"
                         @click="openAttempt(run.pr_number)"
-                      >{{ dayOfMonth(run.date) }}</button></th>
+                      ><span class="block">#{{ run.pr_number }}</span><span :class="attemptSymbolClass(run)">{{ attemptSymbol(run) }}</span></button></th>
                     </tr>
                   </template>
-                  <tr v-else>
-                    <th class="sticky left-0 bg-white px-2 py-1 text-left font-medium text-gray-500 dark:bg-gray-800 dark:text-gray-400">Repository</th>
-                    <th
-                      v-for="run in displayRuns"
-                      :key="run.pr_number"
-                      class="px-1 py-1 text-center font-medium text-gray-400 dark:text-gray-500"
-                    ><button
-                      type="button"
-                      class="rounded px-1 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-700/60 dark:hover:text-gray-200"
-                      :title="`Leader PR #${run.pr_number} — open the attempt view`"
-                      :aria-label="`Open attempt for leader PR #${run.pr_number}`"
-                      @click="openAttempt(run.pr_number)"
-                    >{{ weekday(run.date) }} {{ shortDate(run.date) }}</button></th>
-                    <th class="px-2 py-1 text-right font-medium text-gray-500 dark:text-gray-400">Failed</th>
-                  </tr>
                 </thead>
                 <tbody>
                   <tr v-for="row in heatmapRows" :key="row.repo">
@@ -825,8 +965,8 @@ onMounted(loadLatest)
                     <td v-for="cell in row.cells" :key="`${row.repo}-${cell.pr}`" class="px-0.5 py-0.5">
                       <template v-if="compactHeatmap">
                         <a
-                          v-if="cell.link"
-                          :href="cell.link"
+                          v-if="cell.prUrl"
+                          :href="cell.prUrl"
                           target="_blank"
                           rel="noopener noreferrer"
                           class="flex h-5 min-w-[1.1rem] items-center justify-center rounded hover:ring-1 hover:ring-gray-300 dark:hover:ring-gray-500"
@@ -858,6 +998,19 @@ onMounted(loadLatest)
                           :class="CLASS_BAR[cell.class]"
                         />
                         <span class="min-w-0 truncate">{{ cell.label }}</span>
+                        <a
+                          v-if="cell.prUrl"
+                          :href="cell.prUrl"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          class="shrink-0 opacity-70 hover:opacity-100"
+                          :title="`Open the child PR for ${row.repo}`"
+                          :aria-label="`Open the child PR for ${row.repo}`"
+                        >
+                          <svg class="h-2.5 w-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+                            <path d="M7 17 17 7M9 7h8v8" stroke-linecap="round" stroke-linejoin="round" />
+                          </svg>
+                        </a>
                         <span v-if="cell.key" class="shrink-0 text-gray-400 dark:text-gray-500">-</span>
                         <a
                           v-if="cell.key"
@@ -924,18 +1077,16 @@ onMounted(loadLatest)
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
-                  <tr v-for="run in displayRuns" :key="run.pr_number">
+                  <tr v-for="run in attemptRuns" :key="run.pr_number">
                     <td class="px-4 py-2 text-gray-500 dark:text-gray-400">{{ run.date }}</td>
                     <td class="px-4 py-2 whitespace-nowrap">
-                      <template v-for="(pr, index) in attemptPrs(run)" :key="pr">
-                        <button
-                          type="button"
-                          class="font-medium text-primary-600 dark:text-primary-400 hover:underline"
-                          :title="`Open the attempt view for leader PR #${pr}`"
-                          :aria-label="`Open attempt for leader PR #${pr}`"
-                          @click="openAttempt(pr)"
-                        >#{{ pr }}</button><span v-if="index < attemptPrs(run).length - 1" class="text-gray-300 dark:text-gray-600"> </span>
-                      </template>
+                      <button
+                        type="button"
+                        class="font-medium text-primary-600 dark:text-primary-400 hover:underline"
+                        :title="`Open the attempt view for leader PR #${run.pr_number} — ${attemptOutcomeLabel(run)}`"
+                        :aria-label="`Open attempt for leader PR #${run.pr_number} — ${attemptOutcomeLabel(run)}`"
+                        @click="openAttempt(run.pr_number)"
+                      >#{{ run.pr_number }}</button>
                       <a
                         :href="`https://github.com/red-hat-data-services/gated-artifacts-promoter/pull/${run.pr_number}`"
                         target="_blank"
@@ -944,7 +1095,6 @@ onMounted(loadLatest)
                         :title="`Leader PR #${run.pr_number} on GitHub`"
                         :aria-label="`Leader PR #${run.pr_number} on GitHub`"
                       >↗</a>
-                      <span v-if="run.attempts > 1" class="ml-1.5 text-[11px] text-gray-400 dark:text-gray-500">· {{ run.attempts }} attempts</span>
                     </td>
                     <td class="px-4 py-2 text-gray-600 dark:text-gray-300">{{ run.state }}</td>
                     <td class="px-4 py-2">

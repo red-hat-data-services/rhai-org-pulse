@@ -85,6 +85,31 @@ function makeJob() {
   }
 }
 
+function makeSuccessfulJob(pr = 75) {
+  const job = makeJob()
+  return {
+    ...job,
+    pr_number: pr,
+    state: 'MERGED',
+    source_url: `https://github.com/red-hat-data-services/gated-artifacts-promoter/pull/${pr}`,
+    state_json: {
+      ...job.state_json,
+      'pull-requests': [job.state_json['pull-requests'][0]],
+      'creator-outcomes': [job.state_json['creator-outcomes'][0]],
+      'promotion-gates': [
+        { id: 'component-builds', required: true, status: 'success' },
+        { id: 'early-gate-build', required: true, status: 'success' },
+        { id: 'early-gate-test', required: false, status: 'pending' }
+      ]
+    },
+    early_gate: {
+      ...job.early_gate,
+      build: { ...job.early_gate.build, status: 'success' },
+      test: { ...job.early_gate.test, status: 'pending' }
+    }
+  }
+}
+
 async function mountView() {
   const wrapper = mount(PromotionGatesView, {
     global: {
@@ -319,6 +344,64 @@ describe('PromotionGatesView', () => {
     expect(diffLink.attributes('href')).toBe('https://github.com/red-hat-data-services/odh-dashboard/compare/stable...main')
   })
 
+  it('renders every component in the promotion history heatmap', async () => {
+    const repos = Array.from({ length: 13 }, (_, index) => `component-${String(index + 1).padStart(2, '0')}`)
+    const summary = {
+      runs: [
+        {
+          pr_number: 80,
+          date: '2026-11-05',
+          attempts: 1,
+          attempt_prs: [80],
+          state: 'MERGED',
+          release: '3.7 EA1',
+          components: repos.length,
+          passed: repos.length,
+          failed: 0,
+          pending: 0,
+          blocked: 0,
+          classes: {},
+          repos: [{ repo: repos[0], class: null }],
+          creator_issues: 0,
+          all_passed: true,
+          gates_passed: true,
+          links: {}
+        }
+      ],
+      // Deliberately incomplete: the API component list contains blocking
+      // frequency rows and can omit clean components.
+      components: [{ repo: repos[0], runs: 1, blocks: 0, top_class: null }],
+      classes: [],
+      releases: [{ release: '3.7 EA1', runs: 1 }],
+      totals: { runs: 1, runs_all_passed: 1, components: repos.length, passed: repos.length, failed: 0, pending: 0, blocked: 0, creator_issues: 0 }
+    }
+    const job = makeSuccessfulJob(80)
+    job.state_json['pull-requests'] = repos.map((repo) => ({
+      repo,
+      'pr-url': `https://github.com/red-hat-data-services/${repo}/pull/1`,
+      'pr-status': 'success',
+      'build-observations': { runs: [] }
+    }))
+    job.state_json['creator-outcomes'] = []
+    job.failure_links = []
+    vi.mocked(apiRequest).mockImplementation((url) => {
+      const target = String(url)
+      if (target.includes('/jobs/80')) return Promise.resolve(job)
+      return Promise.resolve(target.includes('/summary') ? summary : makeJob())
+    })
+    const wrapper = await mountView()
+
+    await wrapper.findAll('button').find((button) => button.text() === 'Trends').trigger('click')
+    let history
+    await vi.waitFor(() => {
+      history = wrapper.findAll('section').find((section) => section.text().includes('Promotion history'))
+      expect(history).toBeDefined()
+    })
+    expect(history.findAll('tbody tr')).toHaveLength(repos.length)
+    expect(history.text()).toContain('component-01')
+    expect(history.text()).toContain('component-13')
+  })
+
   it('plots the failure-rate chart left to right, oldest day first', async () => {
     // the API returns runs newest first, like the summary service does
     const summary = {
@@ -331,9 +414,11 @@ describe('PromotionGatesView', () => {
       releases: [{ release: '3.7 EA1', runs: 2 }],
       totals: { runs: 2, runs_all_passed: 1, components: 3, passed: 2, failed: 1, pending: 0, blocked: 1, creator_issues: 0 }
     }
-    vi.mocked(apiRequest).mockImplementation((url) =>
-      Promise.resolve(String(url).includes('/summary') ? summary : makeJob())
-    )
+    vi.mocked(apiRequest).mockImplementation((url) => {
+      const target = String(url)
+      if (target.includes('/jobs/75')) return Promise.resolve(makeSuccessfulJob())
+      return Promise.resolve(target.includes('/summary') ? summary : makeJob())
+    })
     const wrapper = await mountView()
 
     await wrapper.findAll('button').find((b) => b.text() === 'Trends').trigger('click')
@@ -351,9 +436,10 @@ describe('PromotionGatesView', () => {
     // the heatmap day headers and the rollup table run oldest first too
     const dayHeaders = wrapper.findAll('th button[aria-label^="Open attempt for leader PR #"]')
     expect(dayHeaders.map((b) => b.attributes('aria-label'))).toEqual([
-      'Open attempt for leader PR #75',
-      'Open attempt for leader PR #80'
+      'Open attempt for leader PR #75 — promotion succeeded',
+      'Open attempt for leader PR #80 — promotion did not succeed'
     ])
+    expect(dayHeaders.map((b) => b.text())).toEqual(['#75✓', '#80✕'])
     expect(wrapper.text().indexOf('2026-11-03')).toBeLessThan(wrapper.text().indexOf('2026-11-05'))
   })
 })
@@ -507,10 +593,13 @@ describe('PromotionGatesView attempt view', () => {
 
   async function openAttempt(wrapper, pr = 78) {
     await wrapper.findAll('button').find((b) => b.text() === 'Trends').trigger('click')
-    const attemptButton = wrapper
-      .findAll('button')
-      .find((b) => b.attributes('aria-label') === `Open attempt for leader PR #${pr}`)
-    expect(attemptButton).toBeDefined()
+    let attemptButton
+    await vi.waitFor(() => {
+      attemptButton = wrapper
+        .findAll('button')
+        .find((b) => (b.attributes('aria-label') || '').startsWith(`Open attempt for leader PR #${pr}`))
+      expect(attemptButton).toBeDefined()
+    })
     await attemptButton.trigger('click')
   }
 
@@ -536,15 +625,37 @@ describe('PromotionGatesView attempt view', () => {
     expect(wrapper.findAll('button').some((b) => b.text() === 'Attempt #78')).toBe(true)
   })
 
-  it('renders both superseded attempts as separate links in the rollup', async () => {
+  it('renders both superseded attempts as separate rows and columns', async () => {
     mockRoutes()
     const wrapper = await mountView()
 
     await wrapper.findAll('button').find((b) => b.text() === 'Trends').trigger('click')
+    await vi.waitFor(() => {
+      expect(wrapper.findAll('button').some((b) => (b.attributes('aria-label') || '').startsWith('Open attempt for leader PR #78'))).toBe(true)
+    })
 
     const labels = wrapper.findAll('button').map((b) => b.attributes('aria-label'))
-    expect(labels).toContain('Open attempt for leader PR #78')
-    expect(labels).toContain('Open attempt for leader PR #80')
+    expect(labels.some((label) => (label || '').startsWith('Open attempt for leader PR #78'))).toBe(true)
+    expect(labels.some((label) => (label || '').startsWith('Open attempt for leader PR #80'))).toBe(true)
+
+    const history = wrapper.findAll('section').find((section) => section.text().includes('Promotion history'))
+    const historyHeaders = history.findAll('th button').map((button) => button.text())
+    expect(historyHeaders).toEqual(['#78✕', '#80✕'])
+
+    const modelRow = history.findAll('tbody tr').find((row) => row.text().includes('odh-model-controller'))
+    const childPrAnchor = modelRow
+      .findAll('a')
+      .find((link) => (link.attributes('href') || '').includes('/odh-model-controller/pull/1784'))
+    expect(childPrAnchor).toBeDefined()
+    expect(childPrAnchor.text()).toBe('')
+
+    const rollup = wrapper.findAll('section').find((section) => section.text().includes('Run rollup'))
+    const rows = rollup.findAll('tbody tr')
+    expect(rows).toHaveLength(2)
+    expect(rows[0].text()).toContain('#78')
+    expect(rows[1].text()).toContain('#80')
+    expect(rows[0].findAll('td')[1].text()).not.toContain('✕')
+    expect(rows[1].findAll('td')[1].text()).not.toContain('✕')
   })
 
   it('shows an attempt-specific empty state when the stored job is missing', async () => {

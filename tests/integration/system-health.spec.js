@@ -1947,6 +1947,31 @@ function buildPromotionGatesJob() {
   };
 }
 
+function buildPromotionGatesSuccessfulJob() {
+  const job = buildPromotionGatesJob();
+  return {
+    ...job,
+    pr_number: 75,
+    state: 'MERGED',
+    source_url: 'https://github.com/red-hat-data-services/gated-artifacts-promoter/pull/75',
+    state_json: {
+      ...job.state_json,
+      'pull-requests': [job.state_json['pull-requests'][0]],
+      'creator-outcomes': [job.state_json['creator-outcomes'][0]],
+      'promotion-gates': [
+        { id: 'component-builds', required: true, status: 'success' },
+        { id: 'early-gate-build', required: true, status: 'success' },
+        { id: 'early-gate-test', required: false, status: 'pending' }
+      ]
+    },
+    early_gate: {
+      ...job.early_gate,
+      build: { ...job.early_gate.build, status: 'success' },
+      test: { ...job.early_gate.test, status: 'pending' }
+    }
+  };
+}
+
 // Distinct component data from the latest job (odh-kserve, not
 // odh-model-controller) so the attempt panel cannot pass on borrowed data.
 function buildPromotionGatesAttemptJob() {
@@ -2010,7 +2035,7 @@ function buildPromotionGatesSummary() {
         all_passed: false,
         gates_passed: false,
         links: {
-          'odh-model-controller': ['https://redhat.atlassian.net/browse/RHAI-421']
+          'odh-model-controller': ['https://stage-redhat.atlassian.net/browse/RHAI-219']
         }
       },
       {
@@ -2069,6 +2094,10 @@ async function mockPromotionGatesApi(page, job) {
     }
     if (path.startsWith('/api/modules/system-health/promotion-gates/jobs/')) {
       const n = Number(path.split('/').pop());
+      if (n === 75) {
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(buildPromotionGatesSuccessfulJob()) });
+        return;
+      }
       if (n === 81) {
         await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(buildPromotionGatesAttemptJob()) });
         return;
@@ -2205,42 +2234,73 @@ test.describe('Promotion Gates @system-health', () => {
     await expect(trends.locator('text=Fully promoted')).toBeVisible();
     await expect(trends.getByText('1 of 2 runs')).toBeVisible();
     await expect(trends.locator('h2', { hasText: 'How often does promotion fail?' })).toBeVisible();
-    await expect(trends.locator('h2', { hasText: 'Promotion history - frequent blockers' })).toBeVisible();
+    await expect(trends.locator('h2', { hasText: 'Promotion history' })).toBeVisible();
     // the legend entry that exists only in this tab
     await expect(trends.locator('text=Not in run')).toBeVisible();
 
-    // the chart's component filter: default plus every repo from the summary
+    // the chart's component filter: default plus every repo represented by an attempt
     const chartFilter = trends.getByRole('combobox');
     await expect(chartFilter).toBeVisible();
     await expect(chartFilter.locator('option', { hasText: 'All components' })).toBeAttached();
     await expect(chartFilter.locator('option', { hasText: 'odh-model-controller' })).toBeAttached();
     await expect(chartFilter.locator('option', { hasText: 'odh-dashboard' })).toBeAttached();
+    await expect(chartFilter.locator('option', { hasText: 'odh-kserve' })).toBeAttached();
 
-    // a failed cell with a Jira link becomes an anchor carrying the issue key
-    await expect(
-      trends.locator('a[href="https://redhat.atlassian.net/browse/RHAI-421"]')
-    ).toBeVisible();
+    // each attempt is its own history column, identified and judged by leader PR
+    const history = trends.locator('section', { has: page.locator('h2', { hasText: 'Promotion history' }) });
+    // the colored status boxes themselves link to each repository's child PR
+    const dashboardBox = history.locator('a[aria-label="passed in PR #75"]');
+    const modelControllerBox = history.locator('a[aria-label="Build failure in PR #80 · RHAI-219"]');
+    await expect(dashboardBox).toBeVisible();
+    await expect(dashboardBox).toHaveText('');
+    await expect(modelControllerBox).toBeVisible();
+    await expect(modelControllerBox).toHaveText('');
+    // compact mode groups attempts first by month, then by date
+    await expect(history.locator('thead tr').nth(1)).toContainText('11/03');
+    await expect(history.locator('thead tr').nth(1)).toContainText('11/05');
+    await expect(history.locator('thead tr').nth(1).locator('th').nth(1)).toHaveAttribute('colspan', '2');
+    await expect(history.locator('th button', { hasText: '#75' })).toContainText('✓');
+    await expect(history.locator('th button', { hasText: '#80' })).toContainText('✕');
+    await expect(history.locator('th button', { hasText: '#81' })).toContainText('✕');
 
-    // the per-day rollup, including the retried day
-    await expect(trends.locator('h2', { hasText: 'Run rollup' })).toBeVisible();
-    await expect(trends.locator('text=2 attempts')).toBeVisible();
-    // the Promoted column: exactly one of the two days is a clean pass
-    await expect(trends.locator('th', { hasText: 'Promoted' })).toBeVisible();
-    await expect(trends.getByText('✓')).toHaveCount(1);
-    // the not-promoted row explains itself in its tooltip
-    await expect(trends.locator('td span[title^="Not promoted"]')).toHaveCount(1);
+    // the rollup flattens the same attempts into one row per leader PR
+    const rollup = trends.locator('section', { has: page.locator('h2', { hasText: 'Run rollup' }) });
+    await expect(rollup.locator('tbody tr')).toHaveCount(3);
+    const rollupRows = rollup.locator('tbody tr');
+    await expect(rollupRows.nth(0).locator('td').nth(1)).not.toContainText('✓');
+    await expect(rollupRows.nth(0).locator('td').nth(1)).not.toContainText('✕');
+    await expect(rollupRows.nth(1).locator('td').nth(1)).not.toContainText('✓');
+    await expect(rollupRows.nth(1).locator('td').nth(1)).not.toContainText('✕');
+    await expect(rollupRows.nth(2).locator('td').nth(1)).not.toContainText('✓');
+    await expect(rollupRows.nth(2).locator('td').nth(1)).not.toContainText('✕');
+    await expect(rollupRows.nth(0).locator('td').nth(3)).toContainText('✓');
+    await expect(rollupRows.nth(1).locator('td').nth(3)).toContainText('—');
+    await expect(rollupRows.nth(2).locator('td').nth(3)).toContainText('—');
+    // the not-promoted rows explain themselves in their tooltips
+    await expect(rollup.locator('td span[title^="Not promoted"]')).toHaveCount(2);
 
-    // 7 days switches the heatmap from squares to word tiles: weekday headers,
+    // 7 days switches the heatmap from squares to word tiles: PR-number headers,
     // and the Jira key inside the tile is the link itself
     await page.getByRole('button', { name: '7 days' }).click();
     await page.waitForTimeout(1000);
-    await expect(
-      trends.locator('th', { hasText: /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d\d\/\d\d$/ }).first()
-    ).toBeVisible();
-    const inlineKey = trends.locator('a', { hasText: 'RHAI-421' });
+    await expect(history.locator('thead tr').nth(0)).toContainText('11/03');
+    await expect(history.locator('thead tr').nth(0)).toContainText('11/05');
+    await expect(history.locator('thead tr').nth(0).locator('th').nth(2)).toHaveAttribute('colspan', '2');
+    await expect(trends.locator('th button', { hasText: /^#\d+[✓✕]$/ }).first()).toBeVisible();
+    // the 7-day table includes clean and blocked repositories from every attempt,
+    // not only repositories listed in the summary's blocking-frequency data
+    await expect(history.locator('tbody tr')).toHaveCount(3);
+    await expect(history.locator('text=odh-kserve').first()).toBeVisible();
+    const expandedChildPr = history.locator('a[aria-label="Open the child PR for odh-model-controller"]');
+    await expect(expandedChildPr).toBeVisible();
+    await expect(expandedChildPr).toHaveAttribute(
+      'href',
+      'https://github.com/red-hat-data-services/odh-model-controller/pull/1784'
+    );
+    const inlineKey = trends.locator('a', { hasText: 'RHAI-219' });
     await expect(inlineKey).toHaveAttribute(
       'href',
-      'https://redhat.atlassian.net/browse/RHAI-421'
+      'https://stage-redhat.atlassian.net/browse/RHAI-219'
     );
 
     expectNoBenignConsoleErrors(page);
