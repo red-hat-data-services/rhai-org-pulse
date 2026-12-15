@@ -561,7 +561,8 @@ module.exports = function registerRoutes(router, context) {
 
         var associates = parseNum(row[assocCol])
         var completed = completedCol !== -1 ? parseNum(row[completedCol]) : 0
-        var pct = pctCol !== -1 ? parsePct(row[pctCol]) : (associates > 0 ? Math.round((completed / associates) * 100) : 0)
+        var pct = pctCol !== -1 ? parsePct(row[pctCol]) : null
+        if (pct == null) pct = associates > 0 ? Math.round((completed / associates) * 100) : 0
         var status = statusCol !== -1 ? String(row[statusCol] || '').trim() : ''
         var perf = perfCol !== -1 ? String(row[perfCol] || '').trim() : ''
 
@@ -603,7 +604,9 @@ module.exports = function registerRoutes(router, context) {
       }
 
       var quarters = []
-      var sortedQKeys = Object.keys(endQCols).sort()
+      // Current Sheet completion values are the authoritative Q4 2026 snapshot.
+      // Exclude a historical Q4 column to avoid rendering the quarter twice.
+      var sortedQKeys = Object.keys(endQCols).filter(function(q) { return q !== 'Q4' }).sort()
       for (var sqi = 0; sqi < sortedQKeys.length; sqi++) {
         var sqk = sortedQKeys[sqi]
         var qTeams = []
@@ -622,6 +625,8 @@ module.exports = function registerRoutes(router, context) {
           targetDate: '12/31/2026'
         })
       }
+
+      quarters.push(buildCurrentContentQuarter(teams, totalRow))
 
       var result = {
         quarters: quarters,
@@ -996,6 +1001,35 @@ function parsePct(val) {
   return Math.round(n <= 1 ? n * 100 : n)
 }
 
+function buildCurrentContentQuarter(teams, totalRow) {
+  var q4Teams = []
+  for (var i = 0; i < teams.length; i++) {
+    var team = teams[i]
+    q4Teams.push({
+      name: team.name,
+      associates: team.associates,
+      completed: team.completed,
+      pct: team.pct,
+      status: team.status,
+      performance: team.performance,
+      endQPct: team.pct
+    })
+  }
+  return {
+    label: 'Q4 2026',
+    teams: q4Teams,
+    total: {
+      associates: totalRow.associates,
+      completed: totalRow.completed,
+      pct: totalRow.pct,
+      status: totalRow.status,
+      performance: totalRow.performance,
+      endQPct: totalRow.pct
+    },
+    targetDate: '12/31/2026'
+  }
+}
+
 function getSampleContentData() {
   var teamData = [
     { name: "Steven's Directs", associates: 14, completed: 1, pct: 7, status: 'Started', performance: 'Behind (43% to go)', q1: 7, q2: 7, q3: 7, q3Performance: 'Behind (43% to go)' },
@@ -1006,6 +1040,16 @@ function getSampleContentData() {
     { name: 'Tom AIPCC', associates: 147, completed: 32, pct: 22, status: 'Started', performance: 'Behind (37% to go)', q1: 6, q2: 13, q3: 22, q3Performance: 'Behind (28% to go)' },
     { name: 'Monica watsonx', associates: 48, completed: 22, pct: 46, status: 'Started', performance: 'Behind (13% to go)', q1: 10, q2: 38, q3: 46, q3Performance: 'Behind (4% to go)' }
   ]
+  var q4TeamData = [
+    { name: "Steven's Directs", associates: 12, completed: 2, pct: 17, status: 'Started', performance: 'Behind (33% to go)' },
+    { name: 'Cat Agentics & AI Eng Tooling', associates: 56, completed: 31, pct: 55, status: 'In Progress', performance: 'On Track' },
+    { name: 'Sherard AI Platform', associates: 183, completed: 26, pct: 14, status: 'Started', performance: 'Behind (36% to go)' },
+    { name: 'Taneem Inf Engineering', associates: 70, completed: 36, pct: 51, status: 'In Progress', performance: 'On Track' },
+    { name: 'Mustafa AI Innovation', associates: 5, completed: 0, pct: 0, status: 'Not Started', performance: 'Behind (50% to go)' },
+    { name: 'Tom AIPCC', associates: 148, completed: 35, pct: 24, status: 'Started', performance: 'Behind (26% to go)' },
+    { name: 'Monica watsonx', associates: 46, completed: 24, pct: 52, status: 'In Progress', performance: 'On Track' }
+  ]
+  var q4Total = { associates: 520, completed: 154, pct: 30, status: 'Started', performance: 'Behind (20% to go)', endQPct: 30 }
 
   function buildQuarter(qKey, qNum) {
     var teams = []
@@ -1023,14 +1067,11 @@ function getSampleContentData() {
     return { label: 'Q' + qNum + ' 2026', teams: teams, total: { associates: tA, completed: tC, pct: tPct, performance: totalPerformance, endQPct: tPct }, targetDate: '12/31/2026' }
   }
 
-  var quarters = [buildQuarter('q1', 1), buildQuarter('q2', 2), buildQuarter('q3', 3)]
-
-  var tA = 0; var tC = 0
-  for (var i = 0; i < teamData.length; i++) { tA += teamData[i].associates; tC += teamData[i].completed }
+  var quarters = [buildQuarter('q1', 1), buildQuarter('q2', 2), buildQuarter('q3', 3), buildCurrentContentQuarter(q4TeamData, q4Total)]
 
   return {
     quarters: quarters,
-    overall: { associates: tA, completed: tC, pct: tA > 0 ? Math.round((tC / tA) * 100) : 0 },
+    overall: { associates: q4Total.associates, completed: q4Total.completed, pct: q4Total.pct },
     target: '1 piece of content per associate',
     fetchedAt: new Date().toISOString()
   }
@@ -1066,6 +1107,14 @@ function getSampleTechVisData() {
     { weekOf: '2026-08-27', count: 0, met: false }, { weekOf: '2026-09-03', count: 6, met: true },
     { weekOf: '2026-09-10', count: 3, met: false }, { weekOf: '2026-09-25', count: 0, met: false }
   ]
+  var q4Weeks = [
+    { weekOf: '2026-10-02', count: 2, met: false }, { weekOf: '2026-10-09', count: 2, met: false },
+    { weekOf: '2026-10-16', count: 3, met: false }, { weekOf: '2026-10-23', count: 1, met: false },
+    { weekOf: '2026-10-30', count: 0, met: false }, { weekOf: '2026-11-06', count: 4, met: false },
+    { weekOf: '2026-11-13', count: 1, met: false }, { weekOf: '2026-11-20', count: 3, met: false },
+    { weekOf: '2026-11-27', count: 1, met: false }, { weekOf: '2026-12-04', count: 1, met: false },
+    { weekOf: '2026-12-11', count: 4, met: false }
+  ]
 
   function buildQ(weeks, label) {
     var m = 0
@@ -1073,7 +1122,12 @@ function getSampleTechVisData() {
     return { label: label, weeks: weeks, weeksMet: m, totalWeeks: weeks.length, pct: Math.round((m / weeks.length) * 100) }
   }
 
-  var allQ = [buildQ(q1Weeks, 'Q1 2026'), buildQ(q2Weeks, 'Q2 2026'), buildQ(q3Weeks, 'Q3 2026')]
+  var allQ = [
+    buildQ(q1Weeks, 'Q1 2026'),
+    buildQ(q2Weeks, 'Q2 2026'),
+    buildQ(q3Weeks, 'Q3 2026'),
+    buildQ(q4Weeks, 'Q4 2026')
+  ]
   var totalMet = 0; var totalWeeks = 0
   for (var i = 0; i < allQ.length; i++) { totalMet += allQ[i].weeksMet; totalWeeks += allQ[i].totalWeeks }
 
