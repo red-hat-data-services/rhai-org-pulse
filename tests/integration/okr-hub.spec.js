@@ -33,7 +33,15 @@ test.describe('OKR Hub timeline @okr-hub', function () {
     });
     await page.route('**/api/modules/okr-hub/reports/content-contributions', async function (route) {
       liveRequests++;
-      await route.fulfill({ json: { quarters: [] } });
+      await route.fulfill({
+        json: {
+          quarters: [{
+            label: 'Q4 2026',
+            total: { associates: 520, completed: 154, pct: 30 }
+          }],
+          overall: { associates: 520, completed: 154, pct: 30 }
+        }
+      });
     });
 
     await page.goto('/#/okr-hub/timeline');
@@ -53,6 +61,9 @@ test.describe('OKR Hub timeline @okr-hub', function () {
     await expect(page).toHaveURL(/#\/okr-hub\/timeline\?year=2026$/);
     await expect(page.getByText('Adoption of AI', { exact: true })).toBeVisible();
     await expect.poll(function () { return liveRequests; }).toBeGreaterThan(0);
+    var kr2Row = page.getByRole('row').filter({ hasText: '1 piece of content from each AI Eng associate' });
+    await expect(kr2Row).toContainText('30%');
+    await expect(kr2Row).toContainText('154 of 520 completed');
   });
 
   test('keeps 2027 edits separate while preserving legacy 2026 entries', async function ({ page }) {
@@ -232,30 +243,41 @@ test.describe('OKR Hub timeline @okr-hub', function () {
     await expect(page).toHaveURL(/#\/releases\/reports\?report=cve-sustaining$/);
   });
 
-  test('shows the updated Q3 associate content snapshot', async function ({ page }) {
+  test('shows Q4 associate content results while preserving Q3', async function ({ page }) {
     await page.route('**/api/modules/okr-hub/reports/tech-visibility', async function (route) {
       await route.fulfill({ json: { quarters: [], overall: { weeksMet: 0, totalWeeks: 0, pct: 0 }, target: 5 } });
     });
     await page.route('**/api/modules/okr-hub/reports/content-contributions', async function (route) {
       await route.fulfill({
         json: {
-          quarters: [{
-            label: 'Q3 2026',
-            teams: [
-              { name: "Steven's Directs", associates: 14, completed: 1, pct: 7, performance: 'Behind (43% to go)', endQPct: 7 },
-              { name: 'Cat Agentics & AI Eng Tooling', associates: 58, completed: 30, pct: 52, performance: 'On Track', endQPct: 52 },
-              { name: 'Sherard AI Platform', associates: 192, completed: 40, pct: 21, performance: 'Behind (29% to go)', endQPct: 21 },
-              { name: 'Taneem Inf Engineering', associates: 59, completed: 27, pct: 45, performance: 'Behind (5% to go)', endQPct: 45 },
-              { name: 'Kai AI Innovation', associates: 13, completed: 2, pct: 15, performance: 'Behind (35% to go)', endQPct: 15 },
-              { name: 'Tom AIPCC', associates: 147, completed: 32, pct: 22, performance: 'Behind (28% to go)', endQPct: 22 },
-              { name: 'Monica watsonx', associates: 48, completed: 22, pct: 46, performance: 'Behind (4% to go)', endQPct: 46 }
-            ],
-            total: { associates: 531, completed: 154, pct: 29, performance: 'Behind (21% to go)', endQPct: 29 },
-            targetDate: '12/31/2026'
-          }],
-          overall: { associates: 531, completed: 154, pct: 29 },
+          quarters: [
+            {
+              label: 'Q3 2026',
+              teams: [
+                { name: "Steven's Directs", associates: 14, completed: 1, pct: 7, performance: 'Behind (43% to go)', endQPct: 7 },
+                { name: 'Cat Agentics & AI Eng Tooling', associates: 58, completed: 30, pct: 52, performance: 'On Track', endQPct: 52 },
+                { name: 'Sherard AI Platform', associates: 192, completed: 40, pct: 21, performance: 'Behind (29% to go)', endQPct: 21 },
+                { name: 'Taneem Inf Engineering', associates: 59, completed: 27, pct: 45, performance: 'Behind (5% to go)', endQPct: 45 },
+                { name: 'Kai AI Innovation', associates: 13, completed: 2, pct: 15, performance: 'Behind (35% to go)', endQPct: 15 },
+                { name: 'Tom AIPCC', associates: 147, completed: 32, pct: 22, performance: 'Behind (28% to go)', endQPct: 22 },
+                { name: 'Monica watsonx', associates: 48, completed: 22, pct: 46, performance: 'Behind (4% to go)', endQPct: 46 }
+              ],
+              total: { associates: 531, completed: 154, pct: 29, performance: 'Behind (21% to go)', endQPct: 29 },
+              targetDate: '12/31/2026'
+            },
+            {
+              label: 'Q4 2026',
+              teams: [
+                { name: 'Mustafa AI Innovation', associates: 5, completed: 0, pct: 0, status: 'Not Started', performance: 'Behind (50% to go)', endQPct: 0 },
+                { name: 'Tom AIPCC', associates: 148, completed: 35, pct: 24, status: 'Started', performance: 'Behind (26% to go)', endQPct: 24 }
+              ],
+              total: { associates: 520, completed: 154, pct: 30, status: 'Started', performance: 'Behind (20% to go)', endQPct: 30 },
+              targetDate: '12/31/2026'
+            }
+          ],
+          overall: { associates: 520, completed: 154, pct: 30 },
           target: '1 piece of content per associate',
-          fetchedAt: '2026-09-30T12:00:00.000Z'
+          fetchedAt: '2026-12-15T12:00:00.000Z'
         }
       });
     });
@@ -263,31 +285,50 @@ test.describe('OKR Hub timeline @okr-hub', function () {
     await page.goto('/#/okr-hub/reports?report=tech-visibility&year=2026');
     await page.getByRole('button', { name: /KR2: Associate Content Contributions/ }).click();
 
+    await expect(page.getByRole('button', { name: /Q4 2026 154 of 520 associates completed 30%/ })).toBeVisible();
     await expect(page.getByRole('button', { name: /Q3 2026 154 of 531 associates completed 29%/ })).toBeVisible();
-    var catRow = page.getByRole('row').filter({ hasText: 'Cat Agentics & AI Eng Tooling' });
-    await expect(catRow).toContainText('30');
-    await expect(catRow).toContainText('On Track');
-    await expect(catRow).toContainText('12/31/2026');
-    await expect(catRow.getByText('52%', { exact: true })).toHaveCount(2);
+    var mustafaRow = page.getByRole('row').filter({ hasText: 'Mustafa AI Innovation' });
+    await expect(mustafaRow).toContainText('Not Started');
+    await expect(mustafaRow).toContainText('Behind (50% to go)');
+    var tomRow = page.getByRole('row').filter({ hasText: 'Tom AIPCC' });
+    await expect(tomRow).toContainText('148');
+    await expect(tomRow).toContainText('35');
+    await expect(tomRow).toContainText('24%');
+    await expect(tomRow).toContainText('12/31/2026');
     var totalRow = page.getByRole('row').filter({ hasText: 'TOTAL' });
-    await expect(totalRow).toContainText('Behind (21% to go)');
+    await expect(totalRow).toContainText('520');
+    await expect(totalRow).toContainText('154');
+    await expect(totalRow).toContainText('30%');
+    await expect(totalRow).toContainText('Behind (20% to go)');
   });
 
-  test('shows the September 25 KR1 fallback entry', async function ({ page }) {
+  test('shows the Q4 2026 KR1 fallback entries and updated summary', async function ({ page }) {
     await page.route('**/api/modules/okr-hub/reports/tech-visibility', async function (route) {
       await route.fulfill({
         json: {
-          quarters: [{
-            label: 'Q3 2026',
-            weeks: [{ weekOf: '2026-09-25', count: 0, met: false }],
-            weeksMet: 2,
-            totalWeeks: 12,
-            pct: 17
-          }],
-          overall: { weeksMet: 9, totalWeeks: 37, pct: 24 },
+          quarters: [
+            {
+              label: 'Q3 2026',
+              weeks: [{ weekOf: '2026-09-25', count: 0, met: false }],
+              weeksMet: 2,
+              totalWeeks: 12,
+              pct: 17
+            },
+            {
+              label: 'Q4 2026',
+              weeks: [
+                { weekOf: '2026-10-02', count: 2, met: false },
+                { weekOf: '2026-12-11', count: 4, met: false }
+              ],
+              weeksMet: 0,
+              totalWeeks: 11,
+              pct: 0
+            }
+          ],
+          overall: { weeksMet: 9, totalWeeks: 48, pct: 19 },
           target: 5,
           source: '(sample data)',
-          fetchedAt: '2026-09-30T12:00:00.000Z'
+          fetchedAt: '2026-12-15T12:00:00.000Z'
         }
       });
     });
@@ -297,11 +338,15 @@ test.describe('OKR Hub timeline @okr-hub', function () {
 
     await page.goto('/#/okr-hub/reports?report=tech-visibility&year=2026');
     await page.getByRole('button', { name: /KR1: Weekly Posts/ }).click();
-    await expect(page.getByRole('button', { name: /Q3 2026 2 of 12 weeks met 17%/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Q4 2026 0 of 11 weeks met 0%/ })).toBeVisible();
+    await expect(page.getByText('19%', { exact: true })).toHaveCount(2);
+    await expect(page.getByText('9', { exact: true })).toBeVisible();
+    await expect(page.getByText('39', { exact: true })).toBeVisible();
+    await expect(page.getByText('48', { exact: true })).toBeVisible();
 
-    var septemberRow = page.getByRole('row').filter({ hasText: 'Sep 25, 2026' });
-    await expect(septemberRow).toContainText('0');
-    await expect(septemberRow).toContainText('Missed');
+    var decemberRow = page.getByRole('row').filter({ hasText: 'Dec 11, 2026' });
+    await expect(decemberRow).toContainText('4');
+    await expect(decemberRow).toContainText('Missed');
   });
 
   test('filters post-release defects by Jira component and priority', async function ({ page }) {
