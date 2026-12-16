@@ -2313,7 +2313,7 @@ test.describe('Promotion Gates @system-health', () => {
     await expect(historyAttemptButtons.nth(1)).toContainText('#81✕');
     await expect(historyAttemptButtons.nth(2)).toContainText('#80✕');
     await expect(historyAttemptButtons.nth(3)).toContainText('#75✓');
-    await expect(history.locator('thead tr').nth(1).locator('th').nth(1)).toHaveAttribute('colspan', '3');
+    await expect(history.locator('thead tr').nth(1).locator('th').nth(0)).toHaveAttribute('colspan', '3');
 
     // the rollup flattens the same attempts into one row per leader PR, newest first
     const rollup = trends.locator('section', { has: page.locator('h2', { hasText: 'Run rollup' }) });
@@ -2337,7 +2337,7 @@ test.describe('Promotion Gates @system-health', () => {
     await page.waitForTimeout(1000);
     await expect(history.locator('thead tr').nth(0)).toContainText('11/03');
     await expect(history.locator('thead tr').nth(0)).toContainText('11/05');
-    await expect(history.locator('thead tr').nth(0).locator('th').nth(2)).toHaveAttribute('colspan', '3');
+    await expect(history.locator('thead tr').nth(0).locator('th').nth(1)).toHaveAttribute('colspan', '3');
     await expect(trends.locator('th button', { hasText: /^#\d+[✓✕⟳]$/ }).first()).toBeVisible();
     // the 7-day table includes clean and blocked repositories from every attempt,
     // not only repositories listed in the summary's blocking-frequency data
