@@ -74,7 +74,7 @@
                 class="border-b border-gray-50 dark:border-gray-700/40 hover:bg-gray-50 dark:hover:bg-gray-700/30 cursor-pointer align-top"
                 @click="nav.navigateTo('run-detail', { runKey: r.execution_id || r.id })"
               >
-                <td class="px-6 py-3"><StatusBadge :value="displayedTestOutcome(r)" /></td>
+                <td class="px-6 py-3"><StatusBadge :value="recordedTestOutcome(r)" /></td>
                 <td class="px-4 py-3">
                   <div class="font-mono text-xs text-gray-600 dark:text-gray-300">{{ r.rhoai_version }}</div>
                   <div v-if="r.telemetry_origin" class="mt-0.5 text-xs text-gray-400 dark:text-gray-500">Origin: {{ r.telemetry_origin }}</div>
@@ -110,7 +110,7 @@ import {
 import MetricCard from '../components/MetricCard.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import { isVisibleJiraIssue, isVisibleFinding } from '../utils/product-bugs'
-import { compareTableValues, displayedOutcomeCounts, displayedTestOutcome, filterQueryValues, hydrateFilters, syncQueryParams, useWorkflowValidation, formatDuration, formatPercent, formatDate, formatRatio } from '../composables/useWorkflowValidation'
+import { compareTableValues, displayedOutcomeCounts, recordedTestOutcome, filterQueryValues, hydrateFilters, syncQueryParams, useWorkflowValidation, formatDuration, formatPercent, formatDate, formatRatio } from '../composables/useWorkflowValidation'
 
 ChartJS.register(CategoryScale, LinearScale, BarElement, PointElement, LineElement, Tooltip, Legend, Filler)
 
@@ -138,8 +138,8 @@ const runsWithBugs = computed(() => runs.value.map((run) => ({
 })))
 const sortedRuns = computed(() => [...runsWithBugs.value].sort((a, b) =>
   compareTableValues(a[sortBy.value], b[sortBy.value], sortDir.value)))
-const historyOutcomes = computed(() => displayedOutcomeCounts(runsWithBugs.value))
-const latestBadge = computed(() => runsWithBugs.value.length ? displayedTestOutcome(runsWithBugs.value[runsWithBugs.value.length - 1]) : '—')
+const historyOutcomes = computed(() => displayedOutcomeCounts(runsWithBugs.value, recordedTestOutcome))
+const latestBadge = computed(() => runsWithBugs.value.length ? recordedTestOutcome(runsWithBugs.value[runsWithBugs.value.length - 1]) : '—')
 
 function passTone(rate) { if (rate == null) return 'neutral'; return rate >= 0.9 ? 'green' : rate >= 0.7 ? 'amber' : 'red' }
 
@@ -192,7 +192,7 @@ const durationData = computed(() => ({
     borderColor: '#0ea5e9',
     backgroundColor: 'rgba(14,165,233,0.12)',
     borderWidth: 2, pointRadius: 3, pointHoverRadius: 5, tension: 0.3, fill: true,
-    pointBackgroundColor: runs.value.map((r) => ({ PASS: '#22c55e', FAIL: '#ef4444', SKIP: '#f97316' })[displayedTestOutcome(r)] || '#94a3b8')
+    pointBackgroundColor: runs.value.map((r) => ({ PASS: '#22c55e', FAIL: '#ef4444', SKIP: '#f97316' })[recordedTestOutcome(r)] || '#94a3b8')
   }]
 }))
 const durationOptions = {

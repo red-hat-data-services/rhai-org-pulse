@@ -99,7 +99,7 @@ describe('Recent Runs', () => {
     const nav = { navigateTo: vi.fn() }
     wrapper = mount(RecentRunsView, { global: { provide: { moduleNav: nav } } })
     await flushPromises()
-    expect(wrapper.findAll('a')).toHaveLength(0)
+    expect(wrapper.findAll('tbody a')).toHaveLength(0)
     for (const [index, row] of wrapper.findAll('tbody tr').entries()) {
       const run = fixture.rows[index]
       await row.trigger(index % 2 ? 'keydown.enter' : 'click')
@@ -117,7 +117,7 @@ describe('Recent Runs', () => {
     const nav = { navigateTo: vi.fn() }
     wrapper = mount(RecentRunsView, { global: { provide: { moduleNav: nav } } })
     await flushPromises()
-    const link = wrapper.get('a')
+    const link = wrapper.get('tbody a')
     expect(link.attributes()).toMatchObject({ href: url, target: '_blank', rel: 'noopener noreferrer' })
     await link.trigger('click')
     await link.trigger('keydown.enter')
@@ -132,7 +132,7 @@ describe('Recent Runs', () => {
     apiRequest.mockResolvedValueOnce(page([{ ...fixture.rows[0], bugTickets: { status: 'ready', url: 'javascript:alert(1)' } }]))
     wrapper = mount(RecentRunsView)
     await flushPromises()
-    expect(wrapper.find('a').exists()).toBe(false)
+    expect(wrapper.find('tbody a').exists()).toBe(false)
     expect(wrapper.text()).toContain('Issues unavailable')
   })
 

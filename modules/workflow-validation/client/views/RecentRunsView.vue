@@ -2,7 +2,7 @@
   <div class="min-w-0" data-wv-mobile-menu>
     <div class="mb-5 flex flex-wrap items-start justify-between gap-4">
       <div class="min-w-0">
-        <h2 class="text-2xl font-bold text-gray-900 dark:text-gray-100">Recent Runs</h2>
+        <div class="flex flex-wrap items-center gap-3"><h2 class="text-2xl font-bold text-gray-900 dark:text-gray-100">Recent Runs</h2><WorkflowCatalogLink /></div>
         <p class="mt-2 max-w-3xl text-sm leading-6 text-gray-600 dark:text-gray-300">
           Select a run for its results. Use <strong class="font-medium">Jira issues</strong> to open its linked bugs and RFEs. All dates are UTC.
           A <strong class="font-medium">suite run</strong> has a recorded plan. Other runs are <strong class="font-medium">ad hoc</strong>.
@@ -15,7 +15,8 @@
     <form aria-label="Run filters" class="mb-5 rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800" @submit.prevent="applyFilters">
       <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <RecentVersionSelect v-model="draft.versions" :options="options.versions" @update:model-value="applyFilters" />
-        <RecentFilterSelect v-model="draft.suites" :options="options.suites" label="Test suites" all-label="All suites"
+        <RecentFilterSelect v-model="draft.suites" :options="draft.externalOnly ? externalSuites : options.suites" label="Test suites"
+          :all-label="draft.externalOnly ? 'All external suites' : 'All suites'"
           :format-label="formatSuiteName" @update:model-value="applyFilters" />
         <label class="text-sm text-gray-700 dark:text-gray-200">Run ID
           <input v-model="draft.runQuery" aria-label="Run ID" type="search" maxlength="256" placeholder="Search any run ID" :class="inputClass" @input="scheduleSearch">
@@ -42,6 +43,10 @@
         <button type="button" :aria-pressed="draft.suiteRunsOnly"
           :class="[buttonClass, draft.suiteRunsOnly ? 'bg-primary-50 ring-1 ring-primary-400 dark:bg-primary-900/30' : '']"
           @click="draft.suiteRunsOnly = !draft.suiteRunsOnly; applyFilters()">Suite runs only</button>
+        <label :class="[buttonClass, 'flex cursor-pointer items-center gap-2', draft.externalOnly ? 'bg-primary-50 ring-1 ring-primary-400 dark:bg-primary-900/30' : '']">
+          <input v-model="draft.externalOnly" type="checkbox" class="accent-primary-600" @change="applyFilters">
+          External only
+        </label>
       </div>
       <p v-if="invalidDateRange" role="alert" class="mt-3 text-sm text-amber-700 dark:text-amber-300">Start Date must be on or before End Date.</p>
       <ul v-if="appliedChips.length" ref="chipList" aria-label="Applied filters" class="mb-0 mt-3 flex list-none flex-wrap gap-2 border-t border-gray-100 pt-3 dark:border-gray-700">
@@ -158,6 +163,7 @@
   </div>
 </template>
 <script setup>
+import WorkflowCatalogLink from '../components/WorkflowCatalogLink.vue'
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { X } from 'lucide-vue-next'
 import { formatSuiteName, syncQueryParams, useWorkflowValidation } from '../composables/useWorkflowValidation'
@@ -194,10 +200,19 @@ const countColumns = [
   { key: 'bugs', label: 'Bugs' }
 ]
 const columnWidths = [20, 8, 13, 13, 11, 8, 5, 6, 5, 6, 5]
-const fields = { runQuery: 'recentRun', datePreset: 'recentDatePreset', dateFrom: 'recentFrom', dateTo: 'recentTo', sortField: 'recentSortField', sortDir: 'recentSort', cursor: 'recentCursor', bugsOnly: 'recentBugsOnly', suiteRunsOnly: 'recentSuiteRunsOnly' }
+const fields = { runQuery: 'recentRun', datePreset: 'recentDatePreset', dateFrom: 'recentFrom', dateTo: 'recentTo', sortField: 'recentSortField', sortDir: 'recentSort', cursor: 'recentCursor', bugsOnly: 'recentBugsOnly', suiteRunsOnly: 'recentSuiteRunsOnly', externalOnly: 'recentExternalOnly' }
+const toggleFields = ['bugsOnly', 'suiteRunsOnly', 'externalOnly']
 const legacyFilters = ['recentVersion', 'recentVersions', ...Object.values(fields)]
-const unfiltered = () => ({ versions: [], suites: [], runQuery: '', datePreset: 'all', dateFrom: '', dateTo: '', sortField: 'timestamp', sortDir: 'desc', cursor: '', bugsOnly: false, suiteRunsOnly: false })
-const defaultSuites = ['aramco', 'release_gate']
+const unfiltered = () => ({ versions: [], suites: [], runQuery: '', datePreset: 'all', dateFrom: '', dateTo: '', sortField: 'timestamp', sortDir: 'desc', cursor: '', bugsOnly: false, suiteRunsOnly: false, externalOnly: false })
+const externalSuiteValues = { aramco: ['aramco'], release_gate: ['release_gate', 'release-gate'] }
+const externalSuites = Object.keys(externalSuiteValues)
+const selectedExternalSuites = suites => externalSuites.filter(suite => externalSuiteValues[suite].some(value => suites.includes(value)))
+
+function apiQuery({ externalOnly, ...query }) {
+  if (!externalOnly) return query
+  const suites = query.suites.length ? query.suites : externalSuites
+  return { ...query, suites: suites.flatMap(suite => externalSuiteValues[suite]) }
+}
 const restoreError = ref('')
 /** Return inclusive UTC calendar bounds for a date preset. */
 function utcRange(days, now = new Date()) {
@@ -209,8 +224,7 @@ function fromUrl() {
   const query = unfiltered(), params = nav?.params?.value || {}
   restoreError.value = ''
   for (const [key, name] of Object.entries(fields)) if (typeof params[name] === 'string') query[key] = params[name]
-  query.bugsOnly = params.recentBugsOnly === 'true'
-  query.suiteRunsOnly = params.recentSuiteRunsOnly === 'true'
+  for (const key of toggleFields) query[key] = params[fields[key]] === 'true'
   if (params.recentVersions) {
     try {
       query.versions = JSON.parse(params.recentVersions)
@@ -224,7 +238,8 @@ function fromUrl() {
       query.suites = [...new Set(suites.map(value => value.trim()))].sort()
     } catch { restoreError.value = 'The saved test suite selection is invalid. Choose suites again or clear filters.' }
   } else if (typeof params.recentSuite === 'string') query.suites = params.recentSuite.trim() ? [params.recentSuite.trim()] : []
-  else if (!legacyFilters.some(key => Object.hasOwn(params, key))) query.suites = [...defaultSuites]
+  else if (!legacyFilters.some(key => Object.hasOwn(params, key))) query.suites = [...externalSuites]
+  if (query.externalOnly) query.suites = selectedExternalSuites(query.suites)
   query.sortDir = query.sortDir === 'asc' ? 'asc' : 'desc'
   query.sortField = columns.some(column => column.field === query.sortField) ? query.sortField : 'timestamp'
   if (!['all', '7', '30', '90', 'custom'].includes(query.datePreset)) query.datePreset = 'all'
@@ -238,7 +253,7 @@ const invalidDateRange = computed(() => draft.dateFrom && draft.dateTo && draft.
 const runs = ref([]), options = ref({ versions: [], suites: [] }), page = ref({ total: 0, start: 0, end: 0, nextCursor: null, previousCursor: null })
 const loading = ref(false), searchPending = ref(false), hasLoaded = ref(false), error = ref(''), restartRequired = ref(false), lastAttempt = ref({ ...applied.value })
 const appliedChips = computed(() => {
-  const { versions, suites, runQuery, dateFrom, dateTo, bugsOnly, suiteRunsOnly } = applied.value
+  const { versions, suites, runQuery, dateFrom, dateTo, bugsOnly, suiteRunsOnly, externalOnly } = applied.value
   const chips = normalizeVersions(versions).map(value => ({ key: `version:${value}`, field: 'versions', value,
     label: `Version: ${versionLabel(value)}`, removeLabel: `Remove version ${versionLabel(value)}` }))
   for (const value of suites) {
@@ -253,6 +268,7 @@ const appliedChips = computed(() => {
   }
   if (bugsOnly) chips.push({ key: 'bugs', field: 'bugsOnly', label: 'Contains bugs only', removeLabel: 'Remove contains bugs only filter' })
   if (suiteRunsOnly) chips.push({ key: 'suiteRuns', field: 'suiteRunsOnly', label: 'Suite runs only', removeLabel: 'Remove suite runs only filter' })
+  if (externalOnly) chips.push({ key: 'external', field: 'externalOnly', label: 'External only', removeLabel: 'Remove external only filter' })
   return chips
 })
 const hasFilters = computed(() => appliedChips.value.length > 0)
@@ -344,14 +360,14 @@ async function requestRuns(query, refresh = false, paginate = false) {
   try {
     const signal = controller.signal
     const data = (paginate && pageCache.get(requested.cursor))
-      || await trackLoad('recent-runs', () => pageCache.load(requested, { refresh, paginate, signal }), signal)
+      || await trackLoad('recent-runs', () => pageCache.load(apiQuery(requested), { refresh, paginate, signal }), signal)
     if (!active || current !== sequence) return
     displayPage(data)
     // Keep the original spelling while a restored cursor still depends on its scope.
     if (!requested.cursor) requested.versions = normalizeVersions(requested.versions)
     applied.value = requested; hasLoaded.value = true
     void loadCiStatuses(data.rows, refresh)
-    syncQueryParams(nav, { ...Object.fromEntries(Object.entries(fields).map(([key, name]) => [name, ['bugsOnly', 'suiteRunsOnly'].includes(key) ? (requested[key] ? 'true' : '') : requested[key]])),
+    syncQueryParams(nav, { ...Object.fromEntries(Object.entries(fields).map(([key, name]) => [name, toggleFields.includes(key) ? (requested[key] ? 'true' : '') : requested[key]])),
       recentVersions: requested.versions.length ? JSON.stringify(requested.versions) : '', recentVersion: '',
       recentSuites: JSON.stringify(requested.suites), recentSuite: '' })
     void prefetchPages()
@@ -366,7 +382,7 @@ async function requestRuns(query, refresh = false, paginate = false) {
 /** Refill the window after a move, including a move made during the previous refill. */
 async function prefetchPages() {
   const current = sequence
-  const handled = await pageCache.prefetch(applied.value)
+  const handled = await pageCache.prefetch(apiQuery(applied.value))
   if (handled !== undefined && active && !loading.value && !searchPending.value && (handled || current !== sequence)) void prefetchPages()
 }
 /** Retry a failed request, returning changed version results to page one. */
@@ -376,6 +392,7 @@ function retryRuns() {
 /** Apply canonical filters from page one after a user changes the selection. */
 function applyFilters() {
   cancelSearch(); restoreError.value = ''
+  if (draft.externalOnly) draft.suites = selectedExternalSuites(draft.suites)
   return requestRuns({ ...draft, versions: normalizeVersions(draft.versions), cursor: '' })
 }
 /** Remove one filter and keep keyboard focus in the filter controls. */
@@ -390,6 +407,7 @@ async function removeFilter(chip, index, button) {
     case 'runQuery': draft.runQuery = ''; break
     case 'bugsOnly': draft.bugsOnly = false; break
     case 'suiteRunsOnly': draft.suiteRunsOnly = false; break
+    case 'externalOnly': draft.externalOnly = false; break
   }
   await applyFilters()
   await nextTick()

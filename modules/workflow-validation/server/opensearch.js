@@ -7,6 +7,7 @@ const RUNS_INDEX = 'workflow-executions';
 const TASKS_INDEX = 'workflow-task-executions';
 const BUGS_INDEX = 'workflow-root-causes';
 const CATALOG_INDEX = 'workflow-catalog';
+const CATALOG_SNAPSHOTS_INDEX = 'workflow-catalog-snapshots';
 const IMAGES_INDEX = 'workflow-execution-images';
 const SUITE_RUNS_INDEX = 'workflow-suite-runs';
 
@@ -38,7 +39,12 @@ function getOpenSearchConfig(secrets = {}, env = process.env, settings = {}) {
   const username = secrets.WORKFLOW_VALIDATION_OPENSEARCH_USERNAME || '';
   const password = secrets.WORKFLOW_VALIDATION_OPENSEARCH_PASSWORD || '';
   const authenticationValid = Boolean(username) === Boolean(password);
-  return { url, httpProxy, httpsProxy, username, password, authenticated: !!(username && password), authenticationValid };
+  const indexPrefix = env.WORKFLOW_VALIDATION_OPENSEARCH_INDEX_PREFIX || '';
+  if (indexPrefix && !/^workflow-(?:[a-z0-9]+-)+$/.test(indexPrefix)) {
+    throw new Error('Invalid Workflow Validation OpenSearch index prefix');
+  }
+  return { url, httpProxy, httpsProxy, username, password, authenticated: !!(username && password), authenticationValid,
+    ...(indexPrefix ? { indexPrefix } : {}) };
 }
 
 function createOpenSearchClient(config = {}, fetchImpl) {
@@ -88,13 +94,18 @@ function createOpenSearchClient(config = {}, fetchImpl) {
     return response.json();
   }
 
-  const search = (index, body) => request(`/${index}/_search`, {
+  function indexName(index) {
+    if (!config.indexPrefix || index === CATALOG_SNAPSHOTS_INDEX) return index;
+    return config.indexPrefix + index.slice('workflow-'.length);
+  }
+
+  const search = (index, body) => request(`/${indexName(index)}/_search`, {
     method: 'POST', body: JSON.stringify(body)
   });
-  const fieldCaps = (index, fields) => request(`/${index}/_field_caps?fields=${fields.map(encodeURIComponent).join(',')}`);
+  const fieldCaps = (index, fields) => request(`/${indexName(index)}/_field_caps?fields=${fields.map(encodeURIComponent).join(',')}`);
 
   async function status() {
-    const count = async (index) => (await request(`/${index}/_count`)).count;
+    const count = async (index) => (await request(`/${indexName(index)}/_count`)).count;
     const [executions, tasks, rootCauses] = await Promise.all([
       count(RUNS_INDEX), count(TASKS_INDEX), count(BUGS_INDEX)
     ]);
@@ -195,7 +206,7 @@ function taskFilters(q = {}) {
 }
 
 module.exports = {
-  RUNS_INDEX, TASKS_INDEX, BUGS_INDEX, CATALOG_INDEX, IMAGES_INDEX, SUITE_RUNS_INDEX,
+  RUNS_INDEX, TASKS_INDEX, BUGS_INDEX, CATALOG_INDEX, CATALOG_SNAPSHOTS_INDEX, IMAGES_INDEX, SUITE_RUNS_INDEX,
   getOpenSearchConfig, createOpenSearchClient, readAll,
   runFilters, taskFilters, bugFilters, timestampRange
 };

@@ -1,5 +1,6 @@
 <template>
   <div>
+    <a v-if="catalogReturn" :href="catalogReturn" :class="catalogLink" class="mb-3 inline-block">← Back to workflow catalog</a>
     <div v-if="loading" class="text-gray-400 dark:text-gray-500 py-10 text-center">Loading test…</div>
     <div v-else-if="error" class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-xl p-6 text-center text-red-700 dark:text-red-300">
       {{ error }}
@@ -109,11 +110,19 @@ import MetricCard from '../components/MetricCard.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import BugRow from '../components/BugRow.vue'
 import MarkdownContent from '../components/MarkdownContent.vue'
+import { catalogFilters, catalogHref, catalogLink } from '../composables/useWorkflowCatalog'
 import { isVisibleFinding } from '../utils/product-bugs'
 import { useCostVisibility } from '../composables/useCostVisibility'
 import { recordedTestOutcome, useWorkflowValidation, formatUsd, formatDuration, formatDate, formatRatio } from '../composables/useWorkflowValidation'
 
 const nav = inject('moduleNav')
+const catalogReturn = computed(() => {
+  const { catalogReturn: query, catalogTab } = nav.params.value || {}
+  if (!query) return ''
+  const values = Object.fromEntries(new URLSearchParams(query))
+  if (!values.workflowId) return ''
+  return catalogHref('catalog-detail', { ...catalogFilters(values), workflowId: values.workflowId, catalogTab })
+})
 const { getRun } = useWorkflowValidation()
 const costsVisible = useCostVisibility()
 

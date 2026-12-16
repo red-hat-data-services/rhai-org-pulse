@@ -18,6 +18,8 @@ function trackedView(label, load) {
 
 export const routes = {
   'recent-runs': trackedView(null, () => import('./views/RecentRunsView.vue')),
+  'catalog': trackedView(null, () => import('./views/WorkflowCatalogView.vue')),
+  'catalog-detail': trackedView(null, () => import('./views/WorkflowCatalogDetail.vue')),
   'overview': trackedView('Loading run overview…', () => import('./views/OverviewView.vue')),
   'runs': trackedView('Loading test runs…', () => import('./views/RunsView.vue')),
   'run-detail': trackedView('Loading test details…', () => import('./views/RunDetailView.vue')),

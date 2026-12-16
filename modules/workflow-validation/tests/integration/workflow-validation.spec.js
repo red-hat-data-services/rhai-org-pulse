@@ -331,6 +331,36 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(page.getByRole('table').locator('tbody tr')).toHaveCount(9)
   })
 
+  test('limits external runs and suite choices to Aramco and Release Gate', async ({ page }) => {
+    await mockRecentData(page, summaryRows)
+    await page.goto('/#/workflow-validation/recent-runs?recentSuites=%5B%22performer_plugin%22%5D')
+    const external = page.getByRole('checkbox', { name: 'External only', exact: true })
+    const suites = page.getByRole('button', { name: 'Test suites', exact: true })
+    const rows = page.getByRole('table').locator('tbody tr')
+    await expect(rows).toHaveCount(3)
+    await external.check()
+    await expect(page).toHaveURL(/recentExternalOnly=true/)
+    await expect(rows).toHaveCount(6)
+    await expect(suites).toContainText('All external suites')
+
+    await suites.click()
+    const suiteChoices = page.getByRole('group', { name: 'Test suites', exact: true })
+    await expect(suiteChoices.getByRole('checkbox')).toHaveCount(3)
+    await expect(suiteChoices.getByRole('checkbox', { name: 'All external suites', exact: true })).toBeChecked()
+    await expect(suiteChoices.getByRole('checkbox', { name: 'Performer Plugin', exact: true })).toHaveCount(0)
+    await suiteChoices.getByRole('checkbox', { name: 'Aramco', exact: true }).check()
+    await expect(rows.first()).toContainText('Aramco')
+    await expect(page.getByRole('table')).not.toContainText('Release Gate')
+
+    await page.reload()
+    await expect(external).toBeChecked()
+    await expect(suites).toContainText('Aramco')
+    await expect(rows.first()).toContainText('Aramco')
+    await external.uncheck()
+    await suites.click()
+    await expect(suiteChoices.getByRole('checkbox', { name: 'Performer Plugin', exact: true })).toBeVisible()
+  })
+
   test('keeps focus on a run link when refresh moves its row', async ({ page }) => {
     const rows = [0, 1, 2].map(index => ({ ...summaryRows[0], invocationId: `focus-run-${index}`,
       timestamp: new Date(Date.UTC(2026, 10, 5 - index)).toISOString() }))
@@ -2457,4 +2487,104 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(page.getByRole('heading', { name: 'Live workflow' })).toBeVisible()
 
   })
+})
+
+test('catalog loads the whole page and preserves the branch and verdict through a run drill-down @workflow-validation', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 })
+  const branches = Promise.withResolvers()
+  const mainResults = Promise.withResolvers()
+  const releaseResults = Promise.withResolvers()
+  const mainRequested = Promise.withResolvers()
+  const main = { branch: 'main', is_default_branch: true, synced_at: '2026-12-15T10:00:00Z', sync_status: 'ok' }
+  const release = { ...main, branch: 'rhoai-3.6', is_default_branch: false }
+  const run = { execution_id: 'catalog-failed-run', verdict: 'FAIL', timestamp: '2026-12-14T10:00:00Z', duration_s: 12 }
+  const example = { workflow_id: 'sample', title: 'Sample workflow', description: 'Validates a workflow.' }
+  await page.route('**/api/modules/workflow-validation/catalog/**', async route => {
+    const url = new URL(route.request().url())
+    const branch = url.searchParams.get('branch') || 'main'
+    if (url.pathname.endsWith('/branches')) {
+      await branches.promise
+      return route.fulfill({ json: { branches: [main, release] } })
+    }
+    if (url.pathname.endsWith('/workflows')) {
+      if (branch === 'main') mainRequested.resolve()
+      await (branch === 'main' ? mainResults.promise : releaseResults.promise)
+      const row = { ...example, branch, latest: branch === 'main' ? run : null }
+      return route.fulfill({ json: {
+        entries: [row], head: branch === 'main' ? main : release,
+        counts: { defined: 1, recorded: branch === 'main' ? 1 : 0, failed: branch === 'main' ? 1 : 0, noRun: branch === 'main' ? 0 : 1 },
+        versions: [], total: 1, resultsAvailable: true, comparisons: []
+      } })
+    }
+    if (url.pathname.endsWith('/runs')) return route.fulfill({ json: { entries: [run], total: 1 } })
+    return route.fulfill({ json: { entry: { ...example, branch: 'main' }, head: main } })
+  })
+  await page.route('**/api/modules/workflow-validation/runs/catalog-failed-run', route =>
+    route.fulfill({ json: { run: { ...run, workflow: 'sample' }, tasks: [], bugs: [] } }))
+  const catalog = page.getByTestId('workflow-results')
+  const progress = page.getByRole('progressbar', { name: 'Loading workflow catalog…' })
+  const row = page.getByRole('row').filter({ hasText: 'Sample workflow' })
+  try {
+    await page.goto('/#/workflow-validation/catalog')
+    await expect(progress).toBeVisible()
+    await expect(catalog).toHaveCSS('filter', /blur\(/)
+    await expect(catalog).toHaveAttribute('inert', '')
+    const select = catalog.locator('select').first()
+    await expect(select.locator('option')).toHaveCount(0)
+    const initialBar = await progress.elementHandle()
+
+    branches.resolve()
+    await mainRequested.promise
+    await expect(select).toHaveValue('main')
+    await expect(catalog).toHaveAttribute('aria-busy', 'true')
+    await expect(progress).toBeVisible()
+    expect(await initialBar.evaluate(element => element.isConnected)).toBe(true)
+
+    mainResults.resolve()
+    await expect(row.getByText('FAIL', { exact: true })).toBeVisible()
+    await expect(catalog).toHaveAttribute('aria-busy', 'false')
+    await expect(progress).toHaveCount(0)
+
+    const diagramToggle = page.getByText('Test suite structure', { exact: true })
+    const diagram = page.getByAltText('A test suite contains four example workflows. Each workflow contains four tasks.')
+    await expect(diagram).toBeHidden()
+    await diagramToggle.click()
+    await expect(diagram).toBeVisible()
+    await expect(diagram).toHaveAttribute('src', '/workflow-validation/test-suite-structure-dark.png')
+    await expect.poll(() => diagram.evaluate(image => image.naturalWidth)).toBe(2720)
+    const layout = await diagram.evaluate(image => {
+      const panel = image.closest('details')
+      const imageBounds = image.getBoundingClientRect()
+      const panelBounds = panel.getBoundingClientRect()
+      return {
+        imageWidth: imageBounds.width,
+        panelWidth: panel.clientWidth,
+        centerOffset: (imageBounds.left + imageBounds.right - panelBounds.left - panelBounds.right) / 2,
+        aspectRatio: imageBounds.width / imageBounds.height
+      }
+    })
+    expect(layout.imageWidth).toBeCloseTo(layout.panelWidth, 0)
+    expect(layout.centerOffset).toBeCloseTo(0, 0)
+    expect(layout.aspectRatio).toBeCloseTo(2720 / 1530)
+    await diagramToggle.press('Enter')
+    await expect(diagram).toBeHidden()
+
+    await page.getByLabel('Specs branch').selectOption('rhoai-3.6')
+    await expect(catalog).toHaveAttribute('inert', '')
+    await expect(progress).toBeVisible()
+    await expect(catalog.locator('tbody')).toContainText('Sample workflow')
+    releaseResults.resolve()
+    await expect(row.getByText('No recorded run', { exact: true })).toBeVisible()
+    await expect(catalog).toHaveCSS('filter', 'none')
+  } finally {
+    branches.resolve()
+    mainResults.resolve()
+    releaseResults.resolve()
+  }
+  await page.getByLabel('Specs branch').selectOption('main')
+  await row.getByRole('link', { name: /FAIL/ }).click()
+  await expect(page.getByText('FAIL', { exact: true })).toBeVisible()
+  await page.getByRole('link', { name: 'Back to workflow catalog' }).click()
+  await expect(page.getByRole('heading', { name: 'Sample workflow' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Run history' })).toHaveAttribute('aria-pressed', 'true')
 })
