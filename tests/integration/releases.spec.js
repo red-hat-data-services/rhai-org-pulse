@@ -6341,6 +6341,37 @@ test.describe('Releases AI Planner tab @releases', () => {
 
     expect(unexpectedDemoResourceErrors(page)).toHaveLength(0);
   });
+
+  test('View Recommendations button sorts by readiness to show committed/at-risk dividers', async ({ page }) => {
+    await page.goto('/#/releases/plan?tab=ai-planner');
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    const recommendationsBtn = page.locator('button', { hasText: 'View Recommendations' });
+    await expect(recommendationsBtn).toBeVisible();
+    await recommendationsBtn.click();
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    // Clicking sorts by FPDoR, which activates the risk-tier dividers.
+    await expect(page.locator('th').filter({ hasText: 'FPDOR' })).toContainText(/[▲▼]/);
+
+    expect(unexpectedDemoResourceErrors(page)).toHaveLength(0);
+  });
+
+  test('OC# header explains itself as Outcome Number', async ({ page }) => {
+    await page.goto('/#/releases/plan?tab=ai-planner');
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    // Dec 15 2026 (Arjay/Yuval meeting): "OC#" was unclear on its own, so the
+    // header now spells out "Outcome #" and carries a full explanation in its title.
+    const ocHeader = page.locator('th', { hasText: 'OC#' });
+    await expect(ocHeader).toBeVisible();
+    await expect(ocHeader).toContainText('Outcome #');
+    await expect(ocHeader).toHaveAttribute('title', /Outcome Number/);
+
+    expect(unexpectedDemoResourceErrors(page)).toHaveLength(0);
+  });
 });
 
 /**

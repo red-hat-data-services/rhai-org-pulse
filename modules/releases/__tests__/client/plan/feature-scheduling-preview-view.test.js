@@ -94,6 +94,17 @@ describe('FeatureSchedulingPreview', () => {
     expect(keyHeader.text()).toContain('▼')
   })
 
+  it('View Recommendations button sorts by FPDoR readiness (Dec 15 2026 meeting)', async () => {
+    const wrapper = mount(FeatureSchedulingPreview)
+    await flushPromises()
+    const recoBtn = wrapper.findAll('button').find(b => b.text().includes('View Recommendations'))
+    expect(recoBtn).toBeTruthy()
+    await recoBtn.trigger('click')
+
+    const fpdorHeader = wrapper.findAll('th').find(th => th.text().includes('FPDOR'))
+    expect(fpdorHeader.text()).toContain('▲')
+  })
+
   it('narrows the table via the filter bar PM select', async () => {
     const wrapper = mount(FeatureSchedulingPreview)
     await flushPromises()

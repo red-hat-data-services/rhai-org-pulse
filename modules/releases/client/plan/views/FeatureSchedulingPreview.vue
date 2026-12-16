@@ -68,6 +68,13 @@ function sortIndicator(col) {
   return sortAsc.value ? '▲' : '▼'
 }
 
+// Dec 15 2026 (Arjay/Yuval meeting): replaces the unlabeled "click the FPDOR
+// column to see recommendations" interaction with an explicit button that
+// sorts by readiness so the committed/at-risk dividers above become visible.
+function showRecommendations() {
+  setSort('FPDoR')
+}
+
 // Nov 24 2026: Approval checkboxes removed (not in local/iframe version)
 
 // index.html's doExport() (PR #1877) -- exports the currently filtered/sorted
@@ -132,10 +139,10 @@ const headers = [
   { id: 'h-risk', label: 'Risk' },
   { id: 'h-conf', label: 'Confidence', sortKey: '_conf' },
   { id: 'h-pri', label: 'Priority', sortKey: 'Priority' },
-  { id: 'h-oc', label: 'OC#', sortKey: 'OutcomeNumber' },
+  { id: 'h-oc', label: 'OC# (Outcome #)', sortKey: 'OutcomeNumber', title: 'Outcome Number — this feature\'s linked strategic outcome rank. Click to sort by outcome.' },
   { id: 'h-key', label: 'Feature Key', sortKey: 'Key' },
   { id: 'h-title', label: 'Title', sortKey: 'Title' },
-  { id: 'h-outcome', label: 'Outcome' },
+  { id: 'h-outcome', label: 'Outcome', title: 'Click a row\'s outcome key to open it in Jira' },
   { id: 'h-tv', label: 'Target Version' },
   { id: 'h-fv', label: 'Fix Version' },
   { id: 'h-comp', label: 'Components' },
@@ -157,6 +164,13 @@ const headers = [
         <span v-if="lastSyncedAt" class="text-xs text-gray-400 dark:text-gray-500">
           Last synced: {{ new Date(lastSyncedAt).toLocaleString() }}
         </span>
+        <button
+          type="button"
+          @click="showRecommendations"
+          title="Sort by readiness (FPDoR) to see which features are recommended (above the line) vs. missing info or at risk (below the line)"
+          class="px-2 py-1 text-xs font-medium rounded-md border"
+          :class="riskSortActive ? 'border-primary-400 bg-primary-50 dark:bg-primary-900/30 text-primary-700 dark:text-primary-300' : 'border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700'"
+        >★ View Recommendations</button>
         <button
           type="button"
           @click="exportCsv"
@@ -253,6 +267,7 @@ const headers = [
               role="columnheader"
               class="px-3 py-2.5 text-left text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide"
               :class="header.sortKey ? 'cursor-pointer select-none hover:text-gray-700 dark:hover:text-gray-200' : ''"
+              :title="header.title"
               @click="header.sortKey && setSort(header.sortKey)"
             >
               {{ header.label }} <span v-if="header.sortKey">{{ sortIndicator(header.sortKey) }}</span>
