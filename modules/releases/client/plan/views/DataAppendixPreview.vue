@@ -69,15 +69,6 @@ function statusClass(over) {
     </div>
   </div>
 
-  <div style="background:#fff8e1;border:1px solid #ffca28;border-radius:6px;padding:14px;margin-bottom:16px">
-    <div style="font-size:12px;font-weight:700;color:#e65100;margin-bottom:6px">⚠ Data Sourcing &amp; Known Accuracy Issues</div>
-    <div style="font-size:11px;color:#444;line-height:1.6">
-      The <strong>Historical Delivery Rates</strong>, <strong>Component Throughput</strong>, and <strong>Team Throughput</strong> tables below come from a one-time Jira export pulled in <strong>Aug 2026</strong> (RHOAI 3.4/3.5 cycles only) — they are not refreshed live. In Dec 2026 PM/Delivery-Owner interviews (Arjay Hinek &amp; Breed Mackey, Dec 15 2026 planning review), this dataset was confirmed inaccurate — e.g. one PM found historical throughput showing 14 for AI Core Dashboard and 3 for AI Core Platform, both well below actual delivery (tracked as <strong>BUG-013</strong>).
-      <br><br>
-      <strong>Fix in progress:</strong> replacing this Aug 2026 Jira export with current release data from Snowflake. Blocked on Snowflake access (requested — pending as of Dec 16 2026); the <a href="https://agent.dataverse.redhat.com/" target="_blank" rel="noopener noreferrer" style="color:#1565c0">Dataverse</a> agent could not resolve it directly. Each table below is labeled with its real source and pull date so it's clear which numbers to trust today.
-    </div>
-  </div>
-
   <div class="ap-sec">📊 Historical Delivery Rates — 3.4 &amp; 3.5</div>
   <div class="ap-note" style="background:#fff3e0;border:1px solid #ffcc80;border-radius:4px;padding:6px 10px">
     <strong>Source:</strong> one-time Jira export (Erle Marion, Aug 2026) · <strong>As of:</strong> Aug 2026 — covers RHOAI 3.4 (EA1/EA2/GA) and 3.5 (EA2/GA) only, not refreshed since · <strong>Contains:</strong> committed vs. shipped vs. slipped feature counts per release event · <span style="color:#e65100;font-weight:700">⚠ Flagged inaccurate in Dec 2026 PM/DO interviews (BUG-013) — pending Snowflake refresh</span>
