@@ -1435,6 +1435,75 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(page.getByRole('heading', { name: 'Recent Runs', exact: true })).toBeVisible()
   })
 
+  test('shows inline progress when opening a run, a test, and its workflow history', async ({ page }) => {
+    const suite = Promise.withResolvers()
+    const charts = Promise.withResolvers()
+    const execution = Promise.withResolvers()
+    const history = Promise.withResolvers()
+    const chartsRequested = Promise.withResolvers()
+    const api = '**/api/modules/workflow-validation'
+    await page.route(`${api}/test-suites/productization/invocation-1`, async route => {
+      await suite.promise
+      await route.fallback()
+    })
+    await page.route(`${api}/charts?**`, async route => {
+      chartsRequested.resolve()
+      await charts.promise
+      await route.fallback()
+    })
+    await page.route(`${api}/runs/opaque-id`, async route => {
+      await execution.promise
+      await route.fallback()
+    })
+    await page.route(`${api}/workflow-history?**`, async route => {
+      await history.promise
+      await route.fallback()
+    })
+    const results = page.getByTestId('workflow-results')
+    const progress = page.getByTestId('workflow-load-progress')
+    const expectInlineProgress = async name => {
+      await expect(progress.getByRole('progressbar', { name })).toBeVisible()
+      await expect(progress).toHaveCount(1)
+      await expect(results).toHaveAttribute('aria-busy', 'true')
+      await expect(results).toHaveAttribute('inert', '')
+      const [content, bar] = await Promise.all([results.boundingBox(), progress.boundingBox()])
+      expect(bar.x + bar.width / 2).toBeCloseTo(content.x + content.width / 2, 0)
+    }
+    try {
+      await page.goto('/#/workflow-validation/recent-runs')
+      await page.getByRole('row', { name: 'Open run invocation-1' }).click()
+      await expectInlineProgress('Loading selected run…')
+      await expect(page.getByRole('link', { name: 'Recent Runs' })).toBeVisible()
+      const firstBar = await progress.elementHandle()
+      suite.resolve()
+      await chartsRequested.promise
+      await expectInlineProgress('Loading selected run…')
+      expect(await firstBar.evaluate(element => element.isConnected)).toBe(true)
+      charts.resolve()
+      await expect(page.getByRole('heading', { name: 'Test Results' })).toBeVisible()
+      await expect(progress).toHaveCount(0)
+
+      await page.getByRole('button', { name: 'Live workflow', exact: true }).click()
+      await expectInlineProgress('Loading test details…')
+      execution.resolve()
+      await expect(page.getByRole('heading', { name: 'Live workflow' })).toBeVisible()
+      await expect(progress).toHaveCount(0)
+
+      await page.getByRole('button', { name: 'View test trend' }).click()
+      await expectInlineProgress('Loading workflow history…')
+      await expect(page.getByRole('button', { name: 'Test Trends' })).toBeEnabled()
+      history.resolve()
+      await expect(page.getByRole('heading', { name: 'Execution History' })).toBeVisible()
+      await expect(progress).toHaveCount(0)
+      await expect(results).toHaveAttribute('aria-busy', 'false')
+    } finally {
+      suite.resolve()
+      charts.resolve()
+      execution.resolve()
+      history.resolve()
+    }
+  })
+
   test('shows tests from every version in the selected suite and invocation', async ({ page }) => {
     await page.route('**/api/modules/workflow-validation/charts?**', route => {
       const version = new URL(route.request().url()).searchParams.get('version')
@@ -2495,6 +2564,8 @@ test('catalog loads the whole page and preserves the branch and verdict through 
   const mainResults = Promise.withResolvers()
   const releaseResults = Promise.withResolvers()
   const mainRequested = Promise.withResolvers()
+  const definition = Promise.withResolvers()
+  const findings = Promise.withResolvers()
   const main = { branch: 'main', is_default_branch: true, synced_at: '2026-12-15T10:00:00Z', sync_status: 'ok' }
   const release = { ...main, branch: 'rhoai-3.6', is_default_branch: false }
   const run = { execution_id: 'catalog-failed-run', verdict: 'FAIL', timestamp: '2026-12-14T10:00:00Z', duration_s: 12 }
@@ -2517,6 +2588,11 @@ test('catalog loads the whole page and preserves the branch and verdict through 
       } })
     }
     if (url.pathname.endsWith('/runs')) return route.fulfill({ json: { entries: [run], total: 1 } })
+    if (url.pathname.endsWith('/findings')) {
+      await findings.promise
+      return route.fulfill({ json: { entries: [], total: 0 } })
+    }
+    await definition.promise
     return route.fulfill({ json: { entry: { ...example, branch: 'main' }, head: main } })
   })
   await page.route('**/api/modules/workflow-validation/runs/catalog-failed-run', route =>
@@ -2581,10 +2657,31 @@ test('catalog loads the whole page and preserves the branch and verdict through 
     mainResults.resolve()
     releaseResults.resolve()
   }
-  await page.getByLabel('Specs branch').selectOption('main')
-  await row.getByRole('link', { name: /FAIL/ }).click()
-  await expect(page.getByText('FAIL', { exact: true })).toBeVisible()
-  await page.getByRole('link', { name: 'Back to workflow catalog' }).click()
-  await expect(page.getByRole('heading', { name: 'Sample workflow' })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Run history' })).toHaveAttribute('aria-pressed', 'true')
+  try {
+    await page.getByLabel('Specs branch').selectOption('main')
+    await row.getByRole('link', { name: 'Sample workflow' }).click()
+    const workflowProgress = page.getByRole('progressbar', { name: 'Loading workflow…' })
+    await expect(workflowProgress).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Workflow Catalog', exact: false }).last()).toBeVisible()
+    definition.resolve()
+    await expect(page.getByRole('heading', { name: 'Sample workflow' })).toBeVisible()
+    await expect(workflowProgress).toHaveCount(0)
+    await page.getByRole('button', { name: 'Findings' }).click()
+    const findingsProgress = page.getByRole('progressbar', { name: 'Loading findings…' })
+    await expect(findingsProgress).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Run history' })).toBeEnabled()
+    findings.resolve()
+    await expect(page.getByRole('heading', { name: 'Filed by this workflow' })).toBeVisible()
+    await expect(findingsProgress).toHaveCount(0)
+
+    await page.getByRole('button', { name: 'Run history' }).click()
+    await page.getByRole('table').getByRole('link').click()
+    await expect(page.getByText('FAIL', { exact: true })).toBeVisible()
+    await page.getByRole('link', { name: 'Back to workflow catalog' }).click()
+    await expect(page.getByRole('heading', { name: 'Sample workflow' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Run history' })).toHaveAttribute('aria-pressed', 'true')
+  } finally {
+    definition.resolve()
+    findings.resolve()
+  }
 })

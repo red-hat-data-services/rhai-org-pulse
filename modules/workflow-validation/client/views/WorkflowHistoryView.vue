@@ -5,103 +5,104 @@
       <ChevronLeftIcon :size="16" /> Test Trends
     </button>
 
-    <div v-if="loading" class="text-center py-10 text-gray-400 dark:text-gray-500">Loading history…</div>
-    <div v-else-if="error" class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-xl p-6 text-center text-red-700 dark:text-red-300">
-      {{ error }}
-    </div>
-
-    <template v-else>
-      <div class="mb-4">
-        <div class="flex flex-wrap items-start justify-between gap-3">
-          <h2 class="text-2xl font-bold text-gray-900 dark:text-gray-100">{{ workflowLabel || workflow }}</h2>
-          <button class="text-sm font-medium text-blue-600 hover:underline dark:text-blue-400" @click="openCompare">Compare this test across runs →</button>
-        </div>
-        <p class="mt-2 max-w-3xl text-sm text-gray-600 dark:text-gray-300">{{ description }}</p>
+    <WorkflowLoadingResults label="Loading workflow history…" :loading="loading" placeholder>
+      <div v-if="error" class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-xl p-6 text-center text-red-700 dark:text-red-300">
+        {{ error }}
       </div>
 
-      <!-- Summary -->
-      <div class="flex flex-wrap justify-center gap-4 mb-6 [&>*]:min-w-40">
-        <MetricCard :value="summary.runs" label="Total Executions" />
-        <MetricCard :value="historyOutcomes.pass" label="Passed" tone="green" />
-        <MetricCard :value="historyOutcomes.fail" label="Failed" tone="red" />
-        <MetricCard :value="historyOutcomes.skip" label="Skipped" tone="amber" />
-        <MetricCard :value="formatPercent(summary.passRate)" label="Pass Rate" :tone="passTone(summary.passRate)" />
-        <MetricCard :value="latestBadge" label="Latest Result" :tone="latestBadge === 'PASS' ? 'green' : latestBadge === 'FAIL' ? 'red' : latestBadge === 'SKIP' ? 'amber' : 'neutral'" />
-      </div>
-
-      <!-- Charts -->
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
-        <div class="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-100 dark:border-gray-700/60 p-6">
-          <div class="flex items-center justify-between mb-4">
-            <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">Task Pass / Fail per Execution</h3>
-            <div class="flex items-center gap-4 text-xs text-gray-500 dark:text-gray-400">
-              <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-sm bg-green-500"></span>Passed</span>
-              <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-sm bg-red-500"></span>Failed</span>
-            </div>
+      <template v-else>
+        <div class="mb-4">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <h2 class="text-2xl font-bold text-gray-900 dark:text-gray-100">{{ workflowLabel || workflow }}</h2>
+            <button class="text-sm font-medium text-blue-600 hover:underline dark:text-blue-400" @click="openCompare">Compare this test across runs →</button>
           </div>
-          <div v-if="runs.length" class="relative" style="height: 240px"><Bar :data="outcomeData" :options="outcomeOptions" /></div>
-          <div v-else class="py-12 text-center text-sm text-gray-400">No executions</div>
+          <p class="mt-2 max-w-3xl text-sm text-gray-600 dark:text-gray-300">{{ description }}</p>
         </div>
 
-        <div class="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-100 dark:border-gray-700/60 p-6">
-          <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100 mb-4">Duration Trend</h3>
-          <div v-if="runs.length" class="relative" style="height: 240px"><Line :data="durationData" :options="durationOptions" /></div>
-          <div v-else class="py-12 text-center text-sm text-gray-400">No executions</div>
+        <!-- Summary -->
+        <div class="flex flex-wrap justify-center gap-4 mb-6 [&>*]:min-w-40">
+          <MetricCard :value="summary.runs" label="Total Executions" />
+          <MetricCard :value="historyOutcomes.pass" label="Passed" tone="green" />
+          <MetricCard :value="historyOutcomes.fail" label="Failed" tone="red" />
+          <MetricCard :value="historyOutcomes.skip" label="Skipped" tone="amber" />
+          <MetricCard :value="formatPercent(summary.passRate)" label="Pass Rate" :tone="passTone(summary.passRate)" />
+          <MetricCard :value="latestBadge" label="Latest Result" :tone="latestBadge === 'PASS' ? 'green' : latestBadge === 'FAIL' ? 'red' : latestBadge === 'SKIP' ? 'amber' : 'neutral'" />
         </div>
-      </div>
 
-      <!-- Execution history table -->
-      <div class="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-100 dark:border-gray-700/60 overflow-hidden">
-        <div class="px-6 py-4 border-b border-gray-100 dark:border-gray-700/60">
-          <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">Execution History</h3>
+        <!-- Charts -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+          <div class="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-100 dark:border-gray-700/60 p-6">
+            <div class="flex items-center justify-between mb-4">
+              <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">Task Pass / Fail per Execution</h3>
+              <div class="flex items-center gap-4 text-xs text-gray-500 dark:text-gray-400">
+                <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-sm bg-green-500"></span>Passed</span>
+                <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-sm bg-red-500"></span>Failed</span>
+              </div>
+            </div>
+            <div v-if="runs.length" class="relative" style="height: 240px"><Bar :data="outcomeData" :options="outcomeOptions" /></div>
+            <div v-else class="py-12 text-center text-sm text-gray-400">No executions</div>
+          </div>
+
+          <div class="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-100 dark:border-gray-700/60 p-6">
+            <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100 mb-4">Duration Trend</h3>
+            <div v-if="runs.length" class="relative" style="height: 240px"><Line :data="durationData" :options="durationOptions" /></div>
+            <div v-else class="py-12 text-center text-sm text-gray-400">No executions</div>
+          </div>
         </div>
-        <div class="overflow-x-auto">
-          <table class="w-full text-sm">
-            <thead>
-              <tr class="text-left text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400 border-b border-gray-100 dark:border-gray-700/60">
-                <th class="px-6 py-3 font-semibold"><button @click="setSort('verdict')">Verdict {{ sortMark('verdict') }}</button></th>
-                <th class="px-4 py-3 font-semibold"><button @click="setSort('rhoai_version')">Version {{ sortMark('rhoai_version') }}</button></th>
-                <th class="px-4 py-3 font-semibold text-right"><button @click="setSort('tasks_passed')">Tasks {{ sortMark('tasks_passed') }}</button></th>
-                <th class="px-4 py-3 font-semibold text-right"><button @click="setSort('duration_s')">Duration {{ sortMark('duration_s') }}</button></th>
-                <th class="px-4 py-3 font-semibold">Root Cause</th>
-                <th class="px-4 py-3 font-semibold"><button @click="setSort('timestamp')">When {{ sortMark('timestamp') }}</button></th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr
-                v-for="r in sortedRuns"
-                :key="r.id"
-                class="border-b border-gray-50 dark:border-gray-700/40 hover:bg-gray-50 dark:hover:bg-gray-700/30 cursor-pointer align-top"
-                @click="nav.navigateTo('run-detail', { runKey: r.execution_id || r.id })"
-              >
-                <td class="px-6 py-3"><StatusBadge :value="recordedTestOutcome(r)" /></td>
-                <td class="px-4 py-3">
-                  <div class="font-mono text-xs text-gray-600 dark:text-gray-300">{{ r.rhoai_version }}</div>
-                  <div v-if="r.telemetry_origin" class="mt-0.5 text-xs text-gray-400 dark:text-gray-500">Origin: {{ r.telemetry_origin }}</div>
-                </td>
-                <td class="px-4 py-3 text-right font-mono text-xs text-gray-600 dark:text-gray-300">{{ formatRatio(r.tasks_passed, r.tasks_total) }}</td>
-                <td class="px-4 py-3 text-right font-mono text-xs text-gray-600 dark:text-gray-300">{{ formatDuration(r.duration_s) }}</td>
-                <td class="px-4 py-3 max-w-[340px]">
-                  <div v-if="bugsForInvocation(r.invocation_id).length" class="space-y-1">
-                    <div v-for="b in bugsForInvocation(r.invocation_id)" :key="b.id" class="flex items-start gap-1.5">
-                      <StatusBadge :value="b.category" />
-                      <span class="text-xs text-gray-600 dark:text-gray-400 leading-snug">{{ b.error_summary }}</span>
+
+        <!-- Execution history table -->
+        <div class="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-100 dark:border-gray-700/60 overflow-hidden">
+          <div class="px-6 py-4 border-b border-gray-100 dark:border-gray-700/60">
+            <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">Execution History</h3>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm">
+              <thead>
+                <tr class="text-left text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400 border-b border-gray-100 dark:border-gray-700/60">
+                  <th class="px-6 py-3 font-semibold"><button @click="setSort('verdict')">Verdict {{ sortMark('verdict') }}</button></th>
+                  <th class="px-4 py-3 font-semibold"><button @click="setSort('rhoai_version')">Version {{ sortMark('rhoai_version') }}</button></th>
+                  <th class="px-4 py-3 font-semibold text-right"><button @click="setSort('tasks_passed')">Tasks {{ sortMark('tasks_passed') }}</button></th>
+                  <th class="px-4 py-3 font-semibold text-right"><button @click="setSort('duration_s')">Duration {{ sortMark('duration_s') }}</button></th>
+                  <th class="px-4 py-3 font-semibold">Root Cause</th>
+                  <th class="px-4 py-3 font-semibold"><button @click="setSort('timestamp')">When {{ sortMark('timestamp') }}</button></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr
+                  v-for="r in sortedRuns"
+                  :key="r.id"
+                  class="border-b border-gray-50 dark:border-gray-700/40 hover:bg-gray-50 dark:hover:bg-gray-700/30 cursor-pointer align-top"
+                  @click="nav.navigateTo('run-detail', { runKey: r.execution_id || r.id })"
+                >
+                  <td class="px-6 py-3"><StatusBadge :value="recordedTestOutcome(r)" /></td>
+                  <td class="px-4 py-3">
+                    <div class="font-mono text-xs text-gray-600 dark:text-gray-300">{{ r.rhoai_version }}</div>
+                    <div v-if="r.telemetry_origin" class="mt-0.5 text-xs text-gray-400 dark:text-gray-500">Origin: {{ r.telemetry_origin }}</div>
+                  </td>
+                  <td class="px-4 py-3 text-right font-mono text-xs text-gray-600 dark:text-gray-300">{{ formatRatio(r.tasks_passed, r.tasks_total) }}</td>
+                  <td class="px-4 py-3 text-right font-mono text-xs text-gray-600 dark:text-gray-300">{{ formatDuration(r.duration_s) }}</td>
+                  <td class="px-4 py-3 max-w-[340px]">
+                    <div v-if="bugsForInvocation(r.invocation_id).length" class="space-y-1">
+                      <div v-for="b in bugsForInvocation(r.invocation_id)" :key="b.id" class="flex items-start gap-1.5">
+                        <StatusBadge :value="b.category" />
+                        <span class="text-xs text-gray-600 dark:text-gray-400 leading-snug">{{ b.error_summary }}</span>
+                      </div>
                     </div>
-                  </div>
-                  <span v-else class="text-gray-300 dark:text-gray-600">—</span>
-                </td>
-                <td class="px-4 py-3 text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">{{ formatDate(r.timestamp) }}</td>
-              </tr>
-            </tbody>
-          </table>
+                    <span v-else class="text-gray-300 dark:text-gray-600">—</span>
+                  </td>
+                  <td class="px-4 py-3 text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">{{ formatDate(r.timestamp) }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
-      </div>
-    </template>
+      </template>
+    </WorkflowLoadingResults>
   </div>
 </template>
 
 <script setup>
-import { computed, inject, onMounted, ref, watch } from 'vue'
+import { computed, inject, ref, watch } from 'vue'
 import { ChevronLeft as ChevronLeftIcon } from 'lucide-vue-next'
 import { Bar, Line } from 'vue-chartjs'
 import {
@@ -109,6 +110,7 @@ import {
 } from 'chart.js'
 import MetricCard from '../components/MetricCard.vue'
 import StatusBadge from '../components/StatusBadge.vue'
+import WorkflowLoadingResults from '../components/WorkflowLoadingResults.vue'
 import { isVisibleJiraIssue, isVisibleFinding } from '../utils/product-bugs'
 import { compareTableValues, displayedOutcomeCounts, recordedTestOutcome, filterQueryValues, hydrateFilters, syncQueryParams, useWorkflowValidation, formatDuration, formatPercent, formatDate, formatRatio } from '../composables/useWorkflowValidation'
 
@@ -207,14 +209,21 @@ const durationOptions = {
   }
 }
 
-async function load() {
-  const wf = nav.params.value?.workflow
-  if (!wf) { error.value = 'No workflow specified'; return }
+watch(() => nav.params.value?.workflow, async (wf, _, onCleanup) => {
+  if (!wf) {
+    loading.value = false
+    error.value = 'No workflow specified'
+    return
+  }
+  const controller = new AbortController()
+  const { signal } = controller
+  onCleanup(() => controller.abort())
   workflow.value = wf
   loading.value = true
   error.value = ''
   try {
-    const data = await getWorkflowHistory(wf)
+    const data = await getWorkflowHistory(wf, { signal })
+    if (signal.aborted) return
     runs.value = data.runs
     bugs.value = data.bugs
     summary.value = data.summary
@@ -222,12 +231,9 @@ async function load() {
     description.value = data.workflowCatalog?.description || 'Description unavailable'
     syncQueryParams(nav, { workflow: workflow.value, ...filterQueryValues(FILTER_KEYS) })
   } catch (err) {
-    error.value = err.data?.error || err.message || 'Failed to load test history'
+    if (!signal.aborted) error.value = err.data?.error || err.message || 'Failed to load test history'
   } finally {
-    loading.value = false
+    if (!signal.aborted) loading.value = false
   }
-}
-
-watch(() => nav.params.value?.workflow, load)
-onMounted(load)
+}, { immediate: true })
 </script>
