@@ -69,51 +69,51 @@ function statusClass(over) {
     </div>
   </div>
 
-  <div class="ap-sec">📊 Historical Delivery Rates — 3.4 &amp; 3.5</div>
-  <div class="ap-note" style="background:#fff3e0;border:1px solid #ffcc80;border-radius:4px;padding:6px 10px">
-    <strong>Source:</strong> one-time Jira export (Erle Marion, Aug 2026) · <strong>As of:</strong> Aug 2026 — covers RHOAI 3.4 (EA1/EA2/GA) and 3.5 (EA2/GA) only, not refreshed since · <strong>Contains:</strong> committed vs. shipped vs. slipped feature counts per release event · <span style="color:#e65100;font-weight:700">⚠ Flagged inaccurate in Dec 2026 PM/DO interviews (BUG-013) — pending Snowflake refresh</span>
+  <div class="ap-sec">📊 Historical Delivery Rates — 3.5 &amp; 3.6</div>
+  <div class="ap-note" style="background:#f1f8e9;border:1px solid #aed581;border-radius:4px;padding:6px 10px">
+    <strong>Source:</strong> Org Pulse PM Hub release-load API (live Jira query) · <strong>As of:</strong> pulled 2026-12-17 · <strong>Contains:</strong> requested (committed) vs. shipped (status=Done) vs. not-yet-shipped feature counts per release event. Replaces the old Aug 2026 one-time Jira export, which Dec 2026 PM/DO interviews flagged as inaccurate (BUG-013).
   </div>
-  <div style="margin-bottom:6px;font-size:11px;color:#555">Actual shipped vs. slipped counts by event. Used to calibrate confidence caps and ML training labels. <strong>3.4 = all features baseline. 3.5 = properly-committed-at-freeze features only</strong> (higher rates reflect stricter gate).</div>
+  <div style="margin-bottom:6px;font-size:11px;color:#555">3.4 and 3.5 EA1 are no longer shown — live Jira no longer returns requestedFeatures data for those (too old for the query window still used by the old export). <strong>3.6 GA is still closing out</strong> (31 To Do + 87 In Progress as of this pull) — its rate will keep rising; treat it as a live-in-progress number, not final.</div>
   <div class="tbl-wrap" style="margin-bottom:18px"><table>
     <thead><tr>
-      <th>Release</th><th>Event</th><th>Committed</th><th>Shipped ✓</th><th>Slipped ✗</th><th>Delivery Rate</th><th>Note</th>
+      <th>Release</th><th>Event</th><th>Committed</th><th>Shipped ✓</th><th>Not Yet Shipped</th><th>Delivery Rate</th><th>Note</th>
     </tr></thead>
     <tbody>
       <tr>
-        <td style="font-weight:600">3.4</td><td>EA1</td><td>10</td>
-        <td style="color:#2e7d32;font-weight:600">10</td><td style="color:#bbb">0</td>
-        <td><span style="background:#e8f5e9;color:#2e7d32;padding:2px 8px;border-radius:10px;font-weight:700;font-size:11px">100%</span></td>
-        <td style="font-size:10px;color:#888">All-features baseline · cap set to 75% (conservative)</td>
+        <td style="font-weight:600">3.5</td><td>EA2</td><td>6</td>
+        <td style="color:#2e7d32;font-weight:600">5</td><td style="color:#c62828">1</td>
+        <td><span style="background:#e8f5e9;color:#2e7d32;padding:2px 8px;border-radius:10px;font-weight:700;font-size:11px">83%</span></td>
+        <td style="font-size:10px;color:#888">Closed release · small sample (n=6)</td>
       </tr>
       <tr>
-        <td style="font-weight:600">3.4</td><td>EA2</td><td>14</td>
-        <td style="color:#f57c00;font-weight:600">9</td><td style="color:#c62828">5</td>
-        <td><span style="background:#fff3e0;color:#e65100;padding:2px 8px;border-radius:10px;font-weight:700;font-size:11px">64%</span></td>
-        <td style="font-size:10px;color:#888">All-features baseline · cap set to 60%</td>
-      </tr>
-      <tr>
-        <td style="font-weight:600">3.4</td><td>GA</td><td>78</td>
-        <td style="color:#c62828;font-weight:600">22</td><td style="color:#c62828">56</td>
-        <td><span style="background:#ffebee;color:#c62828;padding:2px 8px;border-radius:10px;font-weight:700;font-size:11px">28%</span></td>
-        <td style="font-size:10px;color:#888">All-features baseline · cap set to 40%</td>
+        <td style="font-weight:600">3.5</td><td>GA</td><td>28</td>
+        <td style="color:#c62828;font-weight:600">12</td><td style="color:#c62828">16</td>
+        <td><span style="background:#ffebee;color:#c62828;padding:2px 8px;border-radius:10px;font-weight:700;font-size:11px">43%</span></td>
+        <td style="font-size:10px;color:#888">Closed release</td>
       </tr>
       <tr style="border-top:2px solid #e3f2fd">
-        <td style="font-weight:600">3.5</td><td>EA2</td><td>18</td>
-        <td style="color:#2e7d32;font-weight:600">15</td><td style="color:#c62828">3</td>
-        <td><span style="background:#e8f5e9;color:#2e7d32;padding:2px 8px;border-radius:10px;font-weight:700;font-size:11px">83%</span></td>
-        <td style="font-size:10px;color:#888">Committed-at-freeze only · ML training data</td>
+        <td style="font-weight:600">3.6</td><td>EA1</td><td>122</td>
+        <td style="color:#2e7d32;font-weight:600">117</td><td style="color:#c62828">5</td>
+        <td><span style="background:#e8f5e9;color:#2e7d32;padding:2px 8px;border-radius:10px;font-weight:700;font-size:11px">96%</span></td>
+        <td style="font-size:10px;color:#888">Closed release</td>
       </tr>
       <tr>
-        <td style="font-weight:600">3.5</td><td>GA</td><td>96</td>
-        <td style="color:#2e7d32;font-weight:600">88</td><td style="color:#c62828">8</td>
-        <td><span style="background:#e8f5e9;color:#2e7d32;padding:2px 8px;border-radius:10px;font-weight:700;font-size:11px">92%</span></td>
-        <td style="font-size:10px;color:#888">Committed-at-freeze only · ML training data</td>
+        <td style="font-weight:600">3.6</td><td>EA2</td><td>125</td>
+        <td style="color:#2e7d32;font-weight:600">107</td><td style="color:#c62828">18</td>
+        <td><span style="background:#e8f5e9;color:#2e7d32;padding:2px 8px;border-radius:10px;font-weight:700;font-size:11px">86%</span></td>
+        <td style="font-size:10px;color:#888">Closed release</td>
+      </tr>
+      <tr>
+        <td style="font-weight:600">3.6</td><td>GA</td><td>588</td>
+        <td style="color:#f57c00;font-weight:600">451</td><td style="color:#c62828">137</td>
+        <td><span style="background:#fff3e0;color:#e65100;padding:2px 8px;border-radius:10px;font-weight:700;font-size:11px">77%</span></td>
+        <td style="font-size:10px;color:#888">Still closing out (31 To Do, 87 In Progress) — rate will rise</td>
       </tr>
       <tr style="background:#f3e5f5;border-top:2px solid #ce93d8">
-        <td style="font-weight:600;color:#6a1b9a">3.5 Total</td><td style="color:#6a1b9a">All</td><td style="color:#6a1b9a">115</td>
-        <td style="color:#2e7d32;font-weight:600">104</td><td style="color:#c62828">11</td>
-        <td><span style="background:#f3e5f5;color:#6a1b9a;padding:2px 8px;border-radius:10px;font-weight:700;font-size:11px">90%</span></td>
-        <td style="font-size:10px;color:#6a1b9a">🤖 Used for RF+ROS training (11 slips → oversampled to 104)</td>
+        <td style="font-weight:600;color:#6a1b9a">Total</td><td style="color:#6a1b9a">All 5</td><td style="color:#6a1b9a">869</td>
+        <td style="color:#2e7d32;font-weight:600">692</td><td style="color:#c62828">177</td>
+        <td><span style="background:#f3e5f5;color:#6a1b9a;padding:2px 8px;border-radius:10px;font-weight:700;font-size:11px">80%</span></td>
+        <td style="font-size:10px;color:#6a1b9a">Live snapshot, 2026-12-17 — will shift as 3.6 GA closes out</td>
       </tr>
     </tbody>
   </table></div>
@@ -161,8 +161,8 @@ function statusClass(over) {
   </div>
 
   <div class="ap-sec">Component Throughput</div>
-  <div class="ap-note" style="background:#fff3e0;border:1px solid #ffcc80;border-radius:4px;padding:6px 10px">
-    <strong>Source:</strong> component-team-capacity-v2 dataset (Aug 12, 2026) · <strong>As of:</strong> Aug 2026 Jira export, static — not live · <strong>Contains:</strong> per-component EA1/EA2/GA feature caps vs. features actually used (in-plan) · <span style="color:#e65100;font-weight:700">⚠ Flagged inaccurate in Dec 2026 PM/DO interviews (BUG-013) — pending Snowflake refresh</span>
+  <div class="ap-note" style="background:#f1f8e9;border:1px solid #aed581;border-radius:4px;padding:6px 10px">
+    <strong>Source:</strong> Org Pulse PM Hub release-load API (live Jira query) · <strong>As of:</strong> pulled 2026-12-17 · <strong>Contains:</strong> per-component EA1/EA2/GA ceilings — max features actually shipped per cycle across 3.5 EA2/GA + 3.6 EA1/EA2/GA — vs. features currently used (in-plan), which is always live. Replaces the old Aug 2026 component-team-capacity-v2 export flagged inaccurate in Dec 2026 PM/DO interviews (BUG-013). Only 1-2 historical cycles per phase, so treat ceilings as a real observed floor, not a precise p75.
   </div>
   <div class="tbl-wrap" style="margin-bottom:18px"><table>
     <thead><tr><th>Component</th><th>EA1 Cap</th><th>EA2 Cap</th><th>GA Cap</th><th>EA1 Used</th><th>EA2 Used</th><th>GA Used</th><th>Status</th></tr></thead>
@@ -178,9 +178,9 @@ function statusClass(over) {
     </tbody>
   </table></div>
 
-  <div class="ap-sec">Team — Features In-Plan vs p75 Throughput (advisory)</div>
-  <div class="ap-note" style="background:#fff3e0;border:1px solid #ffcc80;border-radius:4px;padding:6px 10px">
-    <strong>Source:</strong> release-capacity-dataset (Aug 2026) · <strong>As of:</strong> 420 features · 27 release events · 49 teams, through RHOAI 3.5 — not refreshed since · <strong>Contains:</strong> p75 (75th-percentile) feature throughput per team per EA1/EA2/GA cycle, used as an advisory ceiling · <span style="color:#e65100;font-weight:700">⚠ Flagged inaccurate in Dec 2026 PM/DO interviews (BUG-013) — pending Snowflake refresh</span>
+  <div class="ap-sec">Team — Features In-Plan (advisory)</div>
+  <div class="ap-note">
+    <strong>Source:</strong> current AI Planner feature set (live Jira, via <code>/api/modules/releases/planning/ai-planner</code>) · <strong>As of:</strong> every page load — these are not historical, they're a live count of features currently in-plan per team · <strong>Contains:</strong> EA1/EA2/GA in-plan feature counts per team. These numbers were never part of the Aug 2026 static export and aren't affected by BUG-013. The "Bottleneck Team" / "Documentation" flags below are a static qualitative note from Aug 24, 2026 (John Graham/Manuela Ansaldo), not a computed ceiling — there is no numeric p75 cap wired into this table.
   </div>
   <div class="tbl-wrap" style="margin-bottom:18px"><table>
     <thead><tr><th>Team</th><th>EA1</th><th>EA2</th><th>GA</th><th>Total In-Plan</th><th>Note</th></tr></thead>
@@ -453,7 +453,7 @@ function statusClass(over) {
     <strong>Arjay's weighted prioritizer (in testing):</strong> Production Down (100) &gt; SLA Risk (80) &gt; Customer Escalation (50) &gt; Focus Customer (60) &gt; SFDC/Flare (40) &gt; Severity (30). Will replace flat estimate and enable per-issue weighted capacity reduction.
   </div>
   <div style="background:#e8f5e9;border:1px solid #a5d6a7;border-radius:6px;padding:10px;margin-bottom:18px;font-size:10px">
-    <strong>📈 AI Adoption signal (Tiffany's llm-d data — Org Pulse AI Adoption Report):</strong> llm-d +1733% throughput · Serving Orchestration +404% · overall AI adoption 17% → 67% (3.4 → 3.5 GA). Per-component AI adoption rates queued as <strong>v11 training signal</strong> (<code>component_ai_adoption_rate</code>) — components shipping at higher AI adoption rates carry higher baseline confidence. ⚠ llm-d TEAM_CAP p75 is stale: actual throughput is ~7× the historical estimate used in current capacity ceiling.
+    <strong>📈 AI Adoption signal (Tiffany's llm-d data — Org Pulse AI Adoption Report):</strong> llm-d +1733% throughput · Serving Orchestration +404% · overall AI adoption 17% → 67% (3.4 → 3.5 GA). Per-component AI adoption rates queued as <strong>v11 training signal</strong> (<code>component_ai_adoption_rate</code>) — components shipping at higher AI adoption rates carry higher baseline confidence. ✓ llm-d's capacity ceiling was refreshed 2026-12-17 (GA cap 9 → 22) after this gap was confirmed in the Component Throughput table above.
   </div>
 
   <div class="ap-sec">🤖 ML Model — Training & Performance</div>
@@ -519,14 +519,14 @@ function statusClass(over) {
       <tr><td style="color:#2e7d32;font-weight:600">FPDoR RISK column — Legacy only</td><td><span style="background:#e8f5e9;color:#2e7d32;padding:1px 7px;border-radius:8px;font-size:10px;font-weight:700">✓ Live</span></td><td>13/13 all-or-nothing gate. AI-First path shows — (uses QG1 label gate instead).</td><td>Planning Domain</td></tr>
       <tr><td style="color:#2e7d32;font-weight:600">FPDoR weighted score (w:) — Org Pulse name alignment</td><td><span style="background:#e8f5e9;color:#2e7d32;padding:1px 7px;border-radius:8px;font-size:10px;font-weight:700">✓ Fixed Aug 20</span></td><td>The <strong>w:</strong> score is the explainability layer — it shows exactly which checklist failures are costing points (e.g. "Child epics −25, Delivery Owner −25 → w:50"). Before this fix, weight keys used internal names that didn't match Org Pulse CSV strings, so almost every failure fell back to a 3-pt default penalty instead of the intended 25/10/5/2. Keys were renamed to match Org Pulse exactly (Child Epics→Child epics, Assignee→Delivery Owner, RICE Score→RICE, Documentation→Docs impact, etc.). Removed Scope Defined (not a real Org Pulse item). Scores are now stricter and honest — fewer features show as high readiness when important items are still failing. <strong>Note: the ML confidence score (🤖) is unaffected — it uses FPDoR pass rates, not the weighted penalty.</strong></td><td>Planning Domain</td></tr>
       <tr><td style="color:#2e7d32;font-weight:600">Priority Outcomes coverage</td><td><span style="background:#e8f5e9;color:#2e7d32;padding:1px 7px;border-radius:8px;font-size:10px;font-weight:700">✓ Live</span></td><td>OKR thresholds: 70%+ Confident · 40–70% Lagging · &lt;40% At Risk. All excluded features shown (no cap).</td><td>ML Pipeline</td></tr>
-      <tr><td style="font-weight:600;color:#e65100">Historical delivery rates</td><td><span style="background:#fff3e0;color:#e65100;padding:1px 7px;border-radius:8px;font-size:10px;font-weight:700">⚠ Stale — flagged Dec 2026</span></td><td>3.4 + 3.5 actuals by event (EA1/EA2/GA), pulled Aug 2026. Component throughput from capacity-v2 dataset. Confirmed inaccurate in Dec 2026 PM/DO interviews (BUG-013) — replacement sourced from Snowflake pending system access.</td><td>Planning Domain</td></tr>
+      <tr><td style="color:#2e7d32;font-weight:600">Historical delivery rates</td><td><span style="background:#e8f5e9;color:#2e7d32;padding:1px 7px;border-radius:8px;font-size:10px;font-weight:700">✓ Refreshed 2026-12-17</span></td><td>3.5 EA2/GA + 3.6 EA1/EA2/GA actuals by event, pulled live from the Org Pulse PM Hub release-load API — replaces the Aug 2026 Jira export flagged inaccurate in Dec 2026 PM/DO interviews (BUG-013). Component throughput ceilings (CAP) in <code>constants.js</code> rebuilt from the same live pull.</td><td>Planning Domain</td></tr>
       <tr><td style="color:#2e7d32;font-weight:600">Counterfactual fix lines</td><td><span style="background:#e8f5e9;color:#2e7d32;padding:1px 7px;border-radius:8px;font-size:10px;font-weight:700">✓ Live</span></td><td>"→ Fix: complete [item] to raise confidence" for any in-plan feature below 80%.</td><td>ML Pipeline</td></tr>
       <tr><td style="font-weight:600;color:#e65100">Predictive bucket assignment — legacy unversioned features</td><td><span style="background:#fff3e0;color:#e65100;padding:1px 7px;border-radius:8px;font-size:10px;font-weight:700">Next Phase</span></td><td><strong>Legacy path only</strong> — on AI-First, PMs set Target Version at RFE creation (triggers STRAT-CREATOR), so no-TV features don't exist there. "No bucket" count is a proxy for remaining legacy surface area and self-resolves as AI SDLC adoption grows. Next phase: triage tool to predict which legacy backlog features are worth re-routing through STRAT-CREATOR vs. leaving out. Requires 3.4+3.5+3.6 outcome data.</td><td>Engineering</td></tr>
       <tr><td style="color:#2e7d32;font-weight:600">Extended training from FPDoR cycle snapshots</td><td><span style="background:#e8f5e9;color:#2e7d32;padding:1px 7px;border-radius:8px;font-size:10px;font-weight:700">✓ Done Aug 19</span></td><td>Extracted 185 additional labeled features (158 shipped / 27 slipped) from 3.4+3.5 per-phase FPDoR snapshots. Total training: n=134→319, slipped: 12→39. slip_count importance: 48%→21%. FPDoR now #2 signal at 19%.</td><td>ML Pipeline</td></tr>
       <tr><td style="font-weight:600;color:#e65100">SHAP per-feature explanations</td><td><span style="background:#fff3e0;color:#e65100;padding:1px 7px;border-radius:8px;font-size:10px;font-weight:700">Pending</span></td><td>TreeSHAP values per feature for top-3 factor narrative in REASON column. Needs Python→JS bridge.</td><td>ML Pipeline</td></tr>
       <tr><td style="font-weight:600;color:#aaa">FPDoR readiness rubric review</td><td><span style="background:#f5f5f5;color:#888;padding:1px 7px;border-radius:8px;font-size:10px;font-weight:700">Pending</span></td><td>Rubric doc sign-off pending. Aug 13 action item.</td><td>Planning Domain</td></tr>
       <tr><td style="color:#2e7d32;font-weight:600">40/40/20 Capacity Mix panel</td><td><span style="background:#e8f5e9;color:#2e7d32;padding:1px 7px;border-radius:8px;font-size:10px;font-weight:700">✓ Live Aug 21</span></td><td>Shows current plan composition vs. 40% bugs+tech-debt / 40% features / 20% research target. Classifies features by label + Big Rock heuristic. Flags when stabilization work is absent from plan.</td><td>ML Pipeline</td></tr>
-      <tr><td style="font-weight:600;color:#e65100">Team capacity p75 ceilings</td><td><span style="background:#fff3e0;color:#e65100;padding:1px 7px;border-radius:8px;font-size:10px;font-weight:700">⚠ Stale — flagged Dec 2026</span></td><td>Team-level p75 feature load from release-capacity-dataset — 63 teams wired in (EA1/EA2/GA), built Aug 21 from 420 features · 27 release events · 49 active teams. Confirmed inaccurate in Dec 2026 PM/DO interviews (BUG-013) — replacement sourced from Snowflake pending system access.</td><td>Planning Domain</td></tr>
+      <tr><td style="color:#2e7d32;font-weight:600">Team — features in-plan</td><td><span style="background:#e8f5e9;color:#2e7d32;padding:1px 7px;border-radius:8px;font-size:10px;font-weight:700">✓ Live</span></td><td>EA1/EA2/GA in-plan feature counts per team, computed live from the current plan on every load — not static, never part of BUG-013. There is no numeric p75 ceiling wired in; Bottleneck/Documentation flags are a static qualitative note from Aug 24, 2026.</td><td>Planning Domain</td></tr>
       <tr><td style="font-weight:600;color:#aaa">Customer Support Insights</td><td><span style="background:#f5f5f5;color:#888;padding:1px 7px;border-radius:8px;font-size:10px;font-weight:700">Future</span></td><td>Customer support signal — will add CS ticket volume to priority scoring.</td><td>—</td></tr>
     </tbody>
   </table></div>

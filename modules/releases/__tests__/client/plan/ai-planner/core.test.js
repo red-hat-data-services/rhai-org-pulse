@@ -384,7 +384,7 @@ describe('bigRockStatusLabel', () => {
 
 describe('computeComponentCapacityUsage', () => {
   it('counts in-plan usage per component and flags rows over their CAP ceiling', () => {
-    // CAP['AI Hub'] = { EA1: 1, EA2: 2, GA: 1 }
+    // CAP['AI Hub'] = { EA1: 1, EA2: 1, GA: 8 }
     const rows = [
       { _place: 'EA1', Components: 'AI Hub' },
       { _place: 'EA1', Components: 'AI Hub' },
@@ -392,7 +392,7 @@ describe('computeComponentCapacityUsage', () => {
     ]
     const usage = computeComponentCapacityUsage(rows).find(u => u.component === 'AI Hub')
     expect(usage.used).toEqual({ EA1: 2, EA2: 0, GA: 0 })
-    expect(usage.cap).toEqual({ EA1: 1, EA2: 2, GA: 1 })
+    expect(usage.cap).toEqual({ EA1: 1, EA2: 1, GA: 8 })
     expect(usage.over).toBe(true)
   })
 
