@@ -182,6 +182,8 @@ function attemptFromJob(run, pr, job) {
     creator_issues: creatorOutcomes.filter((item) => String(item.outcome || '').toLowerCase() !== 'success').length,
     all_passed: verdict === 'complete',
     gates_passed: verdict !== 'blocked',
+    in_progress: verdict === 'progress',
+    verdict,
     links,
     child_pr_urls: childPrUrls,
     attempts: 1,
@@ -201,6 +203,7 @@ function attemptFromSummary(run, pr, prs) {
     pr_number: pr,
     all_passed: Boolean(run.all_passed) && (prs.length === 1 || isFinalAttempt),
     gates_passed: run.gates_passed !== false && (prs.length === 1 || isFinalAttempt),
+    in_progress: isFinalAttempt && Boolean(run.pending),
     links,
     attempts: 1,
     attempt_prs: [pr]
@@ -219,17 +222,21 @@ const attemptRuns = computed(() =>
 )
 
 function attemptOutcomeLabel(run) {
-  return run.all_passed ? 'promotion succeeded' : 'promotion did not succeed'
+  if (run.all_passed) return 'promotion succeeded'
+  if (run.in_progress) return 'promotion in progress'
+  return 'promotion did not succeed'
 }
 
 function attemptSymbol(run) {
-  return run.all_passed ? '✓' : '✕'
+  if (run.all_passed) return '✓'
+  if (run.in_progress) return '⟳'
+  return '✕'
 }
 
 function attemptSymbolClass(run) {
-  return run.all_passed
-    ? 'text-emerald-600 dark:text-emerald-400'
-    : 'text-red-600 dark:text-red-400'
+  if (run.all_passed) return 'text-emerald-600 dark:text-emerald-400'
+  if (run.in_progress) return 'text-amber-600 dark:text-amber-400'
+  return 'text-red-600 dark:text-red-400'
 }
 
 /** Every repository represented by any attempt. The summary's component list
@@ -276,6 +283,9 @@ const CLASS_LABEL = {
 function promotedReason(run) {
   if (run.all_passed) {
     return 'Every component passed, no PR-creation failures, and all required gates succeeded'
+  }
+  if (run.in_progress) {
+    return `Promotion in progress: ${run.state ? `state is ${run.state}` : 'the attempt is still being processed'}`
   }
   const reasons = []
   if (run.state && run.state !== 'MERGED') reasons.push(`state is ${run.state}`)
@@ -1099,6 +1109,7 @@ onMounted(loadLatest)
                     <td class="px-4 py-2 text-gray-600 dark:text-gray-300">{{ run.state }}</td>
                     <td class="px-4 py-2">
                       <span v-if="run.all_passed" class="text-emerald-600 dark:text-emerald-400" :title="promotedReason(run)">✓</span>
+                      <span v-else-if="run.in_progress" class="text-amber-600 dark:text-amber-400" :title="promotedReason(run)">⟳</span>
                       <span v-else class="text-gray-400 dark:text-gray-500" :title="promotedReason(run)">—</span>
                     </td>
                     <td class="px-4 py-2 text-gray-600 dark:text-gray-300">{{ run.release || '—' }}</td>

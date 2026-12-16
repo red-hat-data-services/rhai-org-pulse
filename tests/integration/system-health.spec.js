@@ -2011,14 +2011,61 @@ function buildPromotionGatesAttemptJob() {
   };
 }
 
+function buildPromotionGatesInProgressJob() {
+  const job = buildPromotionGatesJob();
+  return {
+    ...job,
+    pr_number: 82,
+    trigger_id: 'gap-attempt-82',
+    state: 'OPEN',
+    source_url: 'https://github.com/red-hat-data-services/gated-artifacts-promoter/pull/82',
+    state_json: {
+      ...job.state_json,
+      'pull-requests': [
+        {
+          repo: 'odh-kserve',
+          'pr-url': 'https://github.com/red-hat-data-services/kserve/pull/100',
+          'pr-status': 'build-pending',
+          builds: [],
+          'build-observations': {
+            runs: [{ name: 'odh-kserve-run', status: 'running', reason: 'Build in progress', url: 'https://konflux.example.com/runs/10' }]
+          }
+        }
+      ],
+      'creator-outcomes': [
+        {
+          repo: 'red-hat-data-services/odh-kserve',
+          source_branch: 'main',
+          target_branch: 'stable',
+          outcome: 'success',
+          reason: 'Updated pull request #100',
+          'pr-url': 'https://github.com/red-hat-data-services/kserve/pull/100',
+          'workflow-url': 'https://github.com/red-hat-data-services/rhods-devops-infra/actions/runs/4',
+          'observed-at': '2026-11-05T07:56:48+00:00'
+        }
+      ],
+      'promotion-gates': [
+        { id: 'component-builds', required: true, status: 'pending' },
+        { id: 'early-gate-build', required: true, status: 'pending' },
+        { id: 'early-gate-test', required: false, status: 'pending' }
+      ]
+    },
+    early_gate: {
+      ...job.early_gate,
+      build: { ...job.early_gate.build, status: 'pending' },
+      test: { ...job.early_gate.test, status: 'pending' }
+    }
+  };
+}
+
 function buildPromotionGatesSummary() {
   return {
     runs: [
       {
         pr_number: 80,
         date: '2026-11-05',
-        attempts: 2,
-        attempt_prs: [80, 81],
+        attempts: 3,
+        attempt_prs: [80, 81, 82],
         state: 'MERGED',
         release: '3.7 EA1',
         components: 2,
@@ -2100,6 +2147,10 @@ async function mockPromotionGatesApi(page, job) {
       }
       if (n === 81) {
         await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(buildPromotionGatesAttemptJob()) });
+        return;
+      }
+      if (n === 82) {
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(buildPromotionGatesInProgressJob()) });
         return;
       }
       if (n === 80 && job !== null) {
@@ -2258,14 +2309,15 @@ test.describe('Promotion Gates @system-health', () => {
     // compact mode groups attempts first by month, then by date
     await expect(history.locator('thead tr').nth(1)).toContainText('11/03');
     await expect(history.locator('thead tr').nth(1)).toContainText('11/05');
-    await expect(history.locator('thead tr').nth(1).locator('th').nth(1)).toHaveAttribute('colspan', '2');
+    await expect(history.locator('thead tr').nth(1).locator('th').nth(1)).toHaveAttribute('colspan', '3');
     await expect(history.locator('th button', { hasText: '#75' })).toContainText('✓');
     await expect(history.locator('th button', { hasText: '#80' })).toContainText('✕');
     await expect(history.locator('th button', { hasText: '#81' })).toContainText('✕');
+    await expect(history.locator('th button', { hasText: '#82' })).toContainText('⟳');
 
     // the rollup flattens the same attempts into one row per leader PR
     const rollup = trends.locator('section', { has: page.locator('h2', { hasText: 'Run rollup' }) });
-    await expect(rollup.locator('tbody tr')).toHaveCount(3);
+    await expect(rollup.locator('tbody tr')).toHaveCount(4);
     const rollupRows = rollup.locator('tbody tr');
     await expect(rollupRows.nth(0).locator('td').nth(1)).not.toContainText('✓');
     await expect(rollupRows.nth(0).locator('td').nth(1)).not.toContainText('✕');
@@ -2273,9 +2325,13 @@ test.describe('Promotion Gates @system-health', () => {
     await expect(rollupRows.nth(1).locator('td').nth(1)).not.toContainText('✕');
     await expect(rollupRows.nth(2).locator('td').nth(1)).not.toContainText('✓');
     await expect(rollupRows.nth(2).locator('td').nth(1)).not.toContainText('✕');
+    await expect(rollupRows.nth(3).locator('td').nth(1)).not.toContainText('✓');
+    await expect(rollupRows.nth(3).locator('td').nth(1)).not.toContainText('✕');
     await expect(rollupRows.nth(0).locator('td').nth(3)).toContainText('✓');
     await expect(rollupRows.nth(1).locator('td').nth(3)).toContainText('—');
     await expect(rollupRows.nth(2).locator('td').nth(3)).toContainText('—');
+    await expect(rollupRows.nth(3).locator('td').nth(3)).toContainText('⟳');
+    await expect(rollupRows.nth(3).locator('td span[title^="Promotion in progress"]')).toBeVisible();
     // the not-promoted rows explain themselves in their tooltips
     await expect(rollup.locator('td span[title^="Not promoted"]')).toHaveCount(2);
 
@@ -2285,8 +2341,8 @@ test.describe('Promotion Gates @system-health', () => {
     await page.waitForTimeout(1000);
     await expect(history.locator('thead tr').nth(0)).toContainText('11/03');
     await expect(history.locator('thead tr').nth(0)).toContainText('11/05');
-    await expect(history.locator('thead tr').nth(0).locator('th').nth(2)).toHaveAttribute('colspan', '2');
-    await expect(trends.locator('th button', { hasText: /^#\d+[✓✕]$/ }).first()).toBeVisible();
+    await expect(history.locator('thead tr').nth(0).locator('th').nth(2)).toHaveAttribute('colspan', '3');
+    await expect(trends.locator('th button', { hasText: /^#\d+[✓✕⟳]$/ }).first()).toBeVisible();
     // the 7-day table includes clean and blocked repositories from every attempt,
     // not only repositories listed in the summary's blocking-frequency data
     await expect(history.locator('tbody tr')).toHaveCount(3);
