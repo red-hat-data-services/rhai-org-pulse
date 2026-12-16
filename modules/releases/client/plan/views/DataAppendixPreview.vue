@@ -74,7 +74,7 @@ function statusClass(over) {
     <div style="font-size:11px;color:#444;line-height:1.6">
       The <strong>Historical Delivery Rates</strong>, <strong>Component Throughput</strong>, and <strong>Team Throughput</strong> tables below come from a one-time Jira export pulled in <strong>Aug 2026</strong> (RHOAI 3.4/3.5 cycles only) — they are not refreshed live. In Dec 2026 PM/Delivery-Owner interviews (Arjay Hinek &amp; Breed Mackey, Dec 15 2026 planning review), this dataset was confirmed inaccurate — e.g. one PM found historical throughput showing 14 for AI Core Dashboard and 3 for AI Core Platform, both well below actual delivery (tracked as <strong>BUG-013</strong>).
       <br><br>
-      <strong>Fix in progress:</strong> replacing this Aug 2026 Jira export with current release data from Snowflake. Blocked on Snowflake access (requested — pending as of Dec 16 2026); the <a href="https://agent.dataverse.redhat.com/" target="_blank" style="color:#1565c0">Dataverse</a> agent could not resolve it directly. Each table below is labeled with its real source and pull date so it's clear which numbers to trust today.
+      <strong>Fix in progress:</strong> replacing this Aug 2026 Jira export with current release data from Snowflake. Blocked on Snowflake access (requested — pending as of Dec 16 2026); the <a href="https://agent.dataverse.redhat.com/" target="_blank" rel="noopener noreferrer" style="color:#1565c0">Dataverse</a> agent could not resolve it directly. Each table below is labeled with its real source and pull date so it's clear which numbers to trust today.
     </div>
   </div>
 
