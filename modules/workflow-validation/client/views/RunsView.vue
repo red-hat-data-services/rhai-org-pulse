@@ -51,7 +51,7 @@
                 class="border-b border-gray-50 dark:border-gray-700/40 hover:bg-gray-50 dark:hover:bg-gray-700/30 cursor-pointer"
                 @click="openRun(r)"
               >
-                <td class="px-5 py-3"><StatusBadge :value="displayedTestOutcome(r)" /></td>
+                <td class="px-5 py-3"><StatusBadge :value="recordedTestOutcome(r)" /></td>
                 <td class="px-4 py-3">
                   <div class="flex items-center gap-1 font-medium text-gray-800 dark:text-gray-200">
                     <span>{{ r.workflow_label || r.workflow || 'Unknown test' }}</span>
@@ -101,7 +101,7 @@ import WorkflowSummary from '../components/WorkflowSummary.vue'
 import ProductBugStatus from '../components/ProductBugStatus.vue'
 import { useCostVisibility } from '../composables/useCostVisibility'
 import {
-  displayedTestOutcome, filterQueryValues, filters, hydrateFilters, syncQueryParams, useWorkflowValidation, formatUsd, formatDuration, formatDate, formatRatio
+  recordedTestOutcome, filterQueryValues, filters, hydrateFilters, syncQueryParams, useWorkflowValidation, formatUsd, formatDuration, formatDate, formatRatio
 } from '../composables/useWorkflowValidation'
 
 const nav = inject('moduleNav')

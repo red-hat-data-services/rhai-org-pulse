@@ -434,7 +434,7 @@ describe('Dashboard navigation from Recent Runs', () => {
       ? Promise.resolve({ ...mockCharts, tests }) : responses(path, ...rest))
     try {
       wrapper = mount(OverviewView, { global: { provide: { moduleNav: nav } } })
-      expect(wrapper.get('[role="status"]').text()).toBe('Loading selected run…')
+      expect(wrapper.get('[data-testid="workflow-results"]').attributes('aria-busy')).toBe('true')
       expect(wrapper.find('section[aria-labelledby="recorded-workflows-heading"]').exists()).toBe(false)
       await flushPromises()
       const summary = wrapper.get('section[aria-labelledby="recorded-workflows-heading"]')

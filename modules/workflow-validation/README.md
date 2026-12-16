@@ -29,7 +29,9 @@ future defaults to change a saved view.
 
 Recent Runs summarizes workflow executions, task outcomes, and total bugs for
 all matching runs across pages. Version, Test suites, Run ID, Date Range,
-**Contains bugs only**, and **Suite runs only** apply to the table and summary.
+**Contains bugs only**, **Suite runs only**, and **External only** apply to the
+table and summary. **External only** limits the Test suites picker to Aramco
+and Release Gate. With no individual suite selected, it shows runs from both.
 Only records with a suite and invocation ID belong to this view.
 
 Repeated workflow executions count separately in **Recorded workflows** and
@@ -363,3 +365,11 @@ It matches executions by `workflow_id` first. If an execution has no ID, an
 exact, unique `workflow` name can identify its catalog entry. The test list
 offers summaries on hover and keyboard focus. Test detail and history show
 the description or **Description unavailable**.
+
+### Workflow Catalog
+
+The Workflow Catalog starts with definitions from the selected specs branch. Use Runs for CI invocations. Both views open the same execution and task results.
+
+The catalog reader uses the `workflow-catalog-snapshots` OpenSearch index. Use `node modules/workflow-validation/scripts/catalog-sync.cjs --mapping` to print the strict mapping before publishing. The sync command reads branch heads and files from the customer-workflows GitLab project. It verifies the configured OpenSearch cluster UUID before any write. Run it from a network that can reach GitLab CEE and dev OpenSearch. Configure `WORKFLOW_VALIDATION_GITLAB_TOKEN` and the `WORKFLOW_CATALOG_URL`, `WORKFLOW_CATALOG_USER`, `WORKFLOW_CATALOG_PASSWORD`, and `WORKFLOW_CATALOG_CLUSTER_UUID` variables through the runtime's secret and environment settings.
+
+A branch head points to one complete commit. Publication switches that pointer only after all definitions have been written and verified. Branch-specific execution history uses the recorded specs branch or a verified job URL from the customer-workflows GitLab repository. Runs with no verified branch stay available through Runs. A results query failure displays “Results unavailable.” Workflows with an empty history display “No recorded run.”

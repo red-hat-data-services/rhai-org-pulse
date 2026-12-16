@@ -4105,3 +4105,9 @@ The `fixtures/` directory provides read-only demo data used when `DEMO_MODE=true
 1. **Fixtures must match production JSON structure.** When the backend changes how it writes a data file, update the corresponding fixture to use the same shape.
 2. **Test mocks should match production format.** Unit test mock data (e.g., in `__tests__/`) should use the production JSON structure as the primary format. Add separate backward-compatibility tests if old formats need to be supported.
 3. **Verify against real data.** If you're unsure of a data file's format, check the actual files in `data/` (symlinked from the main worktree) rather than trusting fixtures alone.
+
+### Workflow Catalog snapshots
+
+The `workflow-catalog-snapshots` index holds two document kinds. A `branch-head` document records the published specs commit, workflow count, sync time, and sync status. A `workflow` document is scoped to one branch and commit. It stores a stable or derived workflow ID, definition metadata, and the display fields from committed task plans. The reader selects a branch head before it queries definitions, so an incomplete publication cannot expose a partial definition set.
+
+Workflow executions link by recorded specs branch and stable ID when both are available. A GitLab job URL from the customer-workflows repository can establish the specs branch for older records. A branch-local name associates older executions without a stable ID. Jira findings link at workflow-in-invocation scope through the invocation ID and workflow name.

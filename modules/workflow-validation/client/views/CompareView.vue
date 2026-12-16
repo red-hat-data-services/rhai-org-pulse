@@ -1,7 +1,7 @@
 <template>
   <div>
     <div class="mb-4">
-      <h2 class="text-2xl font-bold text-gray-900 dark:text-gray-100">Compare Test Runs</h2>
+      <div class="flex flex-wrap items-center gap-3"><h2 class="text-2xl font-bold text-gray-900 dark:text-gray-100">Compare Test Runs</h2><WorkflowCatalogLink /></div>
       <p class="text-sm text-gray-500 dark:text-gray-400 mt-0.5">Compare test results from two runs of the same test suite.</p>
     </div>
 
@@ -72,14 +72,14 @@
                   </td>
                   <td class="px-4 py-3">
                     <button v-if="row.baseline" class="text-left hover:text-blue-600 dark:hover:text-blue-400" @click="openExecutions(row, baseline)">
-                      <StatusBadge :value="displayedTestOutcome({ ...row.baseline.latest, productBugs: row.baseline.productBugs })" />
+                      <StatusBadge :value="recordedTestOutcome(row.baseline.latest)" />
                       <span v-if="row.baseline.latest?.telemetry_origin" class="mt-1 block text-xs text-gray-400 dark:text-gray-500">Origin: {{ row.baseline.latest.telemetry_origin }}</span>
                     </button>
                     <span v-else class="text-xs text-gray-400">Not run</span>
                   </td>
                   <td class="px-4 py-3">
                     <button v-if="row.target" class="text-left hover:text-blue-600 dark:hover:text-blue-400" @click="openExecutions(row, target)">
-                      <StatusBadge :value="displayedTestOutcome({ ...row.target.latest, productBugs: row.target.productBugs })" />
+                      <StatusBadge :value="recordedTestOutcome(row.target.latest)" />
                       <span v-if="row.target.latest?.telemetry_origin" class="mt-1 block text-xs text-gray-400 dark:text-gray-500">Origin: {{ row.target.latest.telemetry_origin }}</span>
                     </button>
                     <span v-else class="text-xs text-gray-400">Not run</span>
@@ -97,13 +97,14 @@
 </template>
 
 <script setup>
+import WorkflowCatalogLink from '../components/WorkflowCatalogLink.vue'
 import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ServerCrash as ServerCrashIcon } from 'lucide-vue-next'
 import MetricCard from '../components/MetricCard.vue'
 import ProductBugStatus from '../components/ProductBugStatus.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import WorkflowLoadingResults from '../components/WorkflowLoadingResults.vue'
-import { compareTableValues, displayedTestOutcome, filters, formatDate, formatSuiteName, syncQueryParams, useWorkflowValidation } from '../composables/useWorkflowValidation'
+import { compareTableValues, recordedTestOutcome, filters, formatDate, formatSuiteName, syncQueryParams, useWorkflowValidation } from '../composables/useWorkflowValidation'
 
 const nav = inject('moduleNav')
 const initialParams = nav?.params?.value || {}
@@ -127,8 +128,8 @@ const availableTests = computed(() => result.value ? result.value.rows
   .sort((a, b) => a.label.localeCompare(b.label)) : [])
 const scopedRows = computed(() => result.value?.rows.filter(row => !selectedTest.value || row.workflow === selectedTest.value) || [])
 function sortValue(row) {
-  if (sortBy.value === 'baselineVerdict') return row.baseline ? displayedTestOutcome({ ...row.baseline.latest, productBugs: row.baseline.productBugs }) : null
-  if (sortBy.value === 'targetVerdict') return row.target ? displayedTestOutcome({ ...row.target.latest, productBugs: row.target.productBugs }) : null
+  if (sortBy.value === 'baselineVerdict') return row.baseline ? recordedTestOutcome(row.baseline.latest) : null
+  if (sortBy.value === 'targetVerdict') return row.target ? recordedTestOutcome(row.target.latest) : null
   if (sortBy.value === 'targetTimestamp') return row.target?.latest?.timestamp || row.baseline?.latest?.timestamp
   return row[sortBy.value]
 }

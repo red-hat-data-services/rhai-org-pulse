@@ -24,6 +24,7 @@ const { FBC_RUN_KEY, fbcRunKey, exactKeyword, normalizeImageTimestamp, readFbcFr
 const { taskAggregations, workflowVerdictAggregation, recoverSkipped, groupCounts, emptyExecutionCounts } = require('./run-summary');
 const { readOpenPriorityBugs } = require('./open-priority-bugs');
 const { markSuiteRuns, addCoverage, suiteRunDetail, readCiJobReferences } = require('./suite-runs');
+const { registerCatalog } = require('./catalog');
 const { createCiStatusLookup } = require('./ci-status');
 const recentRunTools = import('../lib/versions.js').then(rules => require('./recent-runs')(rules));
 const RECENT_RUN_CACHE_MS = 10_000;
@@ -292,6 +293,7 @@ module.exports = function registerRoutes(router, context) {
       url: config.url,
       httpProxy: config.httpProxy,
       httpsProxy: config.httpsProxy,
+      indexPrefix: config.indexPrefix,
       authenticated: config.authenticated,
       authenticationValid: config.authenticationValid
     });
@@ -306,6 +308,8 @@ module.exports = function registerRoutes(router, context) {
   const osSearch = async function(...args) {
     return (await getRuntimeClient()).client.search(...args);
   };
+
+  registerCatalog(router, { requireAuth, safe, search: osSearch, visibleJiraIssues });
 
   /** Resolve exact fields for both the legacy and the current image mapping. */
   function imageMetadataFields(client) {

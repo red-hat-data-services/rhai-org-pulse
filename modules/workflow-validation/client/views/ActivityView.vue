@@ -1,7 +1,7 @@
 <template>
   <div data-wv-mobile-menu>
     <div class="mb-4">
-      <h2 class="text-2xl font-bold text-gray-900 dark:text-gray-100">Jira</h2>
+      <div class="flex flex-wrap items-center gap-3"><h2 class="text-2xl font-bold text-gray-900 dark:text-gray-100">Jira</h2><WorkflowCatalogLink /></div>
       <p class="text-sm text-gray-500 dark:text-gray-400 mt-0.5">
         Jira issues opened or encountered during workflow validation.
       </p>
@@ -62,6 +62,7 @@
 </template>
 
 <script setup>
+import WorkflowCatalogLink from '../components/WorkflowCatalogLink.vue'
 import { computed, inject, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ServerCrash as ServerCrashIcon } from 'lucide-vue-next'
 import JiraFilterBar from '../components/JiraFilterBar.vue'
