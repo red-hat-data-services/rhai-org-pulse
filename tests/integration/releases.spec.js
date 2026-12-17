@@ -4762,6 +4762,59 @@ test.describe('Releases Blockers @releases', () => {
     expect(page.errors).toHaveLength(0);
   });
 
+  test('Conforma Insights All Exceptions syncs team filter to URL', async ({ page }) => {
+    await page.route('**/api/modules/releases/delivery/conforma/releases', route => route.fulfill({
+      json: {
+        releases: [{
+          version: 'rhoai-3.4',
+          gaDate: '2027-06-01',
+          codeFreezeDate: '2027-05-01',
+          exceptions: {
+            fbc: {
+              configExcludes: ['cve.static'],
+              volatileExcludes: [
+                {
+                  value: 'test.rule_a:fbc',
+                  team: 'Gateway',
+                  effectiveUntil: '2027-08-01T00:00:00Z',
+                  imageUrl: null
+                },
+                {
+                  value: 'test.rule_b:fbc',
+                  team: 'Platform',
+                  effectiveUntil: '2027-08-01T00:00:00Z',
+                  imageUrl: null
+                }
+              ]
+            }
+          }
+        }],
+        fetchedAt: '2026-11-24T12:00:00.000Z',
+        minDate: null,
+        count: 1
+      }
+    }));
+
+    await page.goto('/#/releases/deliver?tab=conforma-insights');
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    await expect(page.getByRole('heading', { name: /All Exceptions for/ })).toBeVisible({ timeout: 10000 });
+    await page.getByLabel('Team').selectOption('Gateway');
+    await expect.poll(() => {
+      const hash = page.url().split('#')[1] || '';
+      const query = hash.includes('?') ? hash.split('?')[1] : '';
+      return new URLSearchParams(query).get('confTeam');
+    }).toBe('Gateway');
+
+    await page.reload();
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+    await expect(page.getByLabel('Team')).toHaveValue('Gateway');
+
+    expect(page.errors).toHaveLength(0);
+  });
+
   test('combines multiple selected releases into one table and summary', async ({ page }) => {
     const emptyStats = { avg: null, median: null, p90: null, max: null, count: 0 };
     const makeIssue = (key, releaseBlockerStatus, fixVersion) => ({
