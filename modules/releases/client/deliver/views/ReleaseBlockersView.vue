@@ -102,17 +102,23 @@
           <table class="w-full text-sm">
             <thead class="sticky top-0 z-10">
               <tr class="border-b border-gray-100 dark:border-gray-700 bg-gray-50 dark:bg-gray-900">
-                <th v-for="col in blockerColumns" :key="col.key"
-                  class="px-3 py-2 text-left text-xs font-medium uppercase tracking-wide"
+                <th
+                  v-for="col in blockerColumns"
+                  :key="col.key"
+                  class="px-3 py-2 text-left text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400"
                   :class="col.sortable
-                    ? 'cursor-pointer hover:text-gray-700 dark:hover:text-gray-200 select-none text-gray-500 dark:text-gray-400'
-                    : 'text-gray-500 dark:text-gray-400'"
+                    ? 'cursor-pointer hover:text-gray-700 dark:hover:text-gray-200 select-none whitespace-nowrap'
+                    : ''"
                   @click="col.sortable && toggleAwarenessSort(col.key)"
                 >
-                  {{ col.label }}
-                  <span v-if="col.sortable" class="ml-0.5 inline-block w-3 text-center"
-                    :class="awarenessSortKey === col.key ? 'text-blue-600 dark:text-blue-400' : 'text-gray-300 dark:text-gray-600'"
-                  >{{ awarenessSortKey === col.key ? (awarenessSortDir === 'asc' ? '▲' : '▼') : '⇅' }}</span>
+                  <span v-if="col.sortable" class="inline-flex items-center gap-1">
+                    {{ col.label }}
+                    <span
+                      class="opacity-60 shrink-0"
+                      :class="awarenessSortKey === col.key ? 'text-blue-600 dark:text-blue-400 opacity-100' : ''"
+                    >{{ awarenessSortIcon(col.key) }}</span>
+                  </span>
+                  <template v-else>{{ col.label }}</template>
                 </th>
               </tr>
             </thead>
@@ -280,17 +286,23 @@
           <table class="w-full text-sm">
             <thead class="sticky top-0 z-10">
               <tr class="border-b border-gray-100 dark:border-gray-700 bg-gray-50 dark:bg-gray-900">
-                <th v-for="col in criticalColumns" :key="col.key"
-                  class="px-3 py-2 text-left text-xs font-medium uppercase tracking-wide"
+                <th
+                  v-for="col in criticalColumns"
+                  :key="col.key"
+                  class="px-3 py-2 text-left text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400"
                   :class="col.sortable
-                    ? 'cursor-pointer hover:text-gray-700 dark:hover:text-gray-200 select-none text-gray-500 dark:text-gray-400'
-                    : 'text-gray-500 dark:text-gray-400'"
+                    ? 'cursor-pointer hover:text-gray-700 dark:hover:text-gray-200 select-none whitespace-nowrap'
+                    : ''"
                   @click="col.sortable && toggleCriticalSort(col.key)"
                 >
-                  {{ col.label }}
-                  <span v-if="col.sortable" class="ml-0.5 inline-block w-3 text-center"
-                    :class="criticalSortKey === col.key ? 'text-blue-600 dark:text-blue-400' : 'text-gray-300 dark:text-gray-600'"
-                  >{{ criticalSortKey === col.key ? (criticalSortDir === 'asc' ? '▲' : '▼') : '⇅' }}</span>
+                  <span v-if="col.sortable" class="inline-flex items-center gap-1">
+                    {{ col.label }}
+                    <span
+                      class="opacity-60 shrink-0"
+                      :class="criticalSortKey === col.key ? 'text-blue-600 dark:text-blue-400 opacity-100' : ''"
+                    >{{ criticalSortIcon(col.key) }}</span>
+                  </span>
+                  <template v-else>{{ col.label }}</template>
                 </th>
               </tr>
             </thead>
@@ -539,6 +551,11 @@ function clearAwarenessFilters() {
   awarenessComponentFilter.value = ''
 }
 
+function awarenessSortIcon(key) {
+  if (awarenessSortKey.value !== key) return '↕'
+  return awarenessSortDir.value === 'asc' ? '↑' : '↓'
+}
+
 function toggleAwarenessSort(key) {
   if (awarenessSortKey.value === key) {
     awarenessSortDir.value = awarenessSortDir.value === 'asc' ? 'desc' : 'asc'
@@ -604,6 +621,11 @@ const criticalColumns = [
   { key: 'releaseBlockerStatus', label: 'Blocker Status', sortable: true },
   { key: 'daysOpen', label: 'Days Open', sortable: true }
 ]
+
+function criticalSortIcon(key) {
+  if (criticalSortKey.value !== key) return '↕'
+  return criticalSortDir.value === 'asc' ? '↑' : '↓'
+}
 
 function toggleCriticalSort(key) {
   if (criticalSortKey.value === key) {

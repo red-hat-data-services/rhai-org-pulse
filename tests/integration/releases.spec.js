@@ -4675,7 +4675,7 @@ test.describe('Releases Blockers @releases', () => {
     await expect(page.getByTestId('blocker-summary-rejected')).not.toHaveRole('button');
 
     const awarenessHeaders = await awarenessTable.locator('thead th').evaluateAll(ths =>
-      ths.map(th => th.textContent.replace(/[▲▼⇅]/g, '').trim())
+      ths.map(th => th.textContent.replace(/[▲▼⇅↕↑↓]/g, '').trim())
     );
     expect(awarenessHeaders).toEqual(expectedHeaders);
 
