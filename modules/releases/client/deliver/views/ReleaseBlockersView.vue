@@ -105,19 +105,33 @@
                 <th
                   v-for="col in blockerColumns"
                   :key="col.key"
+                  :aria-label="col.label"
                   class="px-3 py-2 text-left text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400"
                   :class="col.sortable
-                    ? 'cursor-pointer hover:text-gray-700 dark:hover:text-gray-200 select-none whitespace-nowrap'
+                    ? [
+                        'cursor-pointer hover:text-gray-700 dark:hover:text-gray-200 select-none',
+                        col.labelLines ? '' : 'whitespace-nowrap'
+                      ]
                     : ''"
                   @click="col.sortable && toggleAwarenessSort(col.key)"
                 >
-                  <span v-if="col.sortable" class="inline-flex items-center gap-1">
-                    {{ col.label }}
+                  <span v-if="col.sortable" class="inline-flex items-start gap-1">
+                    <span v-if="col.labelLines" class="leading-tight">
+                      <span class="block">{{ col.labelLines[0] }}</span>
+                      <span class="block">{{ col.labelLines[1] }}</span>
+                    </span>
+                    <span v-else>{{ col.label }}</span>
                     <span
-                      class="opacity-60 shrink-0"
+                      class="opacity-60 shrink-0 mt-0.5"
                       :class="awarenessSortKey === col.key ? 'text-blue-600 dark:text-blue-400 opacity-100' : ''"
                     >{{ awarenessSortIcon(col.key) }}</span>
                   </span>
+                  <template v-else-if="col.labelLines">
+                    <span class="leading-tight">
+                      <span class="block">{{ col.labelLines[0] }}</span>
+                      <span class="block">{{ col.labelLines[1] }}</span>
+                    </span>
+                  </template>
                   <template v-else>{{ col.label }}</template>
                 </th>
               </tr>
@@ -411,12 +425,12 @@ const blockerColumns = [
   { key: 'priority', label: 'Priority', sortable: true },
   { key: 'issueType', label: 'Issue type', sortable: true },
   { key: 'status', label: 'Status', sortable: true },
-  { key: 'releaseBlockerStatus', label: 'Release blocker', sortable: true },
+  { key: 'releaseBlockerStatus', label: 'Release blocker', labelLines: ['Release', 'blocker'], sortable: true },
   { key: 'isRegression', label: 'Is Regression', sortable: true },
   { key: 'assignee', label: 'Assignee', sortable: true },
   { key: 'reporter', label: 'Reporter', sortable: true },
   { key: 'fixVersions', label: 'Fix version', sortable: true },
-  { key: 'affectedVersions', label: 'Affects version', sortable: true },
+  { key: 'affectedVersions', label: 'Affects version', labelLines: ['Affects', 'version'], sortable: true },
   { key: 'components', label: 'Component', sortable: true },
   { key: 'team', label: 'Team', sortable: true }
 ]
