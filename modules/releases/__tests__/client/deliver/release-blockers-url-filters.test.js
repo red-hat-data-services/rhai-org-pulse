@@ -1,8 +1,11 @@
 import { describe, it, expect, vi } from 'vitest'
 import {
   RELEASE_BLOCKERS_URL_KEYS,
+  RELEASE_BLOCKERS_ANALYSIS_URL_KEYS,
   hydrateReleaseBlockersFromParams,
+  hydrateReleaseBlockersAnalysisFromParams,
   buildReleaseBlockersUrlPatch,
+  buildReleaseBlockersAnalysisUrlPatch,
   syncReleaseBlockersUrlParams
 } from '../../../client/deliver/utils/release-blockers-url-filters.js'
 
@@ -49,6 +52,44 @@ describe('release-blockers-url-filters', () => {
     })
     expect(hydrated.releaseBlocker).toBe('')
     expect(hydrated.error).toContain('invalid')
+  })
+
+  it('round-trips continuous improvement filters and sort', () => {
+    const params = buildReleaseBlockersAnalysisUrlPatch({
+      search: 'RHOAIENG-1',
+      release: '3.7 EA',
+      component: 'TrustyAI',
+      outcome: 'Approved',
+      view: 'component',
+      sort: 'proposedDate',
+      sortDir: 'asc'
+    })
+    const hydrated = hydrateReleaseBlockersAnalysisFromParams(patchEntries(params))
+    expect(hydrated).toMatchObject({
+      search: 'RHOAIENG-1',
+      release: '3.7 EA',
+      component: 'TrustyAI',
+      outcome: 'Approved',
+      view: 'component',
+      sort: 'proposedDate',
+      sortDir: 'asc',
+      error: ''
+    })
+  })
+
+  it('omits default continuous improvement view and empty sort from URL', () => {
+    const params = buildReleaseBlockersAnalysisUrlPatch({
+      search: '',
+      release: '',
+      component: '',
+      outcome: '',
+      view: 'release',
+      sort: '',
+      sortDir: 'desc'
+    })
+    expect(params[RELEASE_BLOCKERS_ANALYSIS_URL_KEYS.view]).toBeUndefined()
+    expect(params[RELEASE_BLOCKERS_ANALYSIS_URL_KEYS.sort]).toBeUndefined()
+    expect(patchEntries(params)).toEqual({})
   })
 
   it('sync uses updateParams with push false', () => {

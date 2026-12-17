@@ -34,6 +34,13 @@
       </div>
 
       <div class="border-b border-gray-200 px-5 py-4 dark:border-gray-700">
+        <p
+          v-if="filterRestoreError"
+          class="mb-3 text-xs text-amber-700 dark:text-amber-300"
+          role="alert"
+        >
+          {{ filterRestoreError }}
+        </p>
         <div class="flex flex-wrap items-end gap-3">
           <label class="min-w-[220px] flex-1">
             <span class="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Search</span>
@@ -76,7 +83,25 @@
         <table class="w-full min-w-[1180px] text-sm">
           <thead class="bg-gray-50 dark:bg-gray-900">
             <tr class="border-b border-gray-200 dark:border-gray-700">
-              <th v-for="column in columns" :key="column.key" class="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">{{ column.label }}</th>
+              <th
+                v-for="column in columns"
+                :key="column.key"
+                :aria-label="column.label"
+                class="px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400"
+                :class="column.sortable
+                  ? 'cursor-pointer select-none whitespace-nowrap hover:text-gray-700 dark:hover:text-gray-200'
+                  : ''"
+                @click="column.sortable && toggleSort(column.key)"
+              >
+                <span v-if="column.sortable" class="inline-flex items-start gap-1">
+                  <span>{{ column.label }}</span>
+                  <span
+                    class="mt-0.5 shrink-0 opacity-60"
+                    :class="sortKey === column.key ? 'text-orange-600 dark:text-orange-400 opacity-100' : ''"
+                  >{{ sortIcon(column.key) }}</span>
+                </span>
+                <template v-else>{{ column.label }}</template>
+              </th>
             </tr>
           </thead>
           <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
@@ -166,7 +191,12 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, ref, watch, inject, nextTick } from 'vue'
+import {
+  buildReleaseBlockersAnalysisUrlPatch,
+  hydrateReleaseBlockersAnalysisFromParams,
+  syncReleaseBlockersUrlParams
+} from '../utils/release-blockers-url-filters.js'
 
 var props = defineProps({
   data: { type: Object, default: null },
@@ -175,21 +205,26 @@ var props = defineProps({
 })
 
 var columns = [
-  { key: 'key', label: 'Jira Key' },
-  { key: 'summary', label: 'Summary' },
-  { key: 'components', label: 'Component' },
-  { key: 'fixVersions', label: 'Fix version' },
-  { key: 'proposedDate', label: 'Proposed date' },
-  { key: 'regression', label: 'Regression' },
-  { key: 'couldIdentifyEarlier', label: 'Identified earlier' },
-  { key: 'earlyDetectionCategory', label: 'Early detection' },
-  { key: 'releaseBlocker', label: 'Outcome' }
+  { key: 'key', label: 'Jira Key', sortable: true },
+  { key: 'summary', label: 'Summary', sortable: true },
+  { key: 'components', label: 'Component', sortable: true },
+  { key: 'fixVersions', label: 'Fix version', sortable: true },
+  { key: 'proposedDate', label: 'Proposed date', sortable: true },
+  { key: 'regression', label: 'Regression', sortable: true },
+  { key: 'couldIdentifyEarlier', label: 'Identified earlier', sortable: true },
+  { key: 'earlyDetectionCategory', label: 'Early detection', sortable: true },
+  { key: 'releaseBlocker', label: 'Outcome', sortable: true }
 ]
+var moduleNav = inject('moduleNav', null)
 var view = ref('release')
 var search = ref('')
 var releaseFilter = ref('')
 var componentFilter = ref('')
 var outcomeFilter = ref('')
+var sortKey = ref('')
+var sortDir = ref('desc')
+var filterRestoreError = ref('')
+let applyingFiltersFromUrl = false
 var page = ref(1)
 var expanded = ref(new Set())
 var pageSize = 8
@@ -239,8 +274,79 @@ var filteredIssues = computed(function () {
     return true
   })
 })
-var pageCount = computed(function () { return Math.max(1, Math.ceil(filteredIssues.value.length / pageSize)) })
-var pagedIssues = computed(function () { return filteredIssues.value.slice((page.value - 1) * pageSize, page.value * pageSize) })
+function applyFiltersFromUrl() {
+  applyingFiltersFromUrl = true
+  var hydrated = hydrateReleaseBlockersAnalysisFromParams(moduleNav?.params?.value || {})
+  filterRestoreError.value = hydrated.error || ''
+  search.value = hydrated.search
+  releaseFilter.value = hydrated.release
+  componentFilter.value = hydrated.component
+  outcomeFilter.value = hydrated.outcome
+  view.value = hydrated.view
+  sortKey.value = hydrated.sort
+  sortDir.value = hydrated.sortDir
+  nextTick(function () {
+    applyingFiltersFromUrl = false
+  })
+}
+
+function syncFiltersToUrl() {
+  if (applyingFiltersFromUrl || !moduleNav?.updateParams) return
+  syncReleaseBlockersUrlParams(
+    moduleNav,
+    buildReleaseBlockersAnalysisUrlPatch({
+      search: search.value,
+      release: releaseFilter.value,
+      component: componentFilter.value,
+      outcome: outcomeFilter.value,
+      view: view.value,
+      sort: sortKey.value,
+      sortDir: sortDir.value
+    })
+  )
+}
+
+applyFiltersFromUrl()
+
+watch(function () { return moduleNav?.params?.value }, function () {
+  if (applyingFiltersFromUrl) return
+  applyFiltersFromUrl()
+}, { deep: true })
+
+watch([search, releaseFilter, componentFilter, outcomeFilter, view, sortKey, sortDir], syncFiltersToUrl)
+
+function issueSortValue(issue, key) {
+  if (key === 'components') return (issue.components || []).join(', ')
+  if (key === 'fixVersions') return (issue.fixVersions || []).join(', ')
+  return issue[key] == null ? '' : issue[key]
+}
+
+function sortIcon(key) {
+  if (sortKey.value !== key) return '↕'
+  return sortDir.value === 'asc' ? '↑' : '↓'
+}
+
+function toggleSort(key) {
+  if (sortKey.value === key) sortDir.value = sortDir.value === 'asc' ? 'desc' : 'asc'
+  else {
+    sortKey.value = key
+    sortDir.value = key === 'proposedDate' ? 'desc' : 'asc'
+  }
+}
+
+var sortedFilteredIssues = computed(function () {
+  var rows = filteredIssues.value.slice()
+  if (!sortKey.value) return rows
+  var mult = sortDir.value === 'asc' ? 1 : -1
+  return rows.sort(function (a, b) {
+    var av = issueSortValue(a, sortKey.value)
+    var bv = issueSortValue(b, sortKey.value)
+    return String(av).localeCompare(String(bv)) * mult
+  })
+})
+
+var pageCount = computed(function () { return Math.max(1, Math.ceil(sortedFilteredIssues.value.length / pageSize)) })
+var pagedIssues = computed(function () { return sortedFilteredIssues.value.slice((page.value - 1) * pageSize, page.value * pageSize) })
 
 var activeGroups = computed(function () { return view.value === 'release' ? (aggregates.value.byRelease || []) : (aggregates.value.byComponent || []) })
 function aggregateCategoryRows(field) {
@@ -261,7 +367,7 @@ var issueLinks = computed(function () {
 
 var isStale = computed(function () { return Boolean(props.data && props.data.generatedAt && Date.now() - new Date(props.data.generatedAt).getTime() > 48 * 60 * 60 * 1000) })
 
-watch([search, releaseFilter, componentFilter, outcomeFilter], function () { page.value = 1 })
+watch([search, releaseFilter, componentFilter, outcomeFilter, sortKey, sortDir], function () { page.value = 1 })
 watch(pageCount, function (count) { if (page.value > count) page.value = count })
 
 function clearFilters() {

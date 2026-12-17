@@ -4747,6 +4747,11 @@ test.describe('Releases Blockers @releases', () => {
     await expect(analysisSection.locator('tbody tr')).toHaveCount(1);
     await expect(analysisSection).toContainText('Existing Jira issue data');
     await analysisSection.getByPlaceholder('Key or summary').fill('Approved release blocker');
+    await expect.poll(() => {
+      const hash = page.url().split('#')[1] || '';
+      const query = hash.includes('?') ? hash.split('?')[1] : '';
+      return new URLSearchParams(query).get('rbaSearch');
+    }).toBe('Approved release blocker');
     await expect(analysisSection.locator('tbody tr')).toHaveCount(1);
     await analysisSection.locator('tbody tr').first().click();
     await expect(analysisSection).toContainText('Unknown — no qualifying comment response was found.');
