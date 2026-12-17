@@ -51,6 +51,13 @@
             <span v-if="!blockerAwarenessLoading && !blockerAwarenessError" class="text-xs text-gray-400 dark:text-gray-500 whitespace-nowrap">{{ visibleAwarenessTrends.length }} of {{ awarenessTrends.length }} issues</span>
           </div>
 
+          <p
+            v-if="filterRestoreError"
+            class="mb-2 text-xs text-amber-700 dark:text-amber-300"
+            role="alert"
+          >
+            {{ filterRestoreError }}
+          </p>
           <div class="flex items-end gap-2 flex-wrap">
             <label class="block">
               <span class="block text-[11px] font-medium text-gray-500 dark:text-gray-400 mb-1">Release Blocker</span>
@@ -95,17 +102,37 @@
           <table class="w-full text-sm">
             <thead class="sticky top-0 z-10">
               <tr class="border-b border-gray-100 dark:border-gray-700 bg-gray-50 dark:bg-gray-900">
-                <th v-for="col in blockerColumns" :key="col.key"
-                  class="px-3 py-2 text-left text-xs font-medium uppercase tracking-wide"
+                <th
+                  v-for="col in blockerColumns"
+                  :key="col.key"
+                  :aria-label="col.label"
+                  class="px-3 py-2 text-left text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400"
                   :class="col.sortable
-                    ? 'cursor-pointer hover:text-gray-700 dark:hover:text-gray-200 select-none text-gray-500 dark:text-gray-400'
-                    : 'text-gray-500 dark:text-gray-400'"
+                    ? [
+                        'cursor-pointer hover:text-gray-700 dark:hover:text-gray-200 select-none',
+                        col.labelLines ? '' : 'whitespace-nowrap'
+                      ]
+                    : ''"
                   @click="col.sortable && toggleAwarenessSort(col.key)"
                 >
-                  {{ col.label }}
-                  <span v-if="col.sortable" class="ml-0.5 inline-block w-3 text-center"
-                    :class="awarenessSortKey === col.key ? 'text-blue-600 dark:text-blue-400' : 'text-gray-300 dark:text-gray-600'"
-                  >{{ awarenessSortKey === col.key ? (awarenessSortDir === 'asc' ? '▲' : '▼') : '⇅' }}</span>
+                  <span v-if="col.sortable" class="inline-flex items-start gap-1">
+                    <span v-if="col.labelLines" class="leading-tight">
+                      <span class="block">{{ col.labelLines[0] }}</span>
+                      <span class="block">{{ col.labelLines[1] }}</span>
+                    </span>
+                    <span v-else>{{ col.label }}</span>
+                    <span
+                      class="opacity-60 shrink-0 mt-0.5"
+                      :class="awarenessSortKey === col.key ? 'text-blue-600 dark:text-blue-400 opacity-100' : ''"
+                    >{{ awarenessSortIcon(col.key) }}</span>
+                  </span>
+                  <template v-else-if="col.labelLines">
+                    <span class="leading-tight">
+                      <span class="block">{{ col.labelLines[0] }}</span>
+                      <span class="block">{{ col.labelLines[1] }}</span>
+                    </span>
+                  </template>
+                  <template v-else>{{ col.label }}</template>
                 </th>
               </tr>
             </thead>
@@ -273,17 +300,23 @@
           <table class="w-full text-sm">
             <thead class="sticky top-0 z-10">
               <tr class="border-b border-gray-100 dark:border-gray-700 bg-gray-50 dark:bg-gray-900">
-                <th v-for="col in criticalColumns" :key="col.key"
-                  class="px-3 py-2 text-left text-xs font-medium uppercase tracking-wide"
+                <th
+                  v-for="col in criticalColumns"
+                  :key="col.key"
+                  class="px-3 py-2 text-left text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400"
                   :class="col.sortable
-                    ? 'cursor-pointer hover:text-gray-700 dark:hover:text-gray-200 select-none text-gray-500 dark:text-gray-400'
-                    : 'text-gray-500 dark:text-gray-400'"
+                    ? 'cursor-pointer hover:text-gray-700 dark:hover:text-gray-200 select-none whitespace-nowrap'
+                    : ''"
                   @click="col.sortable && toggleCriticalSort(col.key)"
                 >
-                  {{ col.label }}
-                  <span v-if="col.sortable" class="ml-0.5 inline-block w-3 text-center"
-                    :class="criticalSortKey === col.key ? 'text-blue-600 dark:text-blue-400' : 'text-gray-300 dark:text-gray-600'"
-                  >{{ criticalSortKey === col.key ? (criticalSortDir === 'asc' ? '▲' : '▼') : '⇅' }}</span>
+                  <span v-if="col.sortable" class="inline-flex items-center gap-1">
+                    {{ col.label }}
+                    <span
+                      class="opacity-60 shrink-0"
+                      :class="criticalSortKey === col.key ? 'text-blue-600 dark:text-blue-400 opacity-100' : ''"
+                    >{{ criticalSortIcon(col.key) }}</span>
+                  </span>
+                  <template v-else>{{ col.label }}</template>
                 </th>
               </tr>
             </thead>
@@ -330,7 +363,12 @@
 </template>
 
 <script setup>
-import { ref, computed, inject } from 'vue'
+import { ref, computed, inject, watch, nextTick } from 'vue'
+import {
+  buildReleaseBlockersUrlPatch,
+  hydrateReleaseBlockersFromParams,
+  syncReleaseBlockersUrlParams
+} from '../utils/release-blockers-url-filters.js'
 import { useReleaseBlockers } from '../composables/useReleaseBlockers.js'
 import { useReleaseBlockerSummary } from '../composables/useReleaseBlockerSummary.js'
 import { useReleaseBlockerAwareness } from '../composables/useReleaseBlockerAwareness.js'
@@ -342,6 +380,7 @@ import TriageReadinessTable from '../components/TriageReadinessTable.vue'
 import BlockerAnalysisSection from '../components/BlockerAnalysisSection.vue'
 
 const allAnalysisReleases = inject('allAnalysisReleases')
+const moduleNav = inject('moduleNav', null)
 
 const releaseRequests = computed(function () {
   var seen = new Set()
@@ -386,12 +425,12 @@ const blockerColumns = [
   { key: 'priority', label: 'Priority', sortable: true },
   { key: 'issueType', label: 'Issue type', sortable: true },
   { key: 'status', label: 'Status', sortable: true },
-  { key: 'releaseBlockerStatus', label: 'Release blocker', sortable: true },
+  { key: 'releaseBlockerStatus', label: 'Release blocker', labelLines: ['Release', 'blocker'], sortable: true },
   { key: 'isRegression', label: 'Is Regression', sortable: true },
   { key: 'assignee', label: 'Assignee', sortable: true },
   { key: 'reporter', label: 'Reporter', sortable: true },
   { key: 'fixVersions', label: 'Fix version', sortable: true },
-  { key: 'affectedVersions', label: 'Affects version', sortable: true },
+  { key: 'affectedVersions', label: 'Affects version', labelLines: ['Affects', 'version'], sortable: true },
   { key: 'components', label: 'Component', sortable: true },
   { key: 'team', label: 'Team', sortable: true }
 ]
@@ -418,6 +457,58 @@ const awarenessTeamFilter = ref('')
 const awarenessComponentFilter = ref('')
 const awarenessSortKey = ref(null)
 const awarenessSortDir = ref('desc')
+const filterRestoreError = ref('')
+let applyingFiltersFromUrl = false
+
+function applyFiltersFromUrl() {
+  applyingFiltersFromUrl = true
+  const hydrated = hydrateReleaseBlockersFromParams(moduleNav?.params?.value || {})
+  filterRestoreError.value = hydrated.error || ''
+  awarenessReleaseBlockerFilter.value = hydrated.releaseBlocker
+  awarenessFixVersionFilter.value = hydrated.fixVersion
+  awarenessStatusFilter.value = hydrated.status
+  awarenessTeamFilter.value = hydrated.team
+  awarenessComponentFilter.value = hydrated.component
+  nextTick(() => {
+    applyingFiltersFromUrl = false
+  })
+}
+
+function syncFiltersToUrl() {
+  if (applyingFiltersFromUrl || !moduleNav?.updateParams) return
+  syncReleaseBlockersUrlParams(
+    moduleNav,
+    buildReleaseBlockersUrlPatch({
+      releaseBlocker: awarenessReleaseBlockerFilter.value,
+      fixVersion: awarenessFixVersionFilter.value,
+      status: awarenessStatusFilter.value,
+      team: awarenessTeamFilter.value,
+      component: awarenessComponentFilter.value
+    })
+  )
+}
+
+applyFiltersFromUrl()
+
+watch(
+  () => moduleNav?.params?.value,
+  () => {
+    if (applyingFiltersFromUrl) return
+    applyFiltersFromUrl()
+  },
+  { deep: true }
+)
+
+watch(
+  [
+    awarenessReleaseBlockerFilter,
+    awarenessFixVersionFilter,
+    awarenessStatusFilter,
+    awarenessTeamFilter,
+    awarenessComponentFilter
+  ],
+  syncFiltersToUrl
+)
 
 const awarenessTrends = computed(function () {
   return (blockerAwareness.value && Array.isArray(blockerAwareness.value.issues)) ? blockerAwareness.value.issues : []
@@ -472,6 +563,11 @@ function clearAwarenessFilters() {
   awarenessStatusFilter.value = ''
   awarenessTeamFilter.value = ''
   awarenessComponentFilter.value = ''
+}
+
+function awarenessSortIcon(key) {
+  if (awarenessSortKey.value !== key) return '↕'
+  return awarenessSortDir.value === 'asc' ? '↑' : '↓'
 }
 
 function toggleAwarenessSort(key) {
@@ -539,6 +635,11 @@ const criticalColumns = [
   { key: 'releaseBlockerStatus', label: 'Blocker Status', sortable: true },
   { key: 'daysOpen', label: 'Days Open', sortable: true }
 ]
+
+function criticalSortIcon(key) {
+  if (criticalSortKey.value !== key) return '↕'
+  return criticalSortDir.value === 'asc' ? '↑' : '↓'
+}
 
 function toggleCriticalSort(key) {
   if (criticalSortKey.value === key) {
