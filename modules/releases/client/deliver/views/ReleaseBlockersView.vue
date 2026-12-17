@@ -51,6 +51,13 @@
             <span v-if="!blockerAwarenessLoading && !blockerAwarenessError" class="text-xs text-gray-400 dark:text-gray-500 whitespace-nowrap">{{ visibleAwarenessTrends.length }} of {{ awarenessTrends.length }} issues</span>
           </div>
 
+          <p
+            v-if="filterRestoreError"
+            class="mb-2 text-xs text-amber-700 dark:text-amber-300"
+            role="alert"
+          >
+            {{ filterRestoreError }}
+          </p>
           <div class="flex items-end gap-2 flex-wrap">
             <label class="block">
               <span class="block text-[11px] font-medium text-gray-500 dark:text-gray-400 mb-1">Release Blocker</span>
@@ -330,7 +337,12 @@
 </template>
 
 <script setup>
-import { ref, computed, inject } from 'vue'
+import { ref, computed, inject, watch, nextTick } from 'vue'
+import {
+  buildReleaseBlockersUrlPatch,
+  hydrateReleaseBlockersFromParams,
+  syncReleaseBlockersUrlParams
+} from '../utils/release-blockers-url-filters.js'
 import { useReleaseBlockers } from '../composables/useReleaseBlockers.js'
 import { useReleaseBlockerSummary } from '../composables/useReleaseBlockerSummary.js'
 import { useReleaseBlockerAwareness } from '../composables/useReleaseBlockerAwareness.js'
@@ -342,6 +354,7 @@ import TriageReadinessTable from '../components/TriageReadinessTable.vue'
 import BlockerAnalysisSection from '../components/BlockerAnalysisSection.vue'
 
 const allAnalysisReleases = inject('allAnalysisReleases')
+const moduleNav = inject('moduleNav', null)
 
 const releaseRequests = computed(function () {
   var seen = new Set()
@@ -418,6 +431,58 @@ const awarenessTeamFilter = ref('')
 const awarenessComponentFilter = ref('')
 const awarenessSortKey = ref(null)
 const awarenessSortDir = ref('desc')
+const filterRestoreError = ref('')
+let applyingFiltersFromUrl = false
+
+function applyFiltersFromUrl() {
+  applyingFiltersFromUrl = true
+  const hydrated = hydrateReleaseBlockersFromParams(moduleNav?.params?.value || {})
+  filterRestoreError.value = hydrated.error || ''
+  awarenessReleaseBlockerFilter.value = hydrated.releaseBlocker
+  awarenessFixVersionFilter.value = hydrated.fixVersion
+  awarenessStatusFilter.value = hydrated.status
+  awarenessTeamFilter.value = hydrated.team
+  awarenessComponentFilter.value = hydrated.component
+  nextTick(() => {
+    applyingFiltersFromUrl = false
+  })
+}
+
+function syncFiltersToUrl() {
+  if (applyingFiltersFromUrl || !moduleNav?.updateParams) return
+  syncReleaseBlockersUrlParams(
+    moduleNav,
+    buildReleaseBlockersUrlPatch({
+      releaseBlocker: awarenessReleaseBlockerFilter.value,
+      fixVersion: awarenessFixVersionFilter.value,
+      status: awarenessStatusFilter.value,
+      team: awarenessTeamFilter.value,
+      component: awarenessComponentFilter.value
+    })
+  )
+}
+
+applyFiltersFromUrl()
+
+watch(
+  () => moduleNav?.params?.value,
+  () => {
+    if (applyingFiltersFromUrl) return
+    applyFiltersFromUrl()
+  },
+  { deep: true }
+)
+
+watch(
+  [
+    awarenessReleaseBlockerFilter,
+    awarenessFixVersionFilter,
+    awarenessStatusFilter,
+    awarenessTeamFilter,
+    awarenessComponentFilter
+  ],
+  syncFiltersToUrl
+)
 
 const awarenessTrends = computed(function () {
   return (blockerAwareness.value && Array.isArray(blockerAwareness.value.issues)) ? blockerAwareness.value.issues : []

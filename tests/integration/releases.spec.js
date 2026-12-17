@@ -4697,6 +4697,15 @@ test.describe('Releases Blockers @releases', () => {
     await awarenessSection.getByRole('button', { name: 'Clear' }).click();
     await awarenessSection.getByLabel('Team').selectOption('Gateway');
     await expect(awarenessTable.locator('tbody tr')).toHaveCount(1);
+    await expect.poll(() => {
+      const hash = page.url().split('#')[1] || '';
+      const query = hash.includes('?') ? hash.split('?')[1] : '';
+      return new URLSearchParams(query).get('rbTeam');
+    }).toBe('Gateway');
+    await page.reload();
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+    await expect(awarenessSection.getByLabel('Team')).toHaveValue('Gateway');
     await awarenessSection.getByRole('button', { name: 'Clear' }).click();
     await awarenessSection.getByLabel('Component').selectOption('TrustyAI');
     await expect(awarenessTable.locator('tbody tr')).toHaveCount(1);
