@@ -5,6 +5,7 @@ import { useModuleLink } from '@shared/client/composables/useModuleLink.js'
 import { PHASES } from '../constants.js'
 import DecomposerContent from '../components/DecomposerContent.vue'
 import DecomposerDetailPanel from '../components/DecomposerDetailPanel.vue'
+import { syncFeatureDecomposerUrlParams } from '../utils/feature-decomposer-url-filters.js'
 
 const moduleNav = inject('moduleNav')
 const tracker = inject('usageTracker', null)
@@ -17,14 +18,14 @@ const selectedStrategy = ref(null)
 function handleSelectStrategy(strategy) {
   selectedStrategy.value = strategy
   if (strategy) {
-    moduleNav.navigateTo('feature-decomposer', { select: strategy.strat_id })
+    syncFeatureDecomposerUrlParams(moduleNav, { select: strategy.strat_id })
     if (tracker) tracker.trackInteraction('ai-impact', 'feature-decomposer', 'select', strategy.strat_id)
   }
 }
 
 function handleCloseModal() {
   selectedStrategy.value = null
-  moduleNav.navigateTo('feature-decomposer')
+  syncFeatureDecomposerUrlParams(moduleNav, { select: undefined })
 }
 
 function handleNavigateToRFE(rfeKey) {
