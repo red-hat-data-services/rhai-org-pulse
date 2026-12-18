@@ -647,7 +647,7 @@ test.describe('Product Builds Module @product-builds', () => {
     await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
 
     await page.getByLabel('Search channels').fill('cuda13.0');
-    await page.getByLabel('Compatible release').selectOption('RHOAI 3.9');
+    await page.getByLabel('Compatible release', { exact: true }).selectOption('RHOAI 3.9');
     await expect.poll(() => {
       const hash = page.url().split('#')[1] || '';
       const query = hash.includes('?') ? hash.split('?')[1] : '';
@@ -659,7 +659,7 @@ test.describe('Product Builds Module @product-builds', () => {
     await page.waitForLoadState('networkidle');
     await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
     await expect(page.getByLabel('Search channels')).toHaveValue('cuda13.0');
-    await expect(page.getByLabel('Compatible release')).toHaveValue('RHOAI 3.9');
+    await expect(page.getByLabel('Compatible release', { exact: true })).toHaveValue('RHOAI 3.9');
 
     expect(page.errors).toHaveLength(0);
   });
