@@ -93,6 +93,12 @@
           class="text-[11px] font-medium text-gray-400 dark:text-gray-500 hover:text-red-500 dark:hover:text-red-400 transition-colors"
         >Clear All</button>
       </div>
+      <p
+        v-if="filterRestoreError"
+        class="px-4 py-1 text-[11px] text-amber-700 dark:text-amber-300 border-b border-gray-100 dark:border-gray-700/50"
+      >
+        {{ filterRestoreError }}
+      </p>
 
       <!-- Row 1: Data filters -->
       <div class="px-4 py-3 flex flex-wrap items-start gap-3 border-b border-gray-100 dark:border-gray-700/50">
@@ -498,7 +504,13 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted, onBeforeUnmount, inject } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount, inject, nextTick } from 'vue'
+import {
+  buildComponentReleaseLoadUrlPatch,
+  hydrateComponentReleaseLoadFromParams,
+  hasComponentReleaseLoadUrlParams,
+  syncComponentReleaseLoadUrlParams
+} from '../utils/component-release-load-url-filters.js'
 import { getApiBase } from '@shared/client/services/api'
 import { buildComponentLeadsMap } from '../../composables/componentLeads'
 import ComponentReleaseLoadTable from '../components/ComponentReleaseLoadTable.vue'
@@ -611,6 +623,8 @@ var savedSort = ref({ column: null, direction: 'asc' })
 
 var exportDropdownOpen = ref(false)
 var exportDropdownRef = ref(null)
+var filterRestoreError = ref('')
+var applyingFiltersFromUrl = false
 
 function toggleExportMenu() { exportDropdownOpen.value = !exportDropdownOpen.value }
 function closeExportMenu() { exportDropdownOpen.value = false }
@@ -662,7 +676,74 @@ function handleExportMarkdown() {
 
 var availableProducts = ['RHOAI', 'RHELAI', 'RHAII']
 
-// ═══ FILTER PERSISTENCE ═══
+// ═══ FILTER PERSISTENCE (localStorage + shareable URL) ═══
+
+function getFilterStateSnapshot() {
+  return {
+    pillars: selectedPillars.value,
+    components: selectedComponents.value,
+    versions: selectedVersions.value,
+    product: filterProduct.value,
+    type: filterType.value,
+    releaseType: filterReleaseType.value,
+    status: filterStatus.value,
+    blocked: filterBlocked.value,
+    alignment: filterAlignment.value,
+    delOwner: filterDelOwner.value,
+    pmOwner: filterPmOwner.value,
+    docs: filterDocs.value,
+    sort: savedSort.value
+  }
+}
+
+function applyHydratedFilterState(hydrated) {
+  selectedPillars.value = [...hydrated.pillars]
+  selectedComponents.value = [...hydrated.components]
+  selectedVersions.value = [...hydrated.versions]
+  filterProduct.value = [...hydrated.product]
+  filterType.value = [...hydrated.type]
+  filterReleaseType.value = [...hydrated.releaseType]
+  filterStatus.value = [...hydrated.status]
+  filterBlocked.value = hydrated.blocked
+  filterAlignment.value = [...hydrated.alignment]
+  filterDelOwner.value = [...hydrated.delOwner]
+  filterPmOwner.value = [...hydrated.pmOwner]
+  filterDocs.value = [...hydrated.docs]
+  savedSort.value = hydrated.sort && typeof hydrated.sort === 'object'
+    ? { column: hydrated.sort.column || null, direction: hydrated.sort.direction === 'desc' ? 'desc' : 'asc' }
+    : { column: null, direction: 'asc' }
+}
+
+function applyFiltersFromUrl() {
+  applyingFiltersFromUrl = true
+  var hydrated = hydrateComponentReleaseLoadFromParams(nav && nav.params ? nav.params.value : {})
+  filterRestoreError.value = hydrated.error || ''
+  applyHydratedFilterState(hydrated)
+  nextTick(function() {
+    applyingFiltersFromUrl = false
+  })
+}
+
+function syncFiltersToUrl() {
+  if (applyingFiltersFromUrl || !nav || !nav.updateParams) return
+  syncComponentReleaseLoadUrlParams(
+    nav,
+    buildComponentReleaseLoadUrlPatch(getFilterStateSnapshot())
+  )
+}
+
+function restoreFiltersOrUrl() {
+  if (nav && nav.params && hasComponentReleaseLoadUrlParams(nav.params.value || {})) {
+    applyFiltersFromUrl()
+    return true
+  }
+  return restoreFilters()
+}
+
+function persistFilters() {
+  saveFilters()
+  syncFiltersToUrl()
+}
 
 function saveFilters() {
   try {
@@ -709,7 +790,7 @@ function restoreFilters() {
 
 function onSortChanged(sort) {
   savedSort.value = sort
-  saveFilters()
+  persistFilters()
 }
 
 function statusDotClass(s) {
@@ -770,6 +851,7 @@ function clearAllFilters() {
   filterDocs.value = []
   savedSort.value = { column: null, direction: 'asc' }
   try { localStorage.removeItem(STORAGE_KEY) } catch (e) { void e }
+  syncFiltersToUrl()
 }
 
 function extractProduct(versionName) {
@@ -1434,15 +1516,21 @@ watch([selectedComponents, selectedVersions, selectedPillars], function() {
   loadData()
 }, { deep: true })
 
-// Save filters to localStorage on any filter change
 watch(
-  [selectedPillars, selectedComponents, selectedVersions, filterProduct, filterType, filterReleaseType, filterStatus, filterBlocked, filterAlignment, filterDelOwner, filterPmOwner, filterDocs],
-  saveFilters,
+  [selectedPillars, selectedComponents, selectedVersions, filterProduct, filterType, filterReleaseType, filterStatus, filterBlocked, filterAlignment, filterDelOwner, filterPmOwner, filterDocs, savedSort],
+  persistFilters,
   { deep: true }
 )
 
+if (nav && nav.params) {
+  watch(nav.params, function() {
+    if (applyingFiltersFromUrl) return
+    if (hasComponentReleaseLoadUrlParams(nav.params.value || {})) applyFiltersFromUrl()
+  })
+}
+
 onMounted(async function() {
-  restoreFilters()
+  restoreFiltersOrUrl()
   await Promise.all([fetchPillarConfig(), fetchComponents()])
   document.addEventListener('mousedown', handleClickOutside)
   if (!hasFetched.value) {
