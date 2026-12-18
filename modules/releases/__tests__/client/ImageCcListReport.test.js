@@ -14,9 +14,14 @@ const snapshot = {
   modules: [{ id: 'openshift-ai', imageCount: 2 }],
   aliases: {
     '+rhoai': {
-      entries: ['security-user'],
-      expandedPeople: ['security-user'],
+      entries: ['jkoehler', 'lphiri', 'ugiordan'],
+      expandedPeople: ['jkoehler', 'lphiri', 'ugiordan'],
       sourceLocation: { file: 'data/openshift/cc_lists.json', line: 3, url: 'https://gitlab.example/alias' }
+    },
+    '+rhoai-agentops': {
+      entries: ['dsaridak', 'czaccari', 'ibaranau'],
+      expandedPeople: ['dsaridak', 'czaccari', 'ibaranau'],
+      sourceLocation: { file: 'data/openshift/cc_lists.json', line: 4, url: 'https://gitlab.example/agentops-alias' }
     }
   },
   filters: { modules: ['openshift-ai'], jiraComponents: ['Pipelines', 'Serving'] },
@@ -25,13 +30,16 @@ const snapshot = {
       id: 'openshift-ai:image-a', module: 'openshift-ai', image: 'image-a', jiraComponent: 'Pipelines', jiraSubComponent: null, jiraComponentDisplay: 'Pipelines',
       cc: {
         nonEmbargoed: {
-          sourceType: 'image override', storedValue: ['alice', '+rhoai'], expandedPeople: ['alice', 'security-user'], unknownAliases: [],
-          aliasDetails: [{ name: '+rhoai', entries: ['security-user'], expandedPeople: ['security-user'], sourceLocation: { url: 'https://gitlab.example/alias' } }],
+          sourceType: 'image override', storedValue: ['alice', '+rhoai'], expandedPeople: ['alice', 'jkoehler', 'lphiri', 'ugiordan'], unknownAliases: [],
+          aliasDetails: [{ name: '+rhoai', entries: ['jkoehler', 'lphiri', 'ugiordan'], expandedPeople: ['jkoehler', 'lphiri', 'ugiordan'], sourceLocation: { url: 'https://gitlab.example/alias' } }],
           sourceLocation: { file: 'data/openshift/ps_modules.json', line: 20, url: 'https://gitlab.example/non-embargoed' }
         },
         embargoed: {
-          sourceType: 'module default', storedValue: ['+rhoai'], expandedPeople: ['security-user'], unknownAliases: [],
-          aliasDetails: [{ name: '+rhoai', entries: ['security-user'], expandedPeople: ['security-user'], sourceLocation: { url: 'https://gitlab.example/alias' } }],
+          sourceType: 'image override', storedValue: ['+rhoai', '+rhoai-agentops'], expandedPeople: ['jkoehler', 'lphiri', 'ugiordan', 'dsaridak', 'czaccari', 'ibaranau'], unknownAliases: [],
+          aliasDetails: [
+            { name: '+rhoai', entries: ['jkoehler', 'lphiri', 'ugiordan'], expandedPeople: ['jkoehler', 'lphiri', 'ugiordan'], sourceLocation: { url: 'https://gitlab.example/alias' } },
+            { name: '+rhoai-agentops', entries: ['dsaridak', 'czaccari', 'ibaranau'], expandedPeople: ['dsaridak', 'czaccari', 'ibaranau'], sourceLocation: { url: 'https://gitlab.example/agentops-alias' } }
+          ],
           sourceLocation: { file: 'data/openshift/ps_modules.json', line: 30, url: 'https://gitlab.example/embargoed' }
         }
       }
@@ -40,7 +48,7 @@ const snapshot = {
       id: 'openshift-ai:image-b', module: 'openshift-ai', image: 'image-b', jiraComponent: 'Serving', jiraSubComponent: null, jiraComponentDisplay: 'Serving',
       cc: {
         nonEmbargoed: { sourceType: 'module default', storedValue: [], expandedPeople: [], unknownAliases: [], aliasDetails: [], sourceLocation: { file: 'data/openshift/ps_modules.json', line: 5, url: 'https://gitlab.example/default' } },
-        embargoed: { sourceType: 'module default', storedValue: ['+rhoai'], expandedPeople: ['security-user'], unknownAliases: [], aliasDetails: [], sourceLocation: { file: 'data/openshift/ps_modules.json', line: 30, url: 'https://gitlab.example/embargoed' } }
+        embargoed: { sourceType: 'module default', storedValue: ['+rhoai'], expandedPeople: ['jkoehler', 'lphiri', 'ugiordan'], unknownAliases: [], aliasDetails: [], sourceLocation: { file: 'data/openshift/ps_modules.json', line: 30, url: 'https://gitlab.example/embargoed' } }
       }
     }
   ],
@@ -63,10 +71,16 @@ describe('ImageCcListReport', () => {
 
     expect(wrapper.text()).toContain('Image to CC List')
     expect(wrapper.text()).toContain('image-a')
-    expect(wrapper.text()).toContain('alice')
+    expect(wrapper.text()).toContain('+rhoai-agentops')
+    expect(wrapper.text()).toContain('dsaridak')
 
-    await wrapper.get('[role="tablist"] button:nth-child(2)').trigger('click')
-    expect(wrapper.text()).toContain('module default')
+    const tabs = wrapper.findAll('[role="tab"]')
+    expect(tabs[0].text()).toBe('Embargoed CC')
+    expect(tabs[0].attributes('aria-selected')).toBe('true')
+    expect(tabs[0].classes()).toContain('bg-orange-600')
+
+    await tabs[1].trigger('click')
+    expect(wrapper.text()).toContain('alice')
 
     const selects = wrapper.findAll('select')
     await selects[1].setValue('Serving')
@@ -132,7 +146,7 @@ describe('ImageCcListReport', () => {
 
     expect(wrapper.text()).toContain('Visible values are stale')
     expect(wrapper.text()).toContain('image-a')
-    expect(wrapper.findAll('a').some(link => link.attributes('href') === 'https://gitlab.example/non-embargoed')).toBe(false)
+    expect(wrapper.findAll('a').some(link => link.attributes('href') === 'https://gitlab.example/embargoed')).toBe(false)
     expect(wrapper.findAll('button').find(button => button.text() === 'Edit').attributes('disabled')).toBeDefined()
     wrapper.unmount()
   })

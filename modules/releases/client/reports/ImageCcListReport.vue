@@ -67,7 +67,7 @@
     <template v-else-if="snapshot">
       <section class="rounded-xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-800">
         <div class="border-b border-gray-200 p-4 dark:border-gray-700">
-          <div class="inline-flex rounded-lg bg-gray-100 p-1 dark:bg-gray-900" role="tablist" aria-label="CC list type">
+          <div class="inline-flex rounded-lg bg-orange-50 p-1 ring-1 ring-orange-200 dark:bg-orange-950/30 dark:ring-orange-800" role="tablist" aria-label="CC list type">
             <button
               v-for="tab in tabs"
               :key="tab.id"
@@ -75,7 +75,9 @@
               role="tab"
               :aria-selected="mode === tab.id"
               class="rounded-md px-4 py-2 text-sm font-semibold transition"
-              :class="mode === tab.id ? 'bg-white text-primary-700 shadow-sm dark:bg-gray-700 dark:text-primary-300' : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-100'"
+              :class="mode === tab.id
+                ? 'bg-orange-600 text-white shadow-sm dark:bg-orange-500 dark:text-gray-950'
+                : 'text-orange-800 hover:bg-orange-100 hover:text-orange-950 dark:text-orange-300 dark:hover:bg-orange-900/50 dark:hover:text-orange-100'"
               @click="mode = tab.id"
             >{{ tab.label }}</button>
           </div>
@@ -349,8 +351,8 @@ import { useImpersonation } from '@shared/client/composables/useImpersonation'
 
 const API_BASE = '/modules/releases/product-definitions/image-cc'
 const tabs = [
-  { id: 'nonEmbargoed', label: 'Non-embargoed CC' },
-  { id: 'embargoed', label: 'Embargoed CC' }
+  { id: 'embargoed', label: 'Embargoed CC' },
+  { id: 'nonEmbargoed', label: 'Non-embargoed CC' }
 ]
 const { isImpersonating } = useImpersonation()
 
@@ -359,7 +361,7 @@ const loading = ref(true)
 const syncing = ref(false)
 const stale = ref(false)
 const error = ref('')
-const mode = ref('nonEmbargoed')
+const mode = ref('embargoed')
 const moduleFilter = ref('')
 const componentFilter = ref('')
 const imageSearch = ref('')
