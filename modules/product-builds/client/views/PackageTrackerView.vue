@@ -1,8 +1,14 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, watch, onMounted, inject, nextTick } from 'vue'
 import { usePackageTracker } from '../composables/usePackageTracker'
 import { useAuth } from '@shared/client/composables/useAuth'
+import {
+  buildPackageTrackerUrlPatch,
+  hydratePackageTrackerFromParams,
+  syncPackageTrackerUrlParams,
+} from '../utils/package-tracker-url-filters.js'
 
+const nav = inject('moduleNav', null)
 const { isAdmin } = useAuth()
 const { loading, refreshing, error, load, refresh, packages, summary } = usePackageTracker()
 
@@ -57,6 +63,43 @@ const ticketSearch = ref('')
 const sortField = ref('days_overdue')
 const sortDir = ref('desc')
 const expandedRows = ref(new Set())
+const filterRestoreError = ref('')
+let applyingFiltersFromUrl = false
+
+function getFilterStateSnapshot() {
+  return {
+    risk: riskFilter.value,
+    release: releaseFilter.value,
+    ticketSearch: ticketSearch.value,
+    sortField: sortField.value,
+    sortDir: sortDir.value,
+    expandedRows: expandedRows.value,
+  }
+}
+
+function applyHydratedFilterState(hydrated) {
+  riskFilter.value = hydrated.risk
+  releaseFilter.value = hydrated.release
+  ticketSearch.value = hydrated.ticketSearch
+  sortField.value = hydrated.sortField
+  sortDir.value = hydrated.sortDir
+  expandedRows.value = new Set(hydrated.expandedRows)
+}
+
+function applyFiltersFromUrl() {
+  applyingFiltersFromUrl = true
+  const hydrated = hydratePackageTrackerFromParams(nav?.params?.value || {})
+  filterRestoreError.value = hydrated.error || ''
+  applyHydratedFilterState(hydrated)
+  nextTick(() => {
+    applyingFiltersFromUrl = false
+  })
+}
+
+function syncFiltersToUrl() {
+  if (applyingFiltersFromUrl || !nav?.updateParams) return
+  syncPackageTrackerUrlParams(nav, buildPackageTrackerUrlPatch(getFilterStateSnapshot()))
+}
 
 // --- Computed ---
 const releaseOptions = computed(() => {
@@ -89,6 +132,27 @@ const filteredPackages = computed(() => {
   })
 })
 
+watch(releaseOptions, (options) => {
+  if (applyingFiltersFromUrl) return
+  if (releaseFilter.value !== 'All' && options.length && !options.includes(releaseFilter.value)) {
+    releaseFilter.value = 'All'
+  }
+})
+
+watch(
+  [riskFilter, releaseFilter, ticketSearch, sortField, sortDir, expandedRows],
+  () => {
+    syncFiltersToUrl()
+  },
+  { deep: true }
+)
+
+if (nav?.params) {
+  watch(nav.params, () => {
+    applyFiltersFromUrl()
+  })
+}
+
 // --- Methods ---
 function toggleSort(field) {
   if (sortField.value === field) {
@@ -116,11 +180,21 @@ function setRiskFilterFromCard(card) {
   }
 }
 
-onMounted(load)
+onMounted(async () => {
+  applyFiltersFromUrl()
+  await load()
+})
 </script>
 
 <template>
   <div>
+    <div
+      v-if="filterRestoreError"
+      class="mb-4 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg text-sm text-amber-800 dark:text-amber-300"
+    >
+      {{ filterRestoreError }}
+    </div>
+
     <!-- Error -->
     <div v-if="error" class="mb-4 p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg text-sm text-red-700 dark:text-red-400">
       {{ error }}
