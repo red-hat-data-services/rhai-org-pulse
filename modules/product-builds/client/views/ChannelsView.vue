@@ -71,8 +71,6 @@ function syncFiltersToUrl() {
   )
 }
 
-applyFiltersFromUrl()
-
 const TABLE_COLUMNS = [
   { field: 'name', label: 'Channel' },
   { field: 'accelerator', label: 'Accelerator' },
@@ -113,15 +111,39 @@ const osOptions = computed(() => filterOptions.value.osVersions.map(version => (
 
 // Drop filter values that no longer exist after a catalog reload (skip while empty/loading so URL-hydrated All channels filters survive).
 watch(filterOptions, (opts) => {
-  if (loading.value || !channels.value.length) return
-  if (release.value && !opts.releases.includes(release.value)) release.value = ''
-  if (os.value && !opts.osVersions.includes(os.value)) os.value = ''
-  selectedAccelerators.value = selectedAccelerators.value.filter(value => opts.accelerators.some(option => option.value === value))
-  selectedTorchVersions.value = selectedTorchVersions.value.filter(value => opts.torchVersions.includes(value))
-  selectedOsVersions.value = selectedOsVersions.value.filter(value => opts.osVersions.includes(value))
+  if (applyingFiltersFromUrl || loading.value || !channels.value.length) return
+  let changed = false
+  if (release.value && !opts.releases.includes(release.value)) {
+    release.value = ''
+    changed = true
+  }
+  if (os.value && !opts.osVersions.includes(os.value)) {
+    os.value = ''
+    changed = true
+  }
+  const nextAccelerators = selectedAccelerators.value.filter(value => opts.accelerators.some(option => option.value === value))
+  const nextTorch = selectedTorchVersions.value.filter(value => opts.torchVersions.includes(value))
+  const nextOs = selectedOsVersions.value.filter(value => opts.osVersions.includes(value))
+  if (nextAccelerators.length !== selectedAccelerators.value.length) {
+    selectedAccelerators.value = nextAccelerators
+    changed = true
+  }
+  if (nextTorch.length !== selectedTorchVersions.value.length) {
+    selectedTorchVersions.value = nextTorch
+    changed = true
+  }
+  if (nextOs.length !== selectedOsVersions.value.length) {
+    selectedOsVersions.value = nextOs
+    changed = true
+  }
+  if (changed) syncFiltersToUrl()
 })
 
-onMounted(() => load())
+onMounted(async () => {
+  applyFiltersFromUrl()
+  await load()
+  applyFiltersFromUrl()
+})
 
 watch(
   () => nav?.params?.value,
@@ -129,7 +151,7 @@ watch(
     if (applyingFiltersFromUrl) return
     applyFiltersFromUrl()
   },
-  { deep: true }
+  { deep: true, immediate: true }
 )
 
 watch(
