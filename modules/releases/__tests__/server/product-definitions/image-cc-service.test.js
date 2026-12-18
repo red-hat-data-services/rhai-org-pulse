@@ -26,6 +26,7 @@ function fixtureFiles() {
             'quay.io/rhoai/a': { component: 'Pipelines', sub_component: 'Runtime' },
             'quay.io/rhoai/b': 'Pipelines',
             'quay.io/rhoai/empty': 'Model Serving',
+            'rhoai/odh-agents-operator-rhel9': 'AgentOps',
             'quay.io/rhoai/*': 'Wildcard Component'
           }
         },
@@ -38,7 +39,8 @@ function fixtureFiles() {
         private_tracker_cc: ['+private'],
         private_tracker_cc_component_override: {
           'quay.io/rhoai/a': ['security@example.com'],
-          'quay.io/rhoai/empty': []
+          'quay.io/rhoai/empty': [],
+          'rhoai/odh-agents-operator-rhel9': ['+rhoai', '+rhoai-agentops']
         }
       }
     }
@@ -46,7 +48,9 @@ function fixtureFiles() {
   files['data/openshift/cc_lists.json'] = pretty({
     cc_list_aliases: {
       shared: ['carol', 'dave@example.com'],
-      private: ['sec-user']
+      private: ['sec-user'],
+      rhoai: ['jkoehler', 'lphiri', 'ugiordan'],
+      'rhoai-agentops': ['dsaridak', 'czaccari', 'ibaranau']
     }
   })
   files['data/platforms/validated-ai-models.json'] = pretty({
@@ -113,6 +117,19 @@ describe('Product Definitions image-to-CC source service', () => {
     const moved = createSnapshot(fixtureFiles(), 'new789sha')
     expect(moved.rows.find(row => row.image === 'quay.io/rhoai/empty').cc.embargoed.sourceLocation.url)
       .toContain('/blob/new789sha/')
+  })
+
+  it('expands the AgentOps embargoed image override from the latest alias snapshot', () => {
+    const result = snapshot()
+    const agentOps = result.rows.find(row => row.image === 'rhoai/odh-agents-operator-rhel9')
+
+    expect(agentOps.jiraComponentDisplay).toBe('AgentOps')
+    expect(agentOps.cc.embargoed.sourceType).toBe('image override')
+    expect(agentOps.cc.embargoed.storedValue).toEqual(['+rhoai', '+rhoai-agentops'])
+    expect(agentOps.cc.embargoed.expandedPeople).toEqual([
+      'jkoehler', 'lphiri', 'ugiordan', 'dsaridak', 'czaccari', 'ibaranau'
+    ])
+    expect(agentOps.cc.nonEmbargoed.storedValue).toEqual(['default-owner'])
   })
 
   it('uses the most specific wildcard and supports fnmatch character classes', () => {

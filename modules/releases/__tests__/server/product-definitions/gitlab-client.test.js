@@ -12,6 +12,22 @@ afterEach(() => {
 })
 
 describe('Product Definitions GitLab client', () => {
+  it('resolves the latest master SHA before fetching every source file', async () => {
+    const fetchMock = vi.fn(async url => {
+      if (url.includes('/repository/branches/master')) return json({ commit: { id: 'latest-master-sha' } })
+      return new Response('{}', { status: 200 })
+    })
+    client._setFetch(fetchMock)
+
+    const result = await client.fetchCurrentSources('read-token')
+    const sourceRequests = fetchMock.mock.calls.filter(([url]) => url.includes('/repository/files/'))
+
+    expect(result.commitSha).toBe('latest-master-sha')
+    expect(sourceRequests.length).toBeGreaterThan(0)
+    expect(sourceRequests.every(([url]) => url.includes('ref=latest-master-sha'))).toBe(true)
+    expect(sourceRequests.every(([, options]) => options.headers['PRIVATE-TOKEN'] === 'read-token')).toBe(true)
+  })
+
   it('detects direct upstream write access without exposing the token', async () => {
     const fetchMock = vi.fn(async url => {
       if (url.endsWith('/user')) return json({ id: 7, username: 'developer', name: 'Dev User' })

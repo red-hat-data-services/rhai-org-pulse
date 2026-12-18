@@ -71,34 +71,40 @@ test.describe('Releases Image to CC List report @releases', () => {
     const cc = {
       nonEmbargoed: {
         sourceType: 'image override',
-        sourceKey: 'quay.io/rhoai/test',
+        sourceKey: 'rhoai/odh-agents-operator-rhel9',
         storedValue: ['owner', '+rhoai'],
-        expandedPeople: ['owner', 'security-user'],
+        expandedPeople: ['owner', 'jkoehler', 'lphiri', 'ugiordan'],
         unknownAliases: [],
-        aliasDetails: [{ name: '+rhoai', entries: ['security-user'], expandedPeople: ['security-user'], sourceLocation: sourceLocation('data/openshift/cc_lists.json', 4, '/cc_lists/rhoai') }],
+        aliasDetails: [{ name: '+rhoai', entries: ['jkoehler', 'lphiri', 'ugiordan'], expandedPeople: ['jkoehler', 'lphiri', 'ugiordan'], sourceLocation: sourceLocation('data/openshift/cc_lists.json', 4, '/cc_list_aliases/+rhoai') }],
         sourceLocation: sourceLocation('data/openshift/ps_modules.json', 18, '/modules/openshift-ai/component_cc/test')
       },
       embargoed: {
-        sourceType: 'module default',
-        sourceKey: null,
-        storedValue: ['+rhoai'],
-        expandedPeople: ['security-user'],
+        sourceType: 'image override',
+        sourceKey: 'rhoai/odh-agents-operator-rhel9',
+        storedValue: ['+rhoai', '+rhoai-agentops'],
+        expandedPeople: ['jkoehler', 'lphiri', 'ugiordan', 'dsaridak', 'czaccari', 'ibaranau'],
         unknownAliases: [],
-        aliasDetails: [{ name: '+rhoai', entries: ['security-user'], expandedPeople: ['security-user'], sourceLocation: sourceLocation('data/openshift/cc_lists.json', 4, '/cc_lists/rhoai') }],
-        sourceLocation: sourceLocation('data/openshift/ps_modules.json', 24, '/modules/openshift-ai/private_tracker_cc')
+        aliasDetails: [
+          { name: '+rhoai', entries: ['jkoehler', 'lphiri', 'ugiordan'], expandedPeople: ['jkoehler', 'lphiri', 'ugiordan'], sourceLocation: sourceLocation('data/openshift/cc_lists.json', 4, '/cc_list_aliases/+rhoai') },
+          { name: '+rhoai-agentops', entries: ['dsaridak', 'czaccari', 'ibaranau'], expandedPeople: ['dsaridak', 'czaccari', 'ibaranau'], sourceLocation: sourceLocation('data/openshift/cc_lists.json', 5, '/cc_list_aliases/+rhoai-agentops') }
+        ],
+        sourceLocation: sourceLocation('data/openshift/ps_modules.json', 24, '/modules/openshift-ai/private_tracker_cc_component_override/rhoai~1odh-agents-operator-rhel9')
       }
     };
-    const firstRow = { id: 'openshift-ai:quay.io/rhoai/test', module: 'openshift-ai', image: 'quay.io/rhoai/test', jiraComponent: 'Pipelines', jiraSubComponent: null, jiraComponentDisplay: 'Pipelines', cc };
+    const firstRow = { id: 'openshift-ai:rhoai/odh-agents-operator-rhel9', module: 'openshift-ai', image: 'rhoai/odh-agents-operator-rhel9', jiraComponent: 'AgentOps', jiraSubComponent: null, jiraComponentDisplay: 'AgentOps', cc };
     const rows = [firstRow, ...Array.from({ length: rowCount - 1 }, (_, index) => {
-      const image = `quay.io/rhoai/test-${String(index + 2).padStart(2, '0')}`;
+      const image = `rhoai/test-image-${String(index + 2).padStart(2, '0')}`;
       return { ...firstRow, id: `openshift-ai:${image}`, image };
     })];
     return {
       source: { project: 'prodsec/product-definitions', branch: 'master', commitSha: 'abc123', fetchedAt: '2026-12-18T10:00:00.000Z' },
       modules: [{ id: 'openshift-ai', sourceFile: 'data/openshift/ps_modules.json', aliasesFile: 'data/openshift/cc_lists.json', imageCount: rowCount }],
       rows,
-      aliases: { '+rhoai': { name: '+rhoai', entries: ['security-user'], expandedPeople: ['security-user'], sourceLocation: sourceLocation('data/openshift/cc_lists.json', 4, '/cc_lists/rhoai') } },
-      filters: { modules: ['openshift-ai'], jiraComponents: ['Pipelines'] },
+      aliases: {
+        '+rhoai': { name: '+rhoai', entries: ['jkoehler', 'lphiri', 'ugiordan'], expandedPeople: ['jkoehler', 'lphiri', 'ugiordan'], sourceLocation: sourceLocation('data/openshift/cc_lists.json', 4, '/cc_list_aliases/+rhoai') },
+        '+rhoai-agentops': { name: '+rhoai-agentops', entries: ['dsaridak', 'czaccari', 'ibaranau'], expandedPeople: ['dsaridak', 'czaccari', 'ibaranau'], sourceLocation: sourceLocation('data/openshift/cc_lists.json', 5, '/cc_list_aliases/+rhoai-agentops') }
+      },
+      filters: { modules: ['openshift-ai'], jiraComponents: ['AgentOps'] },
       capabilities: { demoMode: false, canCreateMergeRequest: true }
     };
   }
@@ -116,7 +122,7 @@ test.describe('Releases Image to CC List report @releases', () => {
           baseSha: 'abc123', sourceFile: 'data/openshift/ps_modules.json',
           diff: '--- a/data/openshift/ps_modules.json\n+++ b/data/openshift/ps_modules.json\n-owner\n+new-owner',
           scope: 'image', mode: 'nonEmbargoed', before: ['owner', '+rhoai'], after: ['new-owner'],
-          affectedImages: ['quay.io/rhoai/test'], aliasReferences: [],
+          affectedImages: ['rhoai/odh-agents-operator-rhel9'], aliasReferences: [],
           warnings: ['This replacement overrides the inherited CC list.', 'pd-mr-check.py was not run by Org Pulse.']
         } });
       }
@@ -128,9 +134,14 @@ test.describe('Releases Image to CC List report @releases', () => {
 
     await page.goto('/#/releases/reports?report=image-cc-list');
     await expect(page.getByRole('heading', { name: 'Image to CC List' })).toBeVisible();
-    await expect(page.getByText('quay.io/rhoai/test')).toBeVisible();
-    await page.getByRole('tab', { name: 'Embargoed CC', exact: true }).click();
-    await expect(page.getByText('module default', { exact: true })).toBeVisible();
+    await expect(page.getByText('rhoai/odh-agents-operator-rhel9')).toBeVisible();
+    const embargoedTab = page.getByRole('tab', { name: 'Embargoed CC', exact: true });
+    await expect(embargoedTab).toHaveAttribute('aria-selected', 'true');
+    await expect(embargoedTab).toHaveClass(/bg-orange-600/);
+    const agentOpsRow = page.locator('tbody tr').filter({ hasText: 'rhoai/odh-agents-operator-rhel9' });
+    await expect(agentOpsRow.getByRole('link', { name: '+rhoai-agentops' })).toBeVisible();
+    await expect(agentOpsRow.locator('td').nth(4).getByText('dsaridak', { exact: true })).toBeVisible();
+    await expect(agentOpsRow.getByText('image override', { exact: true })).toBeVisible();
     await page.getByRole('tab', { name: 'Non-embargoed CC', exact: true }).click();
     await page.getByRole('button', { name: 'Edit' }).click();
     await page.getByLabel('Replacement entries').fill('new-owner');
@@ -153,10 +164,10 @@ test.describe('Releases Image to CC List report @releases', () => {
         : route.fulfill({ status: 502, json: { error: 'Product Definitions unavailable' } });
     });
     await page.goto('/#/releases/reports?report=image-cc-list');
-    await expect(page.getByText('quay.io/rhoai/test')).toBeVisible();
+    await expect(page.getByText('rhoai/odh-agents-operator-rhel9')).toBeVisible();
     await page.getByRole('button', { name: 'Refresh from Git' }).click();
     await expect(page.getByText('Visible values are stale')).toBeVisible();
-    await expect(page.getByText('quay.io/rhoai/test')).toBeVisible();
+    await expect(page.getByText('rhoai/odh-agents-operator-rhel9')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Edit' })).toBeDisabled();
   });
 
@@ -165,11 +176,11 @@ test.describe('Releases Image to CC List report @releases', () => {
     await page.goto('/#/releases/reports?report=image-cc-list');
 
     await expect(page.getByText('Showing 1–25 of 30 images')).toBeVisible();
-    await expect(page.getByText('quay.io/rhoai/test-25')).toBeVisible();
-    await expect(page.getByText('quay.io/rhoai/test-26')).toHaveCount(0);
+    await expect(page.getByText('rhoai/test-image-25')).toBeVisible();
+    await expect(page.getByText('rhoai/test-image-26')).toHaveCount(0);
     await page.getByRole('button', { name: 'Next page' }).click();
     await expect(page.getByText('Showing 26–30 of 30 images')).toBeVisible();
-    await expect(page.getByText('quay.io/rhoai/test-26')).toBeVisible();
+    await expect(page.getByText('rhoai/test-image-26')).toBeVisible();
   });
 });
 
