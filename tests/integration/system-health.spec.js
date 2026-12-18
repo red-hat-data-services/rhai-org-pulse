@@ -353,6 +353,24 @@ test.describe('System Health Views @system-health', () => {
     expectNoBenignConsoleErrors(page);
   });
 
+  test('Quality Analysis URL filters restore after reload', async ({ page }) => {
+    await page.goto('/#/system-health/quality-analysis?qaTier=downstream');
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    const rows = page.locator('table tbody tr');
+    await expect(rows).toHaveCount(1, { timeout: 15000 });
+    const tierSelect = page.locator('select').first();
+    await expect(tierSelect).toHaveValue('downstream');
+    await expect(page).toHaveURL(/qaTier=downstream/);
+
+    await page.reload();
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+    await expect(rows).toHaveCount(1, { timeout: 15000 });
+    await expect(tierSelect).toHaveValue('downstream');
+  });
+
   test('should filter reports by tier', async ({ page }) => {
     await page.goto('/#/system-health/quality-analysis');
     await page.waitForLoadState('networkidle');

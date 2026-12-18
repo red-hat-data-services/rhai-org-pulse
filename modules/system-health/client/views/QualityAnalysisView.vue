@@ -1,14 +1,42 @@
 <script setup>
-import { computed, inject, ref, watch } from 'vue'
+import { computed, inject, ref, watch, onMounted, nextTick } from 'vue'
 import { useQualityReports } from '../composables/useQualityReports.js'
-
-const VIEW_ID = 'quality-analysis'
+import {
+  buildQualityAnalysisUrlPatch,
+  hydrateQualityAnalysisFromParams,
+  syncQualityAnalysisUrlParams,
+} from '../utils/quality-analysis-url-filters.js'
 
 const nav = inject('moduleNav', null)
 const { reports, meta, loading, error, loadReports } = useQualityReports()
 
 const tierFilter = ref('all')
 const componentFilter = ref('all')
+const filterRestoreError = ref('')
+let applyingFiltersFromUrl = false
+
+function applyHydratedFilterState(hydrated) {
+  tierFilter.value = hydrated.tier
+  componentFilter.value = hydrated.component
+}
+
+function applyFiltersFromUrl() {
+  applyingFiltersFromUrl = true
+  const hydrated = hydrateQualityAnalysisFromParams(nav?.params?.value || {})
+  filterRestoreError.value = hydrated.error || ''
+  applyHydratedFilterState(hydrated)
+  nextTick(() => {
+    applyingFiltersFromUrl = false
+  })
+}
+
+function syncFiltersToUrl() {
+  if (applyingFiltersFromUrl || !nav?.updateParams) return
+  syncQualityAnalysisUrlParams(nav, buildQualityAnalysisUrlPatch({
+    tier: tierFilter.value,
+    component: componentFilter.value,
+  }))
+}
 
 const tiers = computed(() => [...new Set(reports.value.map(r => r.tier).filter(Boolean))].sort())
 const components = computed(() => [...new Set(reports.value.map(r => r.component).filter(Boolean))].sort())
@@ -27,12 +55,8 @@ const selectedId = computed({
     return reports.value.some(r => r.id === id) ? id : null
   },
   set(next) {
-    if (!nav) return
-    if (!next) {
-      nav.navigateTo(VIEW_ID, {})
-      return
-    }
-    nav.navigateTo(VIEW_ID, { report: next })
+    if (!nav?.updateParams) return
+    nav.updateParams({ report: next || undefined }, { push: false })
   }
 })
 
@@ -65,11 +89,35 @@ watch(
   () => nav?.params?.value?.report,
   (report) => {
     if (report && reports.value.length && !reports.value.some(r => r.id === report)) {
-      nav?.navigateTo(VIEW_ID, {})
+      nav?.updateParams?.({ report: undefined }, { push: false })
     }
   },
   { immediate: true }
 )
+
+watch([tiers, components], () => {
+  if (applyingFiltersFromUrl) return
+  if (tierFilter.value !== 'all' && tiers.value.length && !tiers.value.includes(tierFilter.value)) {
+    tierFilter.value = 'all'
+  }
+  if (componentFilter.value !== 'all' && components.value.length && !components.value.includes(componentFilter.value)) {
+    componentFilter.value = 'all'
+  }
+})
+
+watch([tierFilter, componentFilter], () => {
+  syncFiltersToUrl()
+})
+
+if (nav?.params) {
+  watch(nav.params, () => {
+    applyFiltersFromUrl()
+  })
+}
+
+onMounted(() => {
+  applyFiltersFromUrl()
+})
 </script>
 
 <template>
@@ -88,6 +136,13 @@ watch(
       >
         Back to list
       </button>
+    </div>
+
+    <div
+      v-if="filterRestoreError"
+      class="rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 px-5 py-3 text-sm text-amber-800 dark:text-amber-300"
+    >
+      {{ filterRestoreError }}
     </div>
 
     <div
