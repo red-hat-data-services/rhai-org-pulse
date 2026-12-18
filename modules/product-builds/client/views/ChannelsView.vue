@@ -111,8 +111,9 @@ const torchOptions = computed(() => filterOptions.value.torchVersions.map(versio
 })))
 const osOptions = computed(() => filterOptions.value.osVersions.map(version => ({ value: version, label: osLabel(version) })))
 
-// Drop filter values that no longer exist after a reload.
+// Drop filter values that no longer exist after a catalog reload (skip while empty/loading so URL-hydrated All channels filters survive).
 watch(filterOptions, (opts) => {
+  if (loading.value || !channels.value.length) return
   if (release.value && !opts.releases.includes(release.value)) release.value = ''
   if (os.value && !opts.osVersions.includes(os.value)) os.value = ''
   selectedAccelerators.value = selectedAccelerators.value.filter(value => opts.accelerators.some(option => option.value === value))

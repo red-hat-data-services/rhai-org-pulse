@@ -1,6 +1,7 @@
 /**
  * Hash query params for Product Builds → Channels (`/#/product-builds/channels`).
- * Drawer selection continues to use `channel`.
+ * Drawer selection continues to use `channel`. Matrix filters (`search`, `release`, `os`)
+ * apply above the table; All channels pill filters use `acc`, `torch`, and `rhel`.
  */
 export const CHANNELS_URL_KEYS = {
   search: 'search',
