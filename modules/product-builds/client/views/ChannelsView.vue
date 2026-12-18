@@ -1,5 +1,10 @@
 <script setup>
-import { ref, computed, onMounted, inject, watch } from 'vue'
+import { ref, computed, onMounted, inject, watch, nextTick } from 'vue'
+import {
+  buildChannelsUrlPatch,
+  hydrateChannelsFromParams,
+  syncChannelsUrlParams
+} from '../utils/channels-url-filters.js'
 import { Search, ArrowUp, ArrowDown, ArrowUpDown } from 'lucide-vue-next'
 import { useChannels } from '../composables/useChannels'
 import {
@@ -29,6 +34,44 @@ const selectedTorchVersions = ref([])
 const selectedOsVersions = ref([])
 const sortField = ref('')
 const sortDirection = ref('asc')
+const filterRestoreError = ref('')
+let applyingFiltersFromUrl = false
+
+function applyFiltersFromUrl() {
+  applyingFiltersFromUrl = true
+  const hydrated = hydrateChannelsFromParams(nav?.params?.value || {})
+  filterRestoreError.value = hydrated.error || ''
+  query.value = hydrated.search
+  release.value = hydrated.release
+  os.value = hydrated.os
+  selectedAccelerators.value = [...hydrated.accelerators]
+  selectedTorchVersions.value = [...hydrated.torchVersions]
+  selectedOsVersions.value = [...hydrated.osVersions]
+  sortField.value = hydrated.sort
+  sortDirection.value = hydrated.sortDir
+  nextTick(() => {
+    applyingFiltersFromUrl = false
+  })
+}
+
+function syncFiltersToUrl() {
+  if (applyingFiltersFromUrl || !nav?.updateParams) return
+  syncChannelsUrlParams(
+    nav,
+    buildChannelsUrlPatch({
+      search: query.value,
+      release: release.value,
+      os: os.value,
+      accelerators: selectedAccelerators.value,
+      torchVersions: selectedTorchVersions.value,
+      osVersions: selectedOsVersions.value,
+      sort: sortField.value,
+      sortDir: sortDirection.value
+    })
+  )
+}
+
+applyFiltersFromUrl()
 
 const TABLE_COLUMNS = [
   { field: 'name', label: 'Channel' },
@@ -79,6 +122,32 @@ watch(filterOptions, (opts) => {
 
 onMounted(() => load())
 
+watch(
+  () => nav?.params?.value,
+  () => {
+    if (applyingFiltersFromUrl) return
+    applyFiltersFromUrl()
+  },
+  { deep: true }
+)
+
+watch(
+  [
+    query,
+    release,
+    os,
+    selectedAccelerators,
+    selectedTorchVersions,
+    selectedOsVersions,
+    sortField,
+    sortDirection
+  ],
+  () => {
+    syncFiltersToUrl()
+  },
+  { deep: true }
+)
+
 function openChannel(name) {
   nav.updateParams({ channel: name }, { push: false })
 }
@@ -92,12 +161,16 @@ function clearFilters() {
   release.value = ''
   os.value = ''
   clearTableFilters()
+  sortField.value = ''
+  sortDirection.value = 'asc'
+  syncFiltersToUrl()
 }
 
 function clearTableFilters() {
   selectedAccelerators.value = []
   selectedTorchVersions.value = []
   selectedOsVersions.value = []
+  syncFiltersToUrl()
 }
 
 function toggleSort(field) {
@@ -107,6 +180,7 @@ function toggleSort(field) {
     sortField.value = field
     sortDirection.value = 'asc'
   }
+  syncFiltersToUrl()
 }
 
 function viewBaseImages() {
@@ -181,6 +255,13 @@ function viewDrop(drop) {
             Rows are accelerator stacks, columns are torch versions. Pick a channel to see its RHAIBI drops and wheels.
           </p>
         </div>
+
+        <p
+          v-if="filterRestoreError"
+          class="mt-4 text-xs text-amber-700 dark:text-amber-300"
+        >
+          {{ filterRestoreError }}
+        </p>
 
         <!-- Filters -->
         <div class="mt-4 flex flex-wrap items-center gap-2">
