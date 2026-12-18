@@ -80,5 +80,13 @@ export const reports = [
     icon: 'ShieldCheck',
     tags: ['Security', 'CVE', 'Pre-Release'],
     component: defineAsyncComponent(() => import('./PreReleaseCveReport.vue'))
+  },
+  {
+    id: 'image-cc-list',
+    label: 'Image to CC List',
+    description: 'Effective embargoed and non-embargoed Product Definitions CC lists by image, with source links and merge-request workflow.',
+    icon: 'Users',
+    tags: ['Product Definitions', 'CC Lists', 'Images'],
+    component: defineAsyncComponent(() => import('./ImageCcListReport.vue'))
   }
 ]

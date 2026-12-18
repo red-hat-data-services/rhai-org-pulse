@@ -60,6 +60,119 @@ test.describe('Releases Module @releases', () => {
 
 });
 
+test.describe('Releases Image to CC List report @releases', () => {
+  function imageCcSnapshot(rowCount = 1) {
+    const sourceLocation = (file, line, suffix) => ({
+      file,
+      line,
+      pointer: suffix,
+      url: `https://gitlab.cee.redhat.com/prodsec/product-definitions/-/blob/abc123/${file}#L${line}`
+    });
+    const cc = {
+      nonEmbargoed: {
+        sourceType: 'image override',
+        sourceKey: 'quay.io/rhoai/test',
+        storedValue: ['owner', '+rhoai'],
+        expandedPeople: ['owner', 'security-user'],
+        unknownAliases: [],
+        aliasDetails: [{ name: '+rhoai', entries: ['security-user'], expandedPeople: ['security-user'], sourceLocation: sourceLocation('data/openshift/cc_lists.json', 4, '/cc_lists/rhoai') }],
+        sourceLocation: sourceLocation('data/openshift/ps_modules.json', 18, '/modules/openshift-ai/component_cc/test')
+      },
+      embargoed: {
+        sourceType: 'module default',
+        sourceKey: null,
+        storedValue: ['+rhoai'],
+        expandedPeople: ['security-user'],
+        unknownAliases: [],
+        aliasDetails: [{ name: '+rhoai', entries: ['security-user'], expandedPeople: ['security-user'], sourceLocation: sourceLocation('data/openshift/cc_lists.json', 4, '/cc_lists/rhoai') }],
+        sourceLocation: sourceLocation('data/openshift/ps_modules.json', 24, '/modules/openshift-ai/private_tracker_cc')
+      }
+    };
+    const firstRow = { id: 'openshift-ai:quay.io/rhoai/test', module: 'openshift-ai', image: 'quay.io/rhoai/test', jiraComponent: 'Pipelines', jiraSubComponent: null, jiraComponentDisplay: 'Pipelines', cc };
+    const rows = [firstRow, ...Array.from({ length: rowCount - 1 }, (_, index) => {
+      const image = `quay.io/rhoai/test-${String(index + 2).padStart(2, '0')}`;
+      return { ...firstRow, id: `openshift-ai:${image}`, image };
+    })];
+    return {
+      source: { project: 'prodsec/product-definitions', branch: 'master', commitSha: 'abc123', fetchedAt: '2026-12-18T10:00:00.000Z' },
+      modules: [{ id: 'openshift-ai', sourceFile: 'data/openshift/ps_modules.json', aliasesFile: 'data/openshift/cc_lists.json', imageCount: rowCount }],
+      rows,
+      aliases: { '+rhoai': { name: '+rhoai', entries: ['security-user'], expandedPeople: ['security-user'], sourceLocation: sourceLocation('data/openshift/cc_lists.json', 4, '/cc_lists/rhoai') } },
+      filters: { modules: ['openshift-ai'], jiraComponents: ['Pipelines'] },
+      capabilities: { demoMode: false, canCreateMergeRequest: true }
+    };
+  }
+
+  test('shows source mappings and completes preview and merge-request workflow', async ({ page }) => {
+    const requests = [];
+    await page.route('**/api/modules/releases/product-definitions/image-cc**', async route => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      requests.push({ path, method: request.method(), body: request.postDataJSON?.() });
+      if (path.endsWith('/preview')) {
+        return route.fulfill({ json: {
+          identity: { id: 1, username: 'viewer', name: 'Report Viewer' },
+          access: { level: 20, canWriteUpstream: false, strategy: 'personal fork' },
+          baseSha: 'abc123', sourceFile: 'data/openshift/ps_modules.json',
+          diff: '--- a/data/openshift/ps_modules.json\n+++ b/data/openshift/ps_modules.json\n-owner\n+new-owner',
+          scope: 'image', mode: 'nonEmbargoed', before: ['owner', '+rhoai'], after: ['new-owner'],
+          affectedImages: ['quay.io/rhoai/test'], aliasReferences: [],
+          warnings: ['This replacement overrides the inherited CC list.', 'pd-mr-check.py was not run by Org Pulse.']
+        } });
+      }
+      if (path.endsWith('/merge-requests')) {
+        return route.fulfill({ status: 201, json: { url: 'https://gitlab.example/viewer/product-definitions/-/merge_requests/12', iid: 12, branch: 'org-pulse/image-cc-test', forked: true, reused: false } });
+      }
+      return route.fulfill({ json: imageCcSnapshot() });
+    });
+
+    await page.goto('/#/releases/reports?report=image-cc-list');
+    await expect(page.getByRole('heading', { name: 'Image to CC List' })).toBeVisible();
+    await expect(page.getByText('quay.io/rhoai/test')).toBeVisible();
+    await page.getByRole('tab', { name: 'Embargoed CC', exact: true }).click();
+    await expect(page.getByText('module default', { exact: true })).toBeVisible();
+    await page.getByRole('tab', { name: 'Non-embargoed CC', exact: true }).click();
+    await page.getByRole('button', { name: 'Edit' }).click();
+    await page.getByLabel('Replacement entries').fill('new-owner');
+    await page.getByLabel('GitLab personal access token').fill('temporary-token');
+    await page.getByRole('button', { name: 'Preview exact diff' }).click();
+    await expect(page.getByText('personal fork', { exact: false })).toBeVisible();
+    await expect(page.getByText('pd-mr-check.py was not run', { exact: false })).toBeVisible();
+    await page.getByRole('button', { name: 'Create via personal fork' }).click();
+    await expect(page.getByRole('link', { name: 'Open merge request' })).toHaveAttribute('href', /merge_requests\/12/);
+    expect(requests.some(request => request.path.endsWith('/preview') && request.method === 'POST')).toBe(true);
+    expect(requests.some(request => request.path.endsWith('/merge-requests') && request.method === 'POST')).toBe(true);
+  });
+
+  test('keeps visible values stale and disables editing after refresh failure', async ({ page }) => {
+    let calls = 0;
+    await page.route('**/api/modules/releases/product-definitions/image-cc', route => {
+      calls++;
+      return calls === 1
+        ? route.fulfill({ json: imageCcSnapshot() })
+        : route.fulfill({ status: 502, json: { error: 'Product Definitions unavailable' } });
+    });
+    await page.goto('/#/releases/reports?report=image-cc-list');
+    await expect(page.getByText('quay.io/rhoai/test')).toBeVisible();
+    await page.getByRole('button', { name: 'Refresh from Git' }).click();
+    await expect(page.getByText('Visible values are stale')).toBeVisible();
+    await expect(page.getByText('quay.io/rhoai/test')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Edit' })).toBeDisabled();
+  });
+
+  test('paginates large image lists', async ({ page }) => {
+    await page.route('**/api/modules/releases/product-definitions/image-cc', route => route.fulfill({ json: imageCcSnapshot(30) }));
+    await page.goto('/#/releases/reports?report=image-cc-list');
+
+    await expect(page.getByText('Showing 1–25 of 30 images')).toBeVisible();
+    await expect(page.getByText('quay.io/rhoai/test-25')).toBeVisible();
+    await expect(page.getByText('quay.io/rhoai/test-26')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Next page' }).click();
+    await expect(page.getByText('Showing 26–30 of 30 images')).toBeVisible();
+    await expect(page.getByText('quay.io/rhoai/test-26')).toBeVisible();
+  });
+});
+
 test.describe('Releases Commitment Tracking @releases', () => {
   test('exposes the configured release versions', async ({ request }) => {
     const response = await request.get('/api/modules/releases/delivery/commitment/versions');
