@@ -16,7 +16,7 @@ let _supportedVariantsCacheTime = 0;
 const DEFAULTS = {
   gitlabBaseUrl: 'https://gitlab.com',
   gitlabProject: 'redhat%2Frhel-ai%2Fwheels%2Ffondue',
-  scheduleId: '4426146',
+  scheduleId: null,
   rcaProject: 'redhat%2Frhel-ai%2Fagentic-ci%2Fpipeline-failure-analyzer',
 };
 
@@ -430,6 +430,55 @@ async function fetchAllJobs(token, pipelineId) {
   return allJobs;
 }
 
+// Fondue names each managed schedule "Nightly Builds: <channel> [managed by gitlabform]".
+// The list already contains the cron and ref, so no per-schedule detail request is needed.
+async function loadNightlies(token, limit) {
+  const base = `/projects/${_cfg.gitlabProject}/pipeline_schedules`;
+  const schedules = [];
+  for (let page = 1; ; page++) {
+    const batch = await gitlabApi(`${base}?scope=active&per_page=100&page=${page}`, token);
+    for (const { id, active, description, cron, cron_timezone, next_run_at, ref } of batch) {
+      if (!active) continue;
+      const match = /^Nightly Builds:\s*([^\s]+)/i.exec(description);
+      if (!match && String(id) !== _cfg.scheduleId) continue;
+      schedules.push({
+        id, active, description, cron, cron_timezone, next_run_at,
+        channel: match?.[1] || description,
+        ref: (ref || '').replace('refs/heads/', ''),
+      });
+    }
+    if (batch.length < 100) break;
+  }
+
+  const groups = await concurrentMap(schedules, async schedule => {
+    try {
+      const days = new Map();
+      for (let page = 1; page <= 50; page++) {
+        const batch = await gitlabApi(`${base}/${schedule.id}/pipelines?per_page=100&page=${page}`, token);
+        for (const run of batch) {
+          const date = new Date(run.created_at).toISOString().slice(0, 10);
+          if (!days.has(date) || Date.parse(run.created_at) > Date.parse(days.get(date).created_at)) {
+            days.set(date, run);
+          }
+        }
+        if (batch.length < 100 || days.size > limit) break;
+      }
+      return {
+        schedule,
+        pipelines: [...days.values()].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
+          .slice(0, limit).map(({ iid, id, status, ref, sha, created_at, updated_at, web_url }) => ({
+            id, iid, status, ref, sha, created_at, updated_at, web_url, schedule_id: schedule.id,
+          })),
+      };
+    } catch (err) {
+      // A schedule can disappear between listing and reading it.
+      if (err.upstreamStatus === 404) return null;
+      throw err;
+    }
+  }, 5);
+  return groups.filter(Boolean);
+}
+
 module.exports = function registerNightlyPipelineRoutes(router, context) {
   const secrets = context.secrets || {};
 
@@ -456,12 +505,12 @@ module.exports = function registerNightlyPipelineRoutes(router, context) {
    *           minimum: 1
    *           maximum: 100
    *           default: 14
-   *         description: Number of most recent pipelines to return
+   *         description: Number of most recent UTC days per schedule
    *     responses:
    *       200:
    *         description: Schedule metadata and sorted pipeline list
    *       503:
-   *         description: GitLab token not configured
+   *         description: Missing GitLab token or no accessible nightly schedules
    */
   router.get('/nightly-pipelines', async (req, res) => {
     const token = getToken(secrets);
@@ -471,74 +520,20 @@ module.exports = function registerNightlyPipelineRoutes(router, context) {
     try {
       const limit = Math.min(Math.max(parseInt(req.query.limit) || 14, 1), 100);
 
-      const [schedule, firstPage] = await Promise.all([
-        gitlabApi(`/projects/${_cfg.gitlabProject}/pipeline_schedules/${_cfg.scheduleId}`, token),
-        gitlabApi(`/projects/${_cfg.gitlabProject}/pipeline_schedules/${_cfg.scheduleId}/pipelines?per_page=100&page=1`, token),
-      ]);
-
-      const allPipelines = [...firstPage];
-      if (firstPage.length === 100) {
-        for (let page = 2; page <= 50; page++) {
-          const batch = await gitlabApi(
-            `/projects/${_cfg.gitlabProject}/pipeline_schedules/${_cfg.scheduleId}/pipelines?per_page=100&page=${page}`,
-            token
-          );
-          allPipelines.push(...batch);
-          if (batch.length < 100) break;
-        }
+      const groups = await loadNightlies(token, limit);
+      if (!groups.length) {
+        return res.status(503).json({ error: 'No accessible active nightly schedules. Check GitLab schedules and project access.' });
       }
-
-      const deduped = new Map();
-      for (const p of allPipelines) {
-        const date = p.created_at.slice(0, 10);
-        const existing = deduped.get(date);
-        if (!existing || new Date(p.created_at) > new Date(existing.created_at)) {
-          deduped.set(date, p);
-        }
-      }
-
-      const sorted = [...deduped.values()]
-        .map(p => ({
-          id: p.id,
-          iid: p.iid,
-          status: p.status,
-          ref: p.ref,
-          sha: p.sha,
-          created_at: p.created_at,
-          updated_at: p.updated_at,
-          web_url: p.web_url,
-        }))
-        .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
-        .slice(0, limit);
-
-      const supportedVariants = await fetchSupportedVariants(token).catch(() => null);
-      if (supportedVariants) {
-        const failedPipelines = sorted.filter(p => p.status === 'failed');
-        await concurrentMap(failedPipelines, async (p) => {
-          const failedJobs = await gitlabApi(
-            `/projects/${_cfg.gitlabProject}/pipelines/${p.id}/jobs?scope[]=failed&per_page=100`,
-            token
-          ).catch(() => []);
-          const hasRelevantFailure = failedJobs.some(j => {
-            const parsed = parseJobName(j.name);
-            return parsed && supportedVariants.has(parsed.variant);
-          });
-          if (!hasRelevantFailure) p.status = 'success';
-        }, 5);
-      }
-
+      const pipelines = groups.flatMap(g => g.pipelines)
+        .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+      const schedules = groups.map(g => g.schedule);
+      const schedule = schedules.find(s => s.id === pipelines[0]?.schedule_id) || schedules[0];
       res.json({
-        schedule_id: Number(_cfg.scheduleId),
+        schedule_id: schedule.id,
         project_web_url: `${_cfg.gitlabBaseUrl}/${decodeURIComponent(_cfg.gitlabProject)}`,
-        schedule: {
-          description: schedule.description,
-          cron: schedule.cron,
-          cron_timezone: schedule.cron_timezone,
-          next_run_at: schedule.next_run_at,
-          ref: (schedule.ref || '').replace('refs/heads/', ''),
-          active: schedule.active,
-        },
-        pipelines: sorted,
+        schedule,
+        schedules,
+        pipelines,
       });
     } catch (err) {
       const status = err.upstreamStatus || 500;

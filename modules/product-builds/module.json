@@ -59,7 +59,7 @@
       },
       {
         "key": "NIGHTLY_PIPELINE_SCHEDULE_ID",
-        "description": "GitLab pipeline schedule ID (defaults to 4426146)",
+        "description": "Optional additional nightly schedule ID for custom schedule names",
         "required": false
       },
       {
