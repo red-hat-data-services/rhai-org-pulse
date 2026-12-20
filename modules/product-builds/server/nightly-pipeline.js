@@ -454,7 +454,7 @@ async function loadNightlies(token, limit) {
     try {
       const days = new Map();
       for (let page = 1; page <= 50; page++) {
-        const batch = await gitlabApi(`${base}/${schedule.id}/pipelines?per_page=100&page=${page}`, token);
+        const batch = await gitlabApi(`${base}/${schedule.id}/pipelines?sort=desc&per_page=100&page=${page}`, token);
         for (const run of batch) {
           const date = new Date(run.created_at).toISOString().slice(0, 10);
           if (!days.has(date) || Date.parse(run.created_at) > Date.parse(days.get(date).created_at)) {

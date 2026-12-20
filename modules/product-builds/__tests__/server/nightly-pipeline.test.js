@@ -44,3 +44,18 @@ it('reports missing schedules and preserves GitLab authorization errors', async 
   const denied = await request(() => new Response('Denied', { status: 403 }))
   expect(denied.status).toHaveBeenCalledWith(403)
 })
+
+it('keeps the newest running pipeline when history exceeds one page', async () => {
+  const runs = Array.from({ length: 101 }, (_, i) => ({
+    id: i + 1,
+    created_at: new Date(Date.UTC(2026, 0, i + 1)).toISOString(),
+    status: i === 100 ? 'running' : 'success',
+  }))
+  const res = await request(path => {
+    if (path.startsWith('?')) return Response.json([{ id: 1, active: true, description: 'Nightly Builds: cpu' }])
+    const params = new URLSearchParams(path.split('?')[1])
+    const ordered = params.get('sort') === 'desc' ? [...runs].reverse() : runs
+    return Response.json(ordered.slice(0, 100))
+  })
+  expect(res.json.mock.calls[0][0].pipelines).toEqual([expect.objectContaining({ id: 101, status: 'running' })])
+})
