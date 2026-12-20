@@ -383,7 +383,9 @@ the index with a strict mapping when the index is missing and reports an error
 for an incompatible mapping. Use
 `node modules/workflow-validation/scripts/catalog-sync.cjs --mapping` to print
 that mapping. The sync command reads branch heads and files from the
-customer-workflows GitLab project. Run it from a network that can reach GitLab
+customer-workflows GitLab project. Inline spec metadata uses a strict JSON
+object in `const meta`. Specs without inline metadata use the tag registry.
+Run the sync from a network that can reach GitLab
 CEE and dev OpenSearch. Configure `WORKFLOW_VALIDATION_GITLAB_TOKEN` and the
 `WORKFLOW_CATALOG_URL`, `WORKFLOW_CATALOG_USER`, `WORKFLOW_CATALOG_PASSWORD`,
 and `WORKFLOW_CATALOG_CLUSTER_UUID` variables through the runtime's secret and
@@ -399,6 +401,10 @@ time, and sync status. A `workflow` record stores the definition for one
 branch and commit, its stable or derived workflow ID, and display fields from
 committed task plans. The reader uses the branch head to select definitions
 from a complete snapshot.
+
+Snapshot version 2.1 also compares committed task paths and contents by
+fingerprint. The API continues to return task display fields. When either
+snapshot predates 2.1, the comparison uses the display fields.
 
 Executions match by recorded specs branch and stable workflow ID when both are
 available. For older records, a verified GitLab job URL from the

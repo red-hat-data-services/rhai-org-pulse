@@ -6,6 +6,7 @@ const { EnvHttpProxyAgent, fetch: proxyFetch } = require('undici');
 const yaml = require('js-yaml');
 
 const INDEX = 'workflow-catalog-snapshots';
+const SCHEMA_VERSION = '2.1';
 const PROJECT = 'https://gitlab.cee.redhat.com/workflow-validation/rhoai-customer-workflows';
 const RELEASE = /^rhoai-\d+(?:\.\d+)?$/;
 const textFields = ['title', 'summary', 'description'];
@@ -123,11 +124,12 @@ function buildDefinitions(files, branch, project = PROJECT, now = new Date().toI
       throw new Error(`Incomplete catalog metadata for ${spec} on ${branch.name}`);
     }
     const tags = [...new Set([registry.folderTags?.[folder], ...list(meta.tags)].filter(Boolean))].sort();
-    const tasks = paths.filter(path => path.startsWith(`${directory}/tasks/`)
-      && /^\d+-.*\.md$/i.test(posix.basename(path))).map(path => parseTask(path, files.get(path), directory));
+    const taskPaths = paths.filter(path => path.startsWith(`${directory}/tasks/`)
+      && /^\d+-.*\.md$/i.test(posix.basename(path)));
+    const tasks = taskPaths.map(path => parseTask(path, files.get(path), directory));
     const title = firstHeading(markdown) || string(meta.title) || workflow.replace(/[-_]/g, ' ');
     const entry = {
-      schema_version: '2.0', kind: 'workflow', branch: branch.name, branch_commit_sha: branch.commit.id,
+      schema_version: SCHEMA_VERSION, kind: 'workflow', branch: branch.name, branch_commit_sha: branch.commit.id,
       workflow_id: id, id_kind: stableId ? 'stable' : 'derived', workflow, folder, title, summary, description,
       primary_area: string(meta.primaryArea), areas: list(meta.areas), surfaces: list(meta.surfaces), tags,
       suites: Object.entries(registry.suites || {}).filter(([, suite]) => tags.includes(suite.tag)).map(([name]) => name).sort(),
@@ -135,12 +137,13 @@ function buildDefinitions(files, branch, project = PROJECT, now = new Date().toI
       target_rhoai_version: metadata.target_rhoai_version == null ? undefined : String(metadata.target_rhoai_version),
       requirements: [...new Set([...list(meta.requirements), ...list(metadata.requirements), ...(tags.includes('@GPU') ? ['GPU nodes'] : [])])],
       tasks, tasks_total: tasks.length, plans_total: new Set(tasks.map(task => task.plan)).size,
-      has_committed_plan: tasks.length > 0, task_plan_hash: hash(tasks),
+      has_committed_plan: tasks.length > 0,
+      task_plan_hash: hash(taskPaths.map(path => [posix.relative(directory, path), files.get(path)])),
       source_url: `${project}/-/blob/${branch.commit.id}/${(doc || spec).split('/').map(encodeURIComponent).join('/')}`, published_at: now
     };
     entry.definition_hash = hash([
       entry.title, entry.summary, entry.description, entry.primary_area, entry.areas, entry.surfaces, entry.tags,
-      entry.suites, entry.requirements, entry.release_gate, entry.gate_excluded, entry.target_rhoai_version, entry.task_plan_hash
+      entry.suites, entry.requirements, entry.release_gate, entry.gate_excluded, entry.target_rhoai_version, hash(tasks)
     ]);
     definitions.push(entry);
   }
@@ -189,7 +192,7 @@ async function publishBranch(branch, { gitlab, opensearch, project, readFiles = 
     const current = await gitlab(`repository/branches/${encodeURIComponent(branch.name)}`);
     if (current.commit.id !== branch.commit.id) return 'superseded before publishing';
     await opensearch('PUT', `${path}?refresh=wait_for&${writeGuard(previous)}`, {
-      schema_version: '2.0', kind: 'branch-head', branch: branch.name, branch_commit_sha: branch.commit.id,
+      schema_version: SCHEMA_VERSION, kind: 'branch-head', branch: branch.name, branch_commit_sha: branch.commit.id,
       is_default_branch: branch.default, branch_kind: branch.default ? 'default' : 'release',
       workflow_count: docs.length, synced_at: now, sync_status: 'ok'
     });

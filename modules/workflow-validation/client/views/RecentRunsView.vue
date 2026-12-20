@@ -17,7 +17,7 @@
         <RecentVersionSelect v-model="draft.versions" :options="options.versions" @update:model-value="applyFilters" />
         <RecentFilterSelect v-model="draft.suites" :options="draft.externalOnly ? externalSuites : options.suites" label="Test suites"
           all-label="All suites"
-          :format-label="formatSuiteName" @update:model-value="applyFilters" />
+          :format-label="value => suiteFilterLabel(value, draft)" @update:model-value="applyFilters" />
         <label class="text-sm text-gray-700 dark:text-gray-200">Run ID
           <input v-model="draft.runQuery" aria-label="Run ID" type="search" maxlength="256" placeholder="Search any run ID" :class="inputClass" @input="scheduleSearch">
         </label>
@@ -48,7 +48,7 @@
           <div class="absolute right-0 z-30 mt-1 w-56 rounded-md border border-gray-200 bg-white p-4 shadow-lg dark:border-gray-700 dark:bg-gray-800">
             <label class="flex cursor-pointer items-center gap-2 text-sm">
               <input type="checkbox" :checked="!draft.externalOnly" class="accent-primary-600"
-                @change="draft.externalOnly = !$event.target.checked; applyFilters()">
+                @change="setExternalOnly(!$event.target.checked)">
               Display internal suites
             </label>
           </div>
@@ -266,12 +266,18 @@ const applied = ref(fromUrl()), draft = reactive({ ...applied.value })
 const invalidDateRange = computed(() => draft.dateFrom && draft.dateTo && draft.dateFrom > draft.dateTo)
 const runs = ref([]), options = ref({ versions: [], suites: [] }), page = ref({ total: 0, start: 0, end: 0, nextCursor: null, previousCursor: null })
 const loading = ref(false), searchPending = ref(false), hasLoaded = ref(false), error = ref(''), restartRequired = ref(false), lastAttempt = ref({ ...applied.value })
+function suiteFilterLabel(value, { externalOnly, suites }) {
+  const name = formatSuiteName(value)
+  const aliases = externalSuiteValues.release_gate
+  return !externalOnly && aliases.includes(value) && aliases.every(alias => suites.includes(alias) || options.value.suites.includes(alias))
+    ? `${name} (${value})` : name
+}
 const appliedChips = computed(() => {
   const { versions, suites, runQuery, dateFrom, dateTo, bugsOnly, suiteRunsOnly } = applied.value
   const chips = normalizeVersions(versions).map(value => ({ key: `version:${value}`, field: 'versions', value,
     label: `Version: ${versionLabel(value)}`, removeLabel: `Remove version ${versionLabel(value)}` }))
   for (const value of suites) {
-    const name = formatSuiteName(value)
+    const name = suiteFilterLabel(value, applied.value)
     chips.push({ key: `suite:${value}`, field: 'suites', value, label: `Suite: ${name}`, removeLabel: `Remove suite ${name}` })
   }
   const runId = runQuery.trim()
@@ -406,6 +412,13 @@ async function prefetchPages() {
 /** Retry a failed request, returning changed version results to page one. */
 function retryRuns() {
   requestRuns({ ...lastAttempt.value, ...(restartRequired.value ? { cursor: '' } : {}) }, true)
+}
+function setExternalOnly(externalOnly) {
+  if (draft.externalOnly && !externalOnly) {
+    draft.suites = draft.suites.flatMap(suite => externalSuiteValues[suite])
+  }
+  draft.externalOnly = externalOnly
+  return applyFilters()
 }
 /** Apply canonical filters from page one after a user changes the selection. */
 function applyFilters() {

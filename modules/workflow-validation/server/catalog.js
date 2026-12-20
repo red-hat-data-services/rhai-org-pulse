@@ -26,6 +26,12 @@ const GITLAB_PROJECTS = [
   'https://gitlab.com/redhat/rhel-ai/workflow-validation/rhoai-customer-workflows/-/jobs/'
 ];
 const validBranch = /^(main|rhoai-\d+(?:\.\d+)?)$/;
+// Older snapshots can only be compared by their display fields.
+function sameDefinition(entry, counterpart) {
+  return entry.definition_hash === counterpart.definition_hash
+    && (entry.schema_version !== '2.1' || counterpart.schema_version !== '2.1'
+      || entry.task_plan_hash === counterpart.task_plan_hash);
+}
 const term = (field, value) => ({ term: { [field]: value } });
 const terms = (field, values) => ({ terms: { [field]: values } });
 const filters = (...clauses) => ({ bool: { filter: clauses } });
@@ -167,20 +173,21 @@ function registerCatalog(router, { requireAuth, safe, search, visibleJiraIssues 
     return hits(response)[0] || null;
   }
 
-  async function definitions(head, id, includeTasks = false) {
+  async function definitions(head, id, isClosed = () => false) {
     const clauses = [
       term('kind', 'workflow'), term('branch', head.branch), term('branch_commit_sha', head.branch_commit_sha)
     ];
     if (id) clauses.push(term('workflow_id', id));
-    const response = await search(CATALOG_SNAPSHOTS_INDEX, {
-      size: id ? 1 : 1000, track_total_hits: true,
+    const body = {
       query: filters(...clauses),
       sort: [{ workflow_id: 'asc' }],
-      ...(includeTasks ? {} : { _source: { excludes: ['tasks', 'description'] } })
-    });
-    const entries = hits(response).map(entry => ({ ...entry, suites: workflowSuites(entry) }));
+      ...(id ? {} : { _source: { excludes: ['tasks', 'description'] } })
+    };
+    const entries = id
+      ? hits(await search(CATALOG_SNAPSHOTS_INDEX, { ...body, size: 1 }))
+      : await readAll(search, CATALOG_SNAPSHOTS_INDEX, body, isClosed);
     if (!id && entries.length !== head.workflow_count) throw new Error('Incomplete workflow snapshot');
-    return entries;
+    return entries.map(entry => ({ ...entry, suites: workflowSuites(entry) }));
   }
 
   async function branchRuns(branch, entries, scope, isClosed = () => false) {
@@ -221,7 +228,7 @@ function registerCatalog(router, { requireAuth, safe, search, visibleJiraIssues 
 
   async function withWorkflow(req, res, handler) {
     const head = await readHead(req.params.branch);
-    const [entry] = head ? await definitions(head, req.params.workflowId, true) : [];
+    const [entry] = head ? await definitions(head, req.params.workflowId) : [];
     if (!entry) return res.status(404).json({ error: 'Workflow definition not found on this branch' });
     return handler(entry, head);
   }
@@ -268,17 +275,17 @@ function registerCatalog(router, { requireAuth, safe, search, visibleJiraIssues 
     const head = await readHead(req.query.branch || 'main');
     if (!head) return res.status(404).json({ error: 'No catalog snapshot has been published for this branch' });
     const scope = scopeFrom(req.query);
-    const entries = await definitions(head);
+    const complete = () => res.destroyed;
+    const entries = await definitions(head, undefined, complete);
     const suites = [...new Set(entries.flatMap(entry => entry.suites))].sort();
     const areas = [...new Set(entries.flatMap(productAreas))].sort(compareText);
     const area = typeof req.query.area === 'string' ? req.query.area.trim() : '';
     const inArea = entry => !area || productAreas(entry).includes(area);
     const scopedEntries = entries.filter(entry => inSuiteScope(entry, scope));
     const main = req.query.compare === 'true' && !head.is_default_branch ? await readHead('main') : null;
-    const complete = () => res.destroyed;
     const [allVersions, mainEntries] = await Promise.all([
       branchRuns(head.branch, scopedEntries, { ...scope, version: '' }, complete).catch(() => null),
-      main ? definitions(main) : []
+      main ? definitions(main, undefined, complete) : []
     ]);
     const versions = [...new Set((allVersions || []).map(run => run.rhoai_version).filter(Boolean))]
       .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
@@ -310,7 +317,7 @@ function registerCatalog(router, { requireAuth, safe, search, visibleJiraIssues 
       if (req.query.noPlan === 'true' && entry.has_committed_plan) return [];
       const counterpart = mainById.get(entry.workflow_id);
       const comparison = !main ? null : entry.id_kind !== 'stable' ? 'Branch-local definition'
-        : !counterpart ? 'Only on this branch' : entry.definition_hash === counterpart.definition_hash ? 'Unchanged' : 'Definition changed';
+        : !counterpart ? 'Only on this branch' : sameDefinition(entry, counterpart) ? 'Unchanged' : 'Definition changed';
       const suites = scope.externalOnly ? entry.suites.filter(suite => externalSuites.includes(suite)) : entry.suites;
       const lastFailure = runs.find(failedRun) || null;
       return [{ ...entry, suites, latest, lastFailure, definitionChanged, comparison, durationTrend: main ? durationSummary(runs) : null }];

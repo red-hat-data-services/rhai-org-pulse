@@ -341,6 +341,27 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(page.getByRole('table').locator('tbody tr')).toHaveCount(9)
   })
 
+  test('keeps both Release Gate aliases when displaying internal suites', async ({ page }) => {
+    await mockRecentData(page, [
+      { ...summaryRows[0], suite: 'release_gate', invocationId: 'underscore-gate' },
+      { ...summaryRows[0], suite: 'release-gate', invocationId: 'hyphen-gate' },
+      { ...summaryRows[0], suite: 'aramco', invocationId: 'aramco-run' }
+    ])
+    await page.goto('/#/workflow-validation/recent-runs')
+    await selectRecentSuites(page, ['Release Gate'])
+    const rows = page.getByRole('table').locator('tbody tr')
+    await expect(rows).toHaveCount(2)
+    await page.getByText('More filters', { exact: true }).click()
+    await page.getByLabel('Display internal suites', { exact: true }).check()
+    await expect(page).toHaveURL(/recentExternalOnly=false/)
+    await expect(page.getByRole('row', { name: 'Open run underscore-gate' })).toBeVisible()
+    await expect(page.getByRole('row', { name: 'Open run hyphen-gate' })).toBeVisible()
+    await expect(rows).toHaveCount(2)
+    await page.getByRole('button', { name: 'Test suites', exact: true }).click()
+    await expect(page.getByRole('checkbox', { name: 'Release Gate (release_gate)', exact: true })).toBeChecked()
+    await expect(page.getByRole('checkbox', { name: 'Release Gate (release-gate)', exact: true })).toBeChecked()
+  })
+
   test('limits external runs and suite choices to Aramco and Release Gate', async ({ page }) => {
     await mockRecentData(page, summaryRows)
     await page.goto('/#/workflow-validation/recent-runs?recentSuites=%5B%22performer_plugin%22%5D')

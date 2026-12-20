@@ -3,9 +3,10 @@ const { buildDefinitions, ensureSnapshotIndex, publishBranch } = require('../../
 
 const project = 'https://gitlab.cee.redhat.com/workflow-validation/rhoai-customer-workflows';
 
-function catalogRequests(entries, executions, { findings = [], release = [] } = {}) {
+function catalogRequests(entries, executions, { findings = [], release = [], workflowCount = entries.length } = {}) {
   const snapshots = (branch, rows) => [
-    { kind: 'branch-head', branch, branch_commit_sha: 'abc', is_default_branch: branch === 'main', workflow_count: rows.length },
+    { kind: 'branch-head', branch, branch_commit_sha: 'abc', is_default_branch: branch === 'main',
+      workflow_count: branch === 'main' ? workflowCount : rows.length },
     ...rows.map(entry => ({ ...entry, kind: 'workflow', branch, branch_commit_sha: 'abc' }))
   ];
   const documents = {
@@ -24,7 +25,14 @@ function catalogRequests(entries, executions, { findings = [], release = [] } = 
   const routes = new Map();
   registerCatalog({ get: (path, _, handler) => routes.set(path, handler) }, {
     requireAuth: () => {}, safe: handler => handler, visibleJiraIssues: query => query,
-    search: async (index, { query }) => ({ hits: { hits: documents[index].filter(row => matches(row, query)).map(row => ({ _source: row })) } })
+    search: async (index, { query, size, sort, search_after: after }) => {
+      let rows = documents[index].filter(row => matches(row, query));
+      if (sort?.[0]?.workflow_id === 'asc') {
+        rows.sort((a, b) => a.workflow_id.localeCompare(b.workflow_id));
+        if (after) rows = rows.slice(rows.findIndex(row => row.workflow_id === after[0]) + 1);
+      }
+      return { hits: { hits: rows.slice(0, size).map(row => ({ _source: row, sort: [row.workflow_id] })) } };
+    }
   });
   return async (path, query, workflowId) => {
     const json = vi.fn();
@@ -153,6 +161,23 @@ describe('workflow catalog', () => {
     expect((await request('', { ...scope, direction: 'desc' })).entries.map(row => row.workflow_id)).toEqual(['alpha', 'charlie', 'bravo']);
   });
 
+  it('reads every page of a complete snapshot for the Catalog and for comparisons', async () => {
+    const entries = Array.from({ length: 1001 }, (_, index) => definition(`workflow-${String(index).padStart(4, '0')}`, ['aramco']));
+    const last = entries.at(-1);
+    const request = catalogRequests(entries, [], { release: [last] });
+
+    expect(await request('', { search: last.workflow_id })).toMatchObject({ entries: [{ workflow_id: last.workflow_id }] });
+    expect(await request('', { branch: 'rhoai-3.6', compare: 'true' })).toMatchObject({ entries: [{ comparison: 'Unchanged' }] });
+  });
+
+  it('rejects a partial snapshot but still finds an individual definition', async () => {
+    const entry = definition('demo', ['aramco']);
+    const request = catalogRequests([entry], [], { workflowCount: 2 });
+
+    await expect(request('', {})).rejects.toThrow('Incomplete workflow snapshot');
+    expect(await request('/:branch/:workflowId', {}, entry.workflow_id)).toMatchObject({ entry });
+  });
+
   it('preserves repeated task ordinals across plans and accepts legacy branch metadata', () => {
     const docs = buildDefinitions(new Map([
       ['tests/smoke/demo/demo.spec.ts', ''],
@@ -162,6 +187,25 @@ describe('workflow catalog', () => {
     expect(docs[0]).toMatchObject({ branch: 'rhoai-3.6', id_kind: 'derived', workflow_id: 'demo', tasks_total: 2, plans_total: 2 });
     expect(docs[0].tasks[1]).toEqual({ plan: 'setup', ordinal: '00', title: 'Create project', summary: 'Prepare the workspace.', role: 'ADMIN', app: 'dashboard' });
     expect(docs[0].description).toBeUndefined();
+  });
+
+  it('compares execution-plan edits without storing their text in task display fields', async () => {
+    const build = (name, instruction) => buildDefinitions(new Map([
+      ['tests/smoke/demo/demo.spec.ts', 'export const meta = {\n  "id": "demo"\n};'],
+      ['tests/smoke/demo/tasks/00-do-work.md', `# Task 00 – Do work\n\n## Summary\nPrepare the workspace.\n\n## Execution Plan\n${instruction}`]
+    ]), { name, default: false, commit: { id: 'abc' } })[0];
+    const main = build('main', 'First execution instruction.');
+    const release = build('rhoai-3.6', 'Updated execution instruction.');
+    expect(release.tasks).toEqual(main.tasks);
+    expect(JSON.stringify(release)).not.toContain('Updated execution instruction.');
+    expect(release.definition_hash).toBe(main.definition_hash);
+    expect(release.task_plan_hash).not.toBe(main.task_plan_hash);
+
+    const scope = { branch: 'rhoai-3.6', compare: 'true' };
+    const current = catalogRequests([main], [], { release: [release] });
+    expect(await current('', scope)).toMatchObject({ entries: [{ comparison: 'Definition changed' }] });
+    const legacy = catalogRequests([{ ...main, schema_version: '2.0' }], [], { release: [release] });
+    expect(await legacy('', scope)).toMatchObject({ entries: [{ comparison: 'Unchanged' }] });
   });
 
   it('initializes a missing Catalog index and accepts the same mapping behind a versioned alias', async () => {
