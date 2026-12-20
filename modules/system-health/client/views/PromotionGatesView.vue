@@ -128,10 +128,9 @@ const TREND_PERIODS = [
 const trendDays = ref(30)
 
 const trendRuns = computed(() => (trendSummary.value && trendSummary.value.runs) || [])
-/** The API returns day summaries newest first. Reverse them once so the
- * failure-rate chart and the attempt rows derived below all read oldest
- * to newest, left to right. */
-const displayRuns = computed(() => [...trendRuns.value].reverse())
+/** The API returns day summaries newest first. Keep that order so the
+ * failure-rate chart reads newest to oldest, left to right. */
+const displayRuns = computed(() => trendRuns.value)
 
 /** Convert a child-PR status to the class key used by the heatmap. */
 function statusClass(status) {
@@ -210,13 +209,15 @@ function attemptFromSummary(run, pr, prs) {
   }
 }
 
-/** One row/column per leader PR, ordered oldest attempt to newest. */
+/** One row/column per leader PR, ordered newest attempt to oldest. */
 const attemptRuns = computed(() =>
-  displayRuns.value.flatMap((run) => {
-    const prs = promotionAttemptPrs(run)
-    return prs.map((pr) => {
+  trendRuns.value.flatMap((run) => {
+    // Attempt PRs are supplied oldest first, so reverse them within each day.
+    const originalPrs = promotionAttemptPrs(run)
+    const orderedPrs = [...originalPrs].reverse()
+    return orderedPrs.map((pr) => {
       const job = attemptJobs.value[pr]
-      return job ? attemptFromJob(run, pr, job) : attemptFromSummary(run, pr, prs)
+      return job ? attemptFromJob(run, pr, job) : attemptFromSummary(run, pr, originalPrs)
     })
   })
 )

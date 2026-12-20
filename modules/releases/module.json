@@ -80,7 +80,7 @@
       },
       {
         "key": "GITLAB_CEE_TOKEN",
-        "description": "GitLab PAT for gitlab.cee.redhat.com (read_api scope). Optional — maturity data is fetched without authentication by default. Provide a token for improved rate limits.",
+        "description": "GitLab PAT for gitlab.cee.redhat.com (read_api scope), used to read Product Definitions and component maturity data. Product Definitions access requires the token when the project is not anonymously readable.",
         "required": false
       }
     ]

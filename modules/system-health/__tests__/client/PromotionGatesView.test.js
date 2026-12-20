@@ -402,7 +402,7 @@ describe('PromotionGatesView', () => {
     expect(history.text()).toContain('component-13')
   })
 
-  it('plots the failure-rate chart left to right, oldest day first', async () => {
+  it('plots the failure-rate chart left to right, newest day first', async () => {
     // the API returns runs newest first, like the summary service does
     const summary = {
       runs: [
@@ -446,22 +446,22 @@ describe('PromotionGatesView', () => {
       expect(chart.exists()).toBe(true)
     })
 
-    // oldest on the left, newest on the right
-    expect(chart.props('data').labels).toEqual(['11/03', '11/05', '11/06'])
+    // newest on the left, oldest on the right
+    expect(chart.props('data').labels).toEqual(['11/06', '11/05', '11/03'])
     const blocked = chart.props('data').datasets.find((d) => d.label === 'Blocked components')
     expect(blocked.data).toEqual([0, 50, 0])
     const promoted = chart.props('data').datasets.find((d) => d.label === 'Fully promoted')
-    expect(promoted.data).toEqual([100, 0, 0])
+    expect(promoted.data).toEqual([0, 0, 100])
 
-    // the heatmap day headers and the rollup table run oldest first too
+    // the heatmap day headers and the rollup table run newest first too
     const dayHeaders = wrapper.findAll('th button[aria-label^="Open attempt for leader PR #"]')
     expect(dayHeaders.map((b) => b.attributes('aria-label'))).toEqual([
-      'Open attempt for leader PR #75 — promotion succeeded',
+      'Open attempt for leader PR #81 — promotion in progress',
       'Open attempt for leader PR #80 — promotion did not succeed',
-      'Open attempt for leader PR #81 — promotion in progress'
+      'Open attempt for leader PR #75 — promotion succeeded'
     ])
-    expect(dayHeaders.map((b) => b.text())).toEqual(['#75✓', '#80✕', '#81⟳'])
-    expect(wrapper.text().indexOf('2026-11-03')).toBeLessThan(wrapper.text().indexOf('2026-11-05'))
+    expect(dayHeaders.map((b) => b.text())).toEqual(['#81⟳', '#80✕', '#75✓'])
+    expect(wrapper.text().indexOf('2026-11-06')).toBeLessThan(wrapper.text().indexOf('2026-11-05'))
   })
 })
 
@@ -661,7 +661,7 @@ describe('PromotionGatesView attempt view', () => {
 
     const history = wrapper.findAll('section').find((section) => section.text().includes('Promotion history'))
     const historyHeaders = history.findAll('th button').map((button) => button.text())
-    expect(historyHeaders).toEqual(['#78✕', '#80✕'])
+    expect(historyHeaders).toEqual(['#80✕', '#78✕'])
 
     const modelRow = history.findAll('tbody tr').find((row) => row.text().includes('odh-model-controller'))
     const childPrAnchor = modelRow
@@ -673,8 +673,8 @@ describe('PromotionGatesView attempt view', () => {
     const rollup = wrapper.findAll('section').find((section) => section.text().includes('Run rollup'))
     const rows = rollup.findAll('tbody tr')
     expect(rows).toHaveLength(2)
-    expect(rows[0].text()).toContain('#78')
-    expect(rows[1].text()).toContain('#80')
+    expect(rows[0].text()).toContain('#80')
+    expect(rows[1].text()).toContain('#78')
     expect(rows[0].findAll('td')[1].text()).not.toContain('✕')
     expect(rows[1].findAll('td')[1].text()).not.toContain('✕')
   })

@@ -26,6 +26,7 @@ const registerPreReleaseCveRoutes = require('./pre-release-cve/routes');
 const registerBuildHealthRoutes = require('./build-health/routes');
 const registerAipccMilestonesRoutes = require('./aipcc-milestones');
 const { registerChiHierarchyRoutes } = require('./chi-hierarchy/routes');
+const registerProductDefinitionsRoutes = require('./product-definitions/routes');
 const { getAuditLog } = require('./planning/audit-log');
 
 /**
@@ -406,6 +407,15 @@ module.exports = async function registerRoutes(router, context) {
     requireScope
   });
   router.use('/chi-hierarchy', chiHierarchyRouter);
+
+  // Product Definitions image-to-CC report (mounted at /api/modules/releases/product-definitions/)
+  const productDefinitionsRouter = express.Router();
+  registerProductDefinitionsRoutes(productDefinitionsRouter, {
+    requireAuth,
+    requireScope,
+    secrets
+  });
+  router.use('/product-definitions', productDefinitionsRouter);
 
   // ─── Unified Audit Routes ───
 
