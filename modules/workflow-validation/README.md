@@ -29,9 +29,10 @@ future defaults to change a saved view.
 
 Recent Runs summarizes workflow executions, task outcomes, and total bugs for
 all matching runs across pages. Version, Test suites, Run ID, Date Range,
-**Contains bugs only**, **Suite runs only**, and **External only** apply to the
-table and summary. **External only** limits the Test suites picker to Aramco
-and Release Gate. With no individual suite selected, it shows runs from both.
+**Contains bugs only** and **Suite runs only** apply to the table and summary.
+The Test suites picker shows Aramco and Release Gate by default. Open **More
+filters** and select **Display internal suites** to see other suites. With no
+individual suite selected, the table and summary include all visible suites.
 Only records with a suite and invocation ID belong to this view.
 
 Repeated workflow executions count separately in **Recorded workflows** and
@@ -58,10 +59,10 @@ Verified labels from completed Jira batches or the cache remain available if a
 later batch fails or times out. Runs with unresolved keys keep unavailable exact
 counts, while a verified eligible issue still keeps the run in the bug filter.
 
-The original table retains suite/run ID, version, build time, execution time,
-Jira links, filters, sorting, and pagination. Workflow, task, passed, failed,
-skipped, and bug counts follow those columns. The suite column uses 20% of the
-table. Date columns have equal widths. Narrow screens can scroll the table.
+The table shows suite/run ID, version, FBC fragment, execution time, and Jira
+links. Workflow, task, passed, failed, skipped, and bug counts follow those
+columns. The suite column uses 20% of the table. Narrow screens can scroll the
+table.
 
 The client requests `includeSummary=true` on the existing paged `/test-suites`
 API. OpenSearch aggregates execution counts. Org Pulse caches run metadata for
@@ -289,17 +290,18 @@ browser session. When a request exceeds that estimate, the bar shows elapsed tim
 Recent Runs, Jira, Compare, and Trends keep the filters visible while their
 results load. The bar appears over the blurred results area and clears when
 the results are ready, including when several requests are needed for one load.
-Each page shows up to 20 matching suite/invocation groups. Each row shows the suite, version, RHOAI
-build date and time (`RHOAI build (UTC)`), and execution time (`Executed at (UTC)`). Select a row or press Enter to open its exact run.
-Build and execution timestamps use the same single-line date/time format.
-The column headings identify UTC; individual cells do not repeat the label.
+Each page shows up to 20 matching suite/invocation groups. Select a row or
+press Enter to open its exact run. The FBC fragment button shows the final six
+characters of the recorded SHA or **View tag** when only a tag is available.
+The dialog shows the full reference. **FBC unavailable** opens the reason when
+one was recorded. **FBC not recorded** indicates a missing fragment record.
 Select up to 50 versions and up to 50 suites. You can also filter by Run ID and
 Date Range, or show only runs with bugs. Date Range
 supports All time, Last 7/30/90 days, and Custom dates. Choices update results
-immediately. Run ID search waits for a 300 ms typing pause. Click a column heading to sort all matching runs immediately. Click the active
-heading again to reverse its order. Switching columns starts with A–Z for suites,
-highest first for versions, and newest first for RHOAI build and execution time.
-Rows show `unavailable` when the verified build date is missing.
+immediately. Run ID search waits for a 300 ms typing pause. Click a sortable
+column heading to sort all matching runs. Click the active heading again to
+reverse its order. Switching columns starts with A–Z for suites, highest first
+for versions, and newest first for execution time.
 Versions use numeric release order, with GA above EA for the same release.
 The legacy `3.6` label shares the `3.6.0` choice and display. EA releases remain
 separate. Other partial versions keep their recorded label.
@@ -308,16 +310,16 @@ Applied filters appear below the filter controls. Use × to remove one filter
 and return to the first page. The summary covers all matching pages and groups
 the task total with its Passed, Failed, and Skipped counts.
 
-Clear filters restores the unfiltered, newest-first first page. Shareable URLs
-retain the filters, sort, and page. Execution dates use existing execution
-metadata. Build values join the existing `workflow-execution-images` index by
-`invocation_id`. Duplicate image documents use the newest verified build date.
+Clear filters restores the newest-first first page for the selected suite
+visibility. Shareable URLs retain filters, sort, and page. Execution dates use
+existing execution metadata. Image metadata comes from the
+`workflow-execution-images` index.
 The image lookup uses `invocation_id.keyword` when the image index maps
 `invocation_id` as text with a keyword subfield, or `invocation_id` when it is
 already a keyword field.
-Build dates must include a timezone and are normalized to UTC. The page uses
-`/test-suites?pageSize=20&includeBugs=false&includeBugTickets=true` and ignores shared detail filters.
-Run and build metadata share one cache for up to 10 seconds. Image queries use
+The page uses `/test-suites?pageSize=20&includeBugs=false&includeBugTickets=true`
+and applies its own filters. Run and image metadata share one cache for up to
+10 seconds. Image queries use
 batches of at most 500 invocation IDs. Refresh bypasses the cache.
 
 Each row also shows **Jira issues**, **No issues recorded**, or **Issues
@@ -368,8 +370,23 @@ the description or **Description unavailable**.
 
 ### Workflow Catalog
 
-The Workflow Catalog starts with definitions from the selected specs branch. Use Runs for CI invocations. Both views open the same execution and task results.
+The Workflow Catalog starts with definitions from the selected specs branch.
+Use Test suite and Product area to narrow the list. Open **More filters** and
+select **Display internal suites** to include additional suites. Each column
+heading sorts its results. The **Failed or errored in run history** filter can
+surface an older failure when the latest result passed. Both the Catalog and
+Runs open the same execution and task results.
 
-The catalog reader uses the `workflow-catalog-snapshots` OpenSearch index. Use `node modules/workflow-validation/scripts/catalog-sync.cjs --mapping` to print the strict mapping before publishing. The sync command reads branch heads and files from the customer-workflows GitLab project. It verifies the configured OpenSearch cluster UUID before any write. Run it from a network that can reach GitLab CEE and dev OpenSearch. Configure `WORKFLOW_VALIDATION_GITLAB_TOKEN` and the `WORKFLOW_CATALOG_URL`, `WORKFLOW_CATALOG_USER`, `WORKFLOW_CATALOG_PASSWORD`, and `WORKFLOW_CATALOG_CLUSTER_UUID` variables through the runtime's secret and environment settings.
+The catalog reader uses the `workflow-catalog-snapshots` OpenSearch index. The
+sync command verifies the configured cluster UUID before writing. It creates
+the index with a strict mapping when the index is missing and reports an error
+for an incompatible mapping. Use
+`node modules/workflow-validation/scripts/catalog-sync.cjs --mapping` to print
+that mapping. The sync command reads branch heads and files from the
+customer-workflows GitLab project. Run it from a network that can reach GitLab
+CEE and dev OpenSearch. Configure `WORKFLOW_VALIDATION_GITLAB_TOKEN` and the
+`WORKFLOW_CATALOG_URL`, `WORKFLOW_CATALOG_USER`, `WORKFLOW_CATALOG_PASSWORD`,
+and `WORKFLOW_CATALOG_CLUSTER_UUID` variables through the runtime's secret and
+environment settings.
 
 A branch head points to one complete commit. Publication switches that pointer only after all definitions have been written and verified. Branch-specific execution history uses the recorded specs branch or a verified job URL from the customer-workflows GitLab repository. Runs with no verified branch stay available through Runs. A results query failure displays “Results unavailable.” Workflows with an empty history display “No recorded run.”

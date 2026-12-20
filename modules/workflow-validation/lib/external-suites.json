@@ -1,0 +1,4 @@
+{
+  "aramco": ["aramco"],
+  "release_gate": ["release_gate", "release-gate"]
+}

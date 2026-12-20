@@ -3,9 +3,10 @@ import { computed, inject, onBeforeUnmount, ref, watch } from 'vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import MarkdownContent from '../components/MarkdownContent.vue'
 import WorkflowLoadingResults from '../components/WorkflowLoadingResults.vue'
+import externalSuiteValues from '../../lib/external-suites.json'
 import { useTrackedWorkflowLoad } from '../composables/useWorkflowLoadProgress'
 import { catalogControl, catalogFilters, catalogHref, catalogLink, catalogRequest, catalogWorkflowPath } from '../composables/useWorkflowCatalog'
-import { formatDate, formatDuration, recordedTestOutcome } from '../composables/useWorkflowValidation'
+import { formatDate, formatDuration, formatSuiteName, recordedTestOutcome } from '../composables/useWorkflowValidation'
 
 const nav = inject('moduleNav')
 const track = useTrackedWorkflowLoad()
@@ -39,10 +40,12 @@ const plans = computed(() => {
 
 const fields = computed(() => {
   const workflow = entry.value || {}
+  const suites = (workflow.suites || []).filter(suite =>
+    settings.value.externalOnly === 'false' || Object.hasOwn(externalSuiteValues, suite))
   return [
     ['Product areas', [workflow.primary_area, ...(workflow.areas || [])].filter(Boolean).join(', ')],
     ['Surfaces', workflow.surfaces?.join(', ')],
-    ['Suites', workflow.suites?.join(', ')],
+    ['Suites', suites.map(formatSuiteName).join(', ')],
     ['Release gate', workflow.release_gate ? 'Included' : workflow.gate_excluded || '—'],
     ['Requirements', workflow.requirements?.join(', ')],
     ['Target RHOAI version', workflow.target_rhoai_version],
@@ -85,7 +88,10 @@ watch(path, async (endpoint) => {
   }
 }, { immediate: true })
 
-watch([path, tab, () => params.value.detailCursor, () => settings.value.version, () => settings.value.days], async ([endpoint, view, cursor, version, days]) => {
+watch([
+  path, tab, () => params.value.detailCursor, () => settings.value.version, () => settings.value.days,
+  () => settings.value.suite, () => settings.value.externalOnly
+], async ([endpoint, view, cursor, version, days, suite, externalOnly]) => {
   pageRequest?.abort()
   page.value = null
   pageError.value = ''
@@ -96,7 +102,7 @@ watch([path, tab, () => params.value.detailCursor, () => settings.value.version,
   loadingPage.value = true
   try {
     const data = await track(`catalog-${view}`,
-      () => catalogRequest(`${endpoint}/${view}`, { cursor, version, days }, request.signal), request.signal)
+      () => catalogRequest(`${endpoint}/${view}`, { cursor, version, days, suite, externalOnly }, request.signal), request.signal)
     if (!request.signal.aborted) page.value = data
   } catch (err) {
     if (!request.signal.aborted) pageError.value = err.data?.error || 'Results unavailable.'

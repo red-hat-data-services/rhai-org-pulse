@@ -1,7 +1,21 @@
 const { CATALOG_SNAPSHOTS_INDEX, RUNS_INDEX, BUGS_INDEX, readAll } = require('./opensearch');
+const externalSuiteValues = require('../lib/external-suites.json');
 
+const externalSuites = Object.keys(externalSuiteValues);
 const RUN_SORT = [{ timestamp: 'desc' }, { execution_id: 'asc' }];
 const FINDING_SORT = [{ timestamp: 'desc' }, { root_cause_id: 'asc' }];
+const failedRun = run => ['FAIL', 'ERROR'].includes(run?.verdict);
+const compareText = (a, b) => a.localeCompare(b, 'en', { numeric: true });
+const numberOrNull = value => Number.isFinite(value) ? value : null;
+const sortValues = {
+  workflow: row => row.title,
+  area: row => row.primary_area || row.areas?.join(', ') || null,
+  tasks: row => row.has_committed_plan ? numberOrNull(row.tasks_total) : null,
+  latest: row => numberOrNull(Date.parse(row.latest?.timestamp)),
+  duration: row => numberOrNull(row.latest?.duration_s),
+  filed: row => row.latest ? row.filed : null,
+  comparison: row => row.comparison
+};
 const RUN_FIELDS = [
   'execution_id', 'invocation_id', 'workflow_id', 'workflow', 'timestamp', 'verdict',
   'duration_s', 'rhoai_version', 'specs_branch', 'specs_commit_sha', 'ci_branch',
@@ -51,14 +65,58 @@ function runQuery(branch, ids, names, scope) {
   const clauses = [branchFilter, either(...identities)];
   if (scope.version) clauses.push(term('rhoai_version', scope.version));
   if (scope.days) clauses.push({ range: { timestamp: { gte: `now-${scope.days}d/d` } } });
-  return filters(...clauses);
+  const query = filters(...clauses);
+  if (scope.suites?.length) {
+    const telemetrySuites = scope.suites.flatMap(suite => Object.hasOwn(externalSuiteValues, suite) ? externalSuiteValues[suite] : [suite]);
+    query.bool.filter.push(terms('telemetry_suite', telemetrySuites));
+  } else {
+    query.bool.must_not = [term('telemetry_suite', 'smoke')];
+  }
+  return query;
+}
+
+function catalogSuite(value) {
+  if (typeof value !== 'string' || !/^[a-z0-9]+(?:[-_][a-z0-9]+)*$/.test(value) || value === 'smoke') return '';
+  return value === 'release-gate' ? 'release_gate' : value;
+}
+
+function workflowSuites(entry) {
+  const suites = (entry.suites || []).map(catalogSuite).filter(Boolean);
+  if (entry.tags?.includes('@aramco')) suites.push('aramco');
+  if (entry.release_gate) suites.push('release_gate');
+  return [...new Set(suites)].sort();
 }
 
 function scopeFrom(query) {
+  const externalOnly = query.externalOnly === 'true';
+  const requested = catalogSuite(query.suite);
+  const suite = !externalOnly || externalSuites.includes(requested) ? requested : '';
   return {
     version: typeof query.version === 'string' ? query.version.slice(0, 100) : '',
-    days: ['7', '30', '90', '365'].includes(query.days) ? query.days : ''
+    days: ['7', '30', '90', '365'].includes(query.days) ? query.days : '',
+    externalOnly,
+    suites: suite ? [suite] : externalOnly ? externalSuites : []
   };
+}
+
+function inSuiteScope(entry, scope) {
+  return !scope.suites.length || entry.suites.some(suite => scope.suites.includes(suite));
+}
+
+function productAreas(entry) {
+  return [entry.primary_area, ...(entry.areas || [])].filter(value => typeof value === 'string' && value);
+}
+
+function sortWorkflows(rows, field, direction) {
+  const sortValue = sortValues[field];
+  const sign = direction === 'desc' ? -1 : 1;
+  rows.sort((a, b) => {
+    const left = sortValue(a), right = sortValue(b);
+    if (left == null && right != null) return 1;
+    if (right == null && left != null) return -1;
+    const order = left == null ? 0 : typeof left === 'number' ? left - right : compareText(left, right);
+    return order * sign || compareText(a.title, b.title) || a.workflow_id.localeCompare(b.workflow_id);
+  });
 }
 
 function page(rows, query) {
@@ -120,7 +178,7 @@ function registerCatalog(router, { requireAuth, safe, search, visibleJiraIssues 
       sort: [{ workflow_id: 'asc' }],
       ...(includeTasks ? {} : { _source: { excludes: ['tasks', 'description'] } })
     });
-    const entries = hits(response);
+    const entries = hits(response).map(entry => ({ ...entry, suites: workflowSuites(entry) }));
     if (!id && entries.length !== head.workflow_count) throw new Error('Incomplete workflow snapshot');
     return entries;
   }
@@ -145,6 +203,20 @@ function registerCatalog(router, { requireAuth, safe, search, visibleJiraIssues 
       sort: FINDING_SORT
     }, isClosed);
     return findings;
+  }
+
+  async function addFiledCounts(rows, isClosed) {
+    const findings = await loadFindings(rows.map(row => row.latest).filter(Boolean), isClosed).catch(() => null);
+    const byInvocation = new Map();
+    for (const finding of findings || []) {
+      if (finding.action !== 'FILED') continue;
+      if (!byInvocation.has(finding.run_id)) byInvocation.set(finding.run_id, []);
+      byInvocation.get(finding.run_id).push(finding);
+    }
+    for (const row of rows) {
+      const filed = row.latest ? linkedFindings(byInvocation.get(row.latest.invocation_id) || [], [row.latest]) : [];
+      row.filed = findings ? new Set(filed.map(finding => finding.bug_key)).size : null;
+    }
   }
 
   async function withWorkflow(req, res, handler) {
@@ -181,9 +253,15 @@ function registerCatalog(router, { requireAuth, safe, search, visibleJiraIssues 
    *       - { in: query, name: version, schema: { type: string } }
    *       - { in: query, name: days, schema: { type: string } }
    *       - { in: query, name: search, schema: { type: string } }
+   *       - { in: query, name: suite, schema: { type: string }, description: Filter definitions and executions by a Catalog suite }
+   *       - { in: query, name: area, schema: { type: string }, description: Match a workflow's primary or additional product area }
+   *       - { in: query, name: externalOnly, schema: { type: boolean }, description: Limit the scope to Aramco and Release Gate }
+   *       - { in: query, name: state, schema: { type: string, enum: [recorded, failed, historyFailed, noRun] }, description: Filter workflows by result in the selected scope }
+   *       - { in: query, name: sort, schema: { type: string, enum: [workflow, area, tasks, latest, duration, filed, comparison] }, description: Column to sort before paging }
+   *       - { in: query, name: direction, schema: { type: string, enum: [asc, desc] } }
    *       - { in: query, name: cursor, schema: { type: string } }
    *     responses:
-   *       200: { description: "Definitions, counts and cursor" }
+   *       200: { description: "Definitions, counts, branch suite and product area options, and cursor" }
    *       404: { description: Branch snapshot unavailable }
    */
   router.get('/catalog/workflows', requireAuth, safe(async (req, res) => {
@@ -191,10 +269,15 @@ function registerCatalog(router, { requireAuth, safe, search, visibleJiraIssues 
     if (!head) return res.status(404).json({ error: 'No catalog snapshot has been published for this branch' });
     const scope = scopeFrom(req.query);
     const entries = await definitions(head);
+    const suites = [...new Set(entries.flatMap(entry => entry.suites))].sort();
+    const areas = [...new Set(entries.flatMap(productAreas))].sort(compareText);
+    const area = typeof req.query.area === 'string' ? req.query.area.trim() : '';
+    const inArea = entry => !area || productAreas(entry).includes(area);
+    const scopedEntries = entries.filter(entry => inSuiteScope(entry, scope));
     const main = req.query.compare === 'true' && !head.is_default_branch ? await readHead('main') : null;
     const complete = () => res.destroyed;
     const [allVersions, mainEntries] = await Promise.all([
-      branchRuns(head.branch, entries, { ...scope, version: '' }, complete).catch(() => null),
+      branchRuns(head.branch, scopedEntries, { ...scope, version: '' }, complete).catch(() => null),
       main ? definitions(main) : []
     ]);
     const versions = [...new Set((allVersions || []).map(run => run.rhoai_version).filter(Boolean))]
@@ -211,7 +294,8 @@ function registerCatalog(router, { requireAuth, safe, search, visibleJiraIssues 
     }
     const mainById = new Map(mainEntries.filter(entry => entry.id_kind === 'stable').map(entry => [entry.workflow_id, entry]));
     const searchText = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase().slice(0, 150) : '';
-    const rows = entries.flatMap(entry => {
+    const rows = scopedEntries.flatMap(entry => {
+      if (!inArea(entry)) return [];
       if (searchText && ![entry.title, entry.summary, entry.workflow_id, ...(entry.tags || [])]
         .some(value => value?.toLowerCase().includes(searchText))) return [];
       const matchingIds = ids.get(entry.workflow_id) || [];
@@ -227,27 +311,34 @@ function registerCatalog(router, { requireAuth, safe, search, visibleJiraIssues 
       const counterpart = mainById.get(entry.workflow_id);
       const comparison = !main ? null : entry.id_kind !== 'stable' ? 'Branch-local definition'
         : !counterpart ? 'Only on this branch' : entry.definition_hash === counterpart.definition_hash ? 'Unchanged' : 'Definition changed';
-      return [{ ...entry, latest, definitionChanged, comparison, durationTrend: main ? durationSummary(runs) : null }];
-    }).sort((a, b) => a.title.localeCompare(b.title, 'en', { numeric: true }) || a.workflow_id.localeCompare(b.workflow_id));
-    const failed = row => ['FAIL', 'ERROR'].includes(row.latest?.verdict);
+      const suites = scope.externalOnly ? entry.suites.filter(suite => externalSuites.includes(suite)) : entry.suites;
+      const lastFailure = runs.find(failedRun) || null;
+      return [{ ...entry, suites, latest, lastFailure, definitionChanged, comparison, durationTrend: main ? durationSummary(runs) : null }];
+    });
+    const failed = row => failedRun(row.latest);
+    const historyFailed = row => Boolean(row.lastFailure);
     const counts = {
       defined: rows.length,
       recorded: allVersions ? rows.filter(row => row.latest).length : null,
       failed: allVersions ? rows.filter(failed).length : null,
+      historyFailed: allVersions ? rows.filter(historyFailed).length : null,
       noRun: allVersions ? rows.filter(row => !row.latest).length : null
     };
-    const comparisons = main ? mainEntries.filter(entry => entry.id_kind === 'stable'
+    const comparisons = main ? mainEntries.filter(entry => entry.id_kind === 'stable' && inSuiteScope(entry, scope) && inArea(entry)
       && !entries.some(other => other.id_kind === 'stable' && other.workflow_id === entry.workflow_id))
       .map(({ workflow_id, title }) => ({ workflow_id, title })) : [];
-    const states = { recorded: row => Boolean(row.latest), failed, noRun: row => !row.latest };
+    const states = { recorded: row => Boolean(row.latest), failed, historyFailed, noRun: row => !row.latest };
     const predicate = allVersions && Object.hasOwn(states, req.query.state) ? states[req.query.state] : null;
-    const result = page(predicate ? rows.filter(predicate) : rows, req.query);
-    const findings = await loadFindings(result.entries.map(row => row.latest).filter(Boolean), complete).catch(() => null);
-    for (const row of result.entries) {
-      const filed = findings && row.latest ? linkedFindings(findings, [row.latest]).filter(finding => finding.action === 'FILED') : [];
-      row.filed = findings ? new Set(filed.map(finding => finding.bug_key)).size : null;
-    }
-    res.json({ ...result, counts, versions, resultsAvailable: allVersions !== null, comparisons, head });
+    const matchingRows = predicate ? rows.filter(predicate) : rows;
+    const requestedSort = req.query.sort;
+    const validSort = typeof requestedSort === 'string' && Object.hasOwn(sortValues, requestedSort);
+    const sort = validSort && (requestedSort !== 'comparison' || main) ? requestedSort : 'workflow';
+    const direction = sort === requestedSort ? req.query.direction : 'asc';
+    if (sort === 'filed') await addFiledCounts(matchingRows, complete);
+    sortWorkflows(matchingRows, sort, direction);
+    const result = page(matchingRows, req.query);
+    if (sort !== 'filed') await addFiledCounts(result.entries, complete);
+    res.json({ ...result, counts, versions, suites, areas, resultsAvailable: allVersions !== null, comparisons, head });
   }));
 
   /**
@@ -275,6 +366,8 @@ function registerCatalog(router, { requireAuth, safe, search, visibleJiraIssues 
    *     parameters:
    *       - { in: path, name: branch, required: true, schema: { type: string } }
    *       - { in: path, name: workflowId, required: true, schema: { type: string } }
+   *       - { in: query, name: suite, schema: { type: string }, description: Filter by execution suite }
+   *       - { in: query, name: externalOnly, schema: { type: boolean }, description: Limit executions to Aramco and Release Gate }
    *     responses:
    *       200: { description: Executions and cursor }
    */
@@ -293,6 +386,8 @@ function registerCatalog(router, { requireAuth, safe, search, visibleJiraIssues 
    *     parameters:
    *       - { in: path, name: branch, required: true, schema: { type: string } }
    *       - { in: path, name: workflowId, required: true, schema: { type: string } }
+   *       - { in: query, name: suite, schema: { type: string }, description: Filter by execution suite }
+   *       - { in: query, name: externalOnly, schema: { type: boolean }, description: Limit executions to Aramco and Release Gate }
    *     responses:
    *       200: { description: "Filed, existing and candidate findings with cursor" }
    */

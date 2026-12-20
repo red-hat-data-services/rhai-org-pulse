@@ -150,6 +150,22 @@ function buildDefinitions(files, branch, project = PROJECT, now = new Date().toI
 
 const headPath = branch => `${INDEX}/_doc/${encodeURIComponent(`head/${branch}`)}`;
 
+async function ensureSnapshotIndex(opensearch) {
+  const path = `${INDEX}/_mapping`;
+  let current = await opensearch('GET', path, undefined, [404]);
+  if (!current) {
+    // Another publisher may create the index after the read. Verify its mapping before writing.
+    await opensearch('PUT', INDEX, mapping, [400]);
+    current = await opensearch('GET', path);
+  }
+  const indexes = Object.values(current);
+  const installed = indexes[0]?.mappings;
+  const compatible = indexes.length === 1 && installed?.dynamic === 'strict'
+    && Object.entries(mapping.mappings.properties).every(([field, expected]) =>
+      Object.entries(expected).every(([key, value]) => installed.properties?.[field]?.[key] === value));
+  if (!compatible) throw new Error(`${INDEX} needs the strict mapping printed by --mapping`);
+}
+
 function writeGuard(head) {
   return head ? `if_seq_no=${head._seq_no}&if_primary_term=${head._primary_term}` : 'op_type=create';
 }
@@ -236,6 +252,7 @@ async function main(env = process.env) {
   const opensearch = searchClient(env.WORKFLOW_CATALOG_URL, env.WORKFLOW_CATALOG_USER, password);
   const identity = await opensearch('GET', '');
   if (identity.cluster_uuid !== env.WORKFLOW_CATALOG_CLUSTER_UUID) throw new Error('OpenSearch cluster identity does not match the dev deployment');
+  await ensureSnapshotIndex(opensearch);
   const branches = [];
   let offset = 1;
   let batch;
@@ -260,4 +277,4 @@ if (require.main === module) {
   main().catch(error => { console.error(error.message); process.exitCode = 1; });
 }
 
-module.exports = { buildDefinitions, gitLabClient, publishBranch };
+module.exports = { buildDefinitions, ensureSnapshotIndex, gitLabClient, publishBranch };
