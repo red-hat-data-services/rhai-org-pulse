@@ -358,7 +358,8 @@ describe('workflow-validation live schema routes', () => {
       return Promise.resolve(jsonResponse({
         hits: { total: { value: 4 }, hits: [] },
         aggregations: {
-          total: { value: 4 }, opened: { doc_count: 1 }, distinct_jira: { value: 2 },
+          total: { value: 4 }, opened: { doc_count: 1, count: { value: 1 } },
+          matched: { doc_count: 3, count: { value: 2 } }, distinct_jira: { value: 2 },
           issues: {
             buckets: [{ key: { jiraKey: key }, doc_count: nextPage ? 1 : 3,
               latest: { hits: { hits: [{ _id: nextPage ? 'second' : 'latest', _source: {
@@ -373,10 +374,14 @@ describe('workflow-validation live schema routes', () => {
     const routes = register()
     const first = makeResponse()
     await routes['/bugs'].at(-1)({ query: { distinct: 'true', size: '1' } }, first)
-    expect(first.body).toMatchObject({ total: 2, kpis: { total: 4, distinctJira: 2 },
+    expect(first.body).toMatchObject({ total: 2, kpis: { total: 4, opened: 1, existing: 2, distinctJira: 2 },
       bugs: [{ id: 'latest', bug_key: 'RHOAIENG-1', occurrenceCount: 3 }] })
     expect(first.body.nextCursor).toBeTruthy()
     expect(requests[0]).toMatchObject({ size: 0, aggs: { issues: { composite: { size: 1 } } } })
+    expect(requests[0].aggs.matched.filter.bool).toEqual({
+      filter: [{ terms: { action: ['EXISTING', 'MATCH'] } }],
+      must_not: [{ term: { opened: true } }]
+    })
     expect(requests[0].aggs.issues.aggs.latest.top_hits.sort).toEqual([
       { timestamp: 'desc' }, { root_cause_id: 'asc' }
     ])

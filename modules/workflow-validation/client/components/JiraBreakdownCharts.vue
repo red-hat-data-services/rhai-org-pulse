@@ -57,8 +57,9 @@ const knownTones = {
 }
 
 function sliceColor(group, label) {
-  const hash = [...label].reduce((value, character) => (value * 31 + character.codePointAt(0)) >>> 0, 0)
   const name = label.toLowerCase()
+  if (group === 'components' && name === 'no component') return colors.value.unknown
+  const hash = [...label].reduce((value, character) => (value * 31 + character.codePointAt(0)) >>> 0, 0)
   const tone = group !== 'components' && Object.hasOwn(knownTones, name) ? knownTones[name] : undefined
   return colors.value[tone || categoryTones[hash % categoryTones.length]]
 }

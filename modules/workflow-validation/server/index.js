@@ -1402,7 +1402,7 @@ module.exports = function registerRoutes(router, context) {
    * @openapi
    * /api/modules/workflow-validation/bugs/open-priority:
    *   get:
-   *     summary: Open Blocker and Critical Jira bugs and optional issue breakdowns for the selected scope
+   *     summary: Open Blocker and Critical Jira bugs and optional status, assignment, and chart totals for the selected scope
    *     tags: [Workflow Validation]
    *     parameters:
    *       - { in: query, name: version, schema: { type: string }, description: Match the version on linked workflow executions. }
@@ -1493,7 +1493,7 @@ module.exports = function registerRoutes(router, context) {
    *       - { in: query, name: cursor, schema: { type: string }, description: Opaque pagination cursor for the selected mode }
    *       - { in: query, name: size, schema: { type: integer, default: 50 } }
    *     responses:
-   *       200: { description: Jira issues or occurrences with KPIs and the linked execution version when available. }
+   *       200: { description: Jira issues or occurrences with filing and existing-match totals and the linked execution version when available. }
    */
   router.get('/bugs', requireAuth, safe(async function (req, res) {
     const size = paginationSize(req.query.size, 50);
@@ -1508,6 +1508,8 @@ module.exports = function registerRoutes(router, context) {
     const isClosed = () => Boolean(res.destroyed);
     const executionQuery = q.fbc ? await jiraExecutionQuery(q, isClosed) : undefined;
     const query = visibleJiraIssues(await jiraIssueQuery(q, executionQuery));
+    const occurred = { value_count: { field: 'root_cause_id' } };
+    const opened = { term: { opened: true } };
     const body = {
       size: distinct ? 0 : size + 1,
       track_total_hits: true,
@@ -1517,8 +1519,12 @@ module.exports = function registerRoutes(router, context) {
         ...(cursor ? { search_after: cursor } : {})
       } : {}),
       aggs: {
-        total: { value_count: { field: 'root_cause_id' } },
-        opened: { filter: { term: { opened: true } } },
+        total: occurred,
+        opened: { filter: opened, aggs: { count: occurred } },
+        matched: { filter: { bool: {
+          filter: [{ terms: { action: ['EXISTING', 'MATCH'] } }],
+          must_not: [opened]
+        } }, aggs: { count: occurred } },
         distinct_jira: { cardinality: { field: 'bug_key', precision_threshold: 40000 } },
         by_category: { terms: { field: 'category', size: 20 } },
         by_action: { terms: { field: 'action', size: 20 } },
@@ -1577,7 +1583,8 @@ module.exports = function registerRoutes(router, context) {
         : (hits.length > size ? encodeCursor(pageHits.at(-1)?.sort) : null),
       kpis: {
         total: a.total?.value || 0,
-        opened: a.opened?.doc_count || 0,
+        opened: a.opened?.count?.value ?? a.opened?.doc_count ?? 0,
+        existing: a.matched?.count?.value ?? a.matched?.doc_count ?? 0,
         distinctJira: a.distinct_jira?.value || 0
       },
       byCategory: bucketList(a.by_category).map((b) => ({ category: b.key, count: b.doc_count })),

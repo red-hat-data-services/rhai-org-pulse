@@ -87,13 +87,16 @@ describe('Open Blocker and Critical bugs', () => {
       pages: [{ isLast: true, issues: [
         jiraIssue('RHAI-1', { assignee: null, status: open, components: [{ name: 'Storage' }, { name: 'Platform' }] }),
         jiraIssue('RHAI-2', { assignee: null, status: closed, components: [{ name: 'Platform' }] }),
-        jiraIssue('RHAI-3', { assignee: null, status: open, issuetype: { name: 'Story' }, components: [] })
+        jiraIssue('RHAI-3', { assignee: null, status: open, issuetype: { name: 'Story' }, components: [] }),
+        jiraIssue('RHAI-4', { labels: ['rca-scope-internal'] })
       ] }]
     })
-    const { breakdown } = await get(['RHAI-1', 'RHAI-2', 'RHAI-1', 'RHAI-3'])
+    const { breakdown } = await get(['RHAI-1', 'RHAI-2', 'RHAI-1', 'RHAI-3', 'RHAI-4'])
     expect(jiraRequest).toHaveBeenCalledTimes(1)
     expect(breakdown).toMatchObject({
       incomplete: false, unassigned: 1,
+      tickets: { total: 4, open: 2, closed: 1, internal: 1, statusUnknown: 0,
+        openBugs: { total: 1, unassigned: 1, assigned: 0, assignmentUnknown: 0 } },
       components: [{ label: 'Platform', count: 2 }, { label: 'No component', count: 1 }, { label: 'Storage', count: 1 }],
       priorities: [{ label: 'Blocker', count: 3 }],
       statuses: [{ label: 'In Progress', count: 2 }, { label: 'Closed', count: 1 }]

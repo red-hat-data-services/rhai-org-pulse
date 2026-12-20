@@ -260,6 +260,10 @@ Important rules:
   in the URL. Distinct pages are ordered by Jira key and use OpenSearch composite
   aggregation cursors. Use the information button above the counts for definitions
   and an example covering new, unique, and existing issue occurrences.
+- **Issue Occurrences** groups findings into new filings, matches to existing
+  issues, and findings with no recorded outcome. **Unique Jira Issues** groups
+  current Jira tickets by open, closed, Internal, and unknown status.
+  The assignment split covers the open Jira bugs within those tickets.
 - Jira filings imported from Jira use `source: jira`. They contribute a filing
   occurrence and show **Run link unavailable** until their test execution is known.
   The open priority bugs panel uses findings with run evidence.

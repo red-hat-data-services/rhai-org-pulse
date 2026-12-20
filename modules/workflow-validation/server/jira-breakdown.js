@@ -31,18 +31,36 @@ function jiraBreakdown(keys, decisions, host) {
   const groups = { components: new Map(), priorities: new Map(), statuses: new Map() };
   const unassigned = [];
   const seen = new Set();
+  const tickets = {
+    open: 0, closed: 0, internal: 0, statusUnknown: 0,
+    openBugs: { total: 0, assigned: 0, assignmentUnknown: 0 }
+  };
   let incomplete = false;
   let hasVerifiedIssues = false;
   for (const recordedKey of keys) {
     const decision = decisions.get(recordedKey);
-    if (!decision) { incomplete = true; continue; }
-    hasVerifiedIssues = true;
-    if (!decision.eligible) continue;
-    const issue = decision.details;
-    if (!issue) { incomplete = true; continue; }
-    const key = decision.jiraKey || recordedKey;
+    const key = decision?.jiraKey || recordedKey;
     if (seen.has(key)) continue;
     seen.add(key);
+    if (!decision) {
+      tickets.statusUnknown++;
+      incomplete = true;
+      continue;
+    }
+    hasVerifiedIssues = true;
+    if (!decision.eligible) {
+      tickets.internal++;
+      continue;
+    }
+    const issue = decision.details;
+    const isOpen = issue?.status === 'new' || issue?.status === 'indeterminate';
+    if (isOpen) tickets.open++;
+    else if (issue?.status === 'done') tickets.closed++;
+    else {
+      tickets.statusUnknown++;
+      incomplete = true;
+    }
+    if (!issue) continue;
     if (!Array.isArray(issue.components) || issue.priority === undefined || !issue.statusName) incomplete = true;
     const labels = {
       components: issue.components?.length === 0 ? ['No component'] : issue.components || [],
@@ -55,10 +73,15 @@ function jiraBreakdown(keys, decisions, host) {
         groups[group].get(label).push(key);
       }
     }
-    if (issue.type?.toLowerCase() === 'bug' && ['new', 'indeterminate'].includes(issue.status)) {
-      if (issue.assignee === undefined) incomplete = true;
+    if (isOpen && issue.type?.toLowerCase() === 'bug') {
+      tickets.openBugs.total++;
       if (issue.assignee === null) unassigned.push(key);
-    } else if (!issue.type || !issue.status) incomplete = true;
+      else if (typeof issue.assignee === 'string' && issue.assignee.trim()) tickets.openBugs.assigned++;
+      else {
+        tickets.openBugs.assignmentUnknown++;
+        incomplete = true;
+      }
+    } else if (!issue.type) incomplete = true;
   }
   return {
     ...Object.fromEntries(Object.entries(groups).map(([group, buckets]) => [group, [...buckets]
@@ -66,6 +89,11 @@ function jiraBreakdown(keys, decisions, host) {
       .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, 'en'))])),
     unassigned: !hasVerifiedIssues && incomplete ? null : unassigned.length,
     unassignedUrl: bugSearchUrl(host, unassigned),
+    tickets: {
+      ...tickets,
+      total: seen.size,
+      openBugs: { ...tickets.openBugs, unassigned: unassigned.length }
+    },
     incomplete
   };
 }

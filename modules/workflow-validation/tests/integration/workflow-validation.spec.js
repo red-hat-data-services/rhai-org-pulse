@@ -2290,13 +2290,16 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await page.route('**/api/modules/workflow-validation/bugs?**', route => route.fulfill({ json: {
       bugs: [{ id: 'finding', bug_key: 'RHAI-101', category: 'PRODUCT_BUG', action: 'EXISTING',
         fbcFragment: { digest, reference, status: 'verified' } }],
-      total: 1, kpis: { total: 1, opened: 0, distinctJira: 1 }, byAction: [{ action: 'EXISTING', count: 1 }]
+      total: 1, kpis: { total: 373, opened: 238, existing: 135, distinctJira: 256 }, byAction: [{ action: 'EXISTING', count: 135 }]
     } }))
     await page.route('**/api/modules/workflow-validation/bugs/open-priority?**', route => route.fulfill({ json: {
       total: 0, blocker: 0, critical: 0, issues: [], breakdown: {
-        components: [bucket('Storage'), bucket('Platform'), ...Array.from({ length: 8 }, (_, i) => bucket(`Component ${i + 1}`))],
+        components: ['Storage', 'Platform', 'AI Core Dashboard', 'No component',
+          ...Array.from({ length: 6 }, (_, i) => `Component ${i + 1}`)].map(bucket),
         priorities: [bucket('Major')],
-        statuses: [bucket('In Progress')], unassigned: 1, unassignedUrl: jiraUrl, incomplete: false
+        statuses: [bucket('In Progress')], unassigned: 116, unassignedUrl: jiraUrl, incomplete: false,
+        tickets: { total: 256, open: 171, closed: 82, internal: 3, statusUnknown: 0,
+          openBugs: { total: 135, unassigned: 116, assigned: 19, assignmentUnknown: 0 } }
       }
     } }))
     await page.goto('/#/workflow-validation/activity')
@@ -2311,14 +2314,27 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(page.getByRole('link', { name: 'Storage', exact: true })).toHaveAttribute('href', jiraUrl)
     await expect(page.getByRole('link', { name: 'Platform', exact: true })).toHaveAttribute('href', jiraUrl)
     const chart = page.getByRole('region', { name: 'By Jira component' })
+    const swatch = label => chart.getByRole('listitem').filter({ has: page.getByRole('link', { name: label, exact: true }) })
+      .locator('span[aria-hidden="true"]')
+    await expect.poll(async () => {
+      const background = node => getComputedStyle(node).backgroundColor
+      return await swatch('AI Core Dashboard').evaluate(background) !== await swatch('No component').evaluate(background)
+    }).toBe(true)
     await expect(chart.getByRole('link')).toHaveCount(8)
     await chart.getByRole('button', { name: 'Show all 10 components' }).click()
     await expect(chart.getByRole('link')).toHaveCount(10)
-    await expect(chart.getByRole('link', { name: 'Component 8', exact: true })).toHaveAttribute('href', jiraUrl)
+    await expect(chart.getByRole('link', { name: 'Component 6', exact: true })).toHaveAttribute('href', jiraUrl)
     await chart.getByRole('button', { name: 'Show fewer components' }).click()
     await expect(chart.getByRole('link')).toHaveCount(8)
     await expect(page.getByRole('link', { name: 'View unassigned bugs in Jira' })).toHaveAttribute('href', jiraUrl)
-    await expect(page.getByRole('group', { name: 'Jira issue counts' }).getByText('Unique Jira Issues', { exact: true })).toBeVisible()
+    const occurrenceCard = page.getByRole('region', { name: 'Issue Occurrences' })
+    await expect(occurrenceCard.getByText('373', { exact: true })).toBeVisible()
+    await expect(occurrenceCard.getByText('238', { exact: true })).toBeVisible()
+    await expect(occurrenceCard.getByText('135', { exact: true })).toBeVisible()
+    const ticketCard = page.getByRole('region', { name: 'Unique Jira Issues' })
+    for (const value of ['256', '171', '82', '3', '135', '116 unassigned', '19 assigned']) {
+      await expect(ticketCard.getByText(value, { exact: true })).toBeVisible()
+    }
     await page.getByRole('button', { name: 'How Jira counts are calculated' }).click()
     await expect(page.getByText(/4 occurrences, 1 new issue, 2 unique issues/)).toBeVisible()
     await page.getByRole('button', { name: 'fed321' }).click()
