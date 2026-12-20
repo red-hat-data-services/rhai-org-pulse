@@ -1,5 +1,6 @@
 <script setup>
 import { computed, inject, onBeforeUnmount, ref, watch } from 'vue'
+import testSuiteDiagramAsset from '../assets/test-suite-structure-dark.png'
 import StatusBadge from '../components/StatusBadge.vue'
 import WorkflowLoadingResults from '../components/WorkflowLoadingResults.vue'
 import externalSuiteValues from '../../lib/external-suites.json'
@@ -7,7 +8,8 @@ import { useTrackedWorkflowLoad } from '../composables/useWorkflowLoadProgress'
 import { formatDate, formatDuration, formatSuiteName, recordedTestOutcome } from '../composables/useWorkflowValidation'
 import { catalogControl, catalogFilters, catalogHref, catalogLink, catalogRequest } from '../composables/useWorkflowCatalog'
 
-const testSuiteStructure = `${import.meta.env.BASE_URL}workflow-validation/test-suite-structure-dark.png`
+// A Vite timestamp routes module assets to the frontend in development.
+const testSuiteStructure = import.meta.env.DEV ? `${testSuiteDiagramAsset}?t=0` : testSuiteDiagramAsset
 const nav = inject('moduleNav')
 const track = useTrackedWorkflowLoad()
 const params = computed(() => catalogFilters(nav.params.value))

@@ -390,3 +390,18 @@ and `WORKFLOW_CATALOG_CLUSTER_UUID` variables through the runtime's secret and
 environment settings.
 
 A branch head points to one complete commit. Publication switches that pointer only after all definitions have been written and verified. Branch-specific execution history uses the recorded specs branch or a verified job URL from the customer-workflows GitLab repository. Runs with no verified branch stay available through Runs. A results query failure displays “Results unavailable.” Workflows with an empty history display “No recorded run.”
+
+#### Snapshot data
+
+The `workflow-catalog-snapshots` index stores two document types. A
+`branch-head` record stores the published specs commit, workflow count, sync
+time, and sync status. A `workflow` record stores the definition for one
+branch and commit, its stable or derived workflow ID, and display fields from
+committed task plans. The reader uses the branch head to select definitions
+from a complete snapshot.
+
+Executions match by recorded specs branch and stable workflow ID when both are
+available. For older records, a verified GitLab job URL from the
+customer-workflows repository identifies the specs branch. A branch-local
+workflow name matches executions without a stable ID. Jira findings match by
+invocation ID and workflow name.

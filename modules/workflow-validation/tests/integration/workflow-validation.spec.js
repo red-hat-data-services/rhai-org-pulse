@@ -2659,7 +2659,6 @@ test('catalog loads results below the filters and preserves the branch and verdi
     await expect(diagram).toBeHidden()
     await diagramToggle.click()
     await expect(diagram).toBeVisible()
-    await expect(diagram).toHaveAttribute('src', '/workflow-validation/test-suite-structure-dark.png')
     await expect.poll(() => diagram.evaluate(image => image.naturalWidth)).toBe(2720)
     const layout = await diagram.evaluate(image => {
       const panel = image.closest('details')
