@@ -2294,7 +2294,8 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     } }))
     await page.route('**/api/modules/workflow-validation/bugs/open-priority?**', route => route.fulfill({ json: {
       total: 0, blocker: 0, critical: 0, issues: [], breakdown: {
-        components: [bucket('Storage'), bucket('Platform')], priorities: [bucket('Major')],
+        components: [bucket('Storage'), bucket('Platform'), ...Array.from({ length: 8 }, (_, i) => bucket(`Component ${i + 1}`))],
+        priorities: [bucket('Major')],
         statuses: [bucket('In Progress')], unassigned: 1, unassignedUrl: jiraUrl, incomplete: false
       }
     } }))
@@ -2309,6 +2310,13 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await scoped
     await expect(page.getByRole('link', { name: 'Storage', exact: true })).toHaveAttribute('href', jiraUrl)
     await expect(page.getByRole('link', { name: 'Platform', exact: true })).toHaveAttribute('href', jiraUrl)
+    const chart = page.getByRole('region', { name: 'By Jira component' })
+    await expect(chart.getByRole('link')).toHaveCount(8)
+    await chart.getByRole('button', { name: 'Show all 10 components' }).click()
+    await expect(chart.getByRole('link')).toHaveCount(10)
+    await expect(chart.getByRole('link', { name: 'Component 8', exact: true })).toHaveAttribute('href', jiraUrl)
+    await chart.getByRole('button', { name: 'Show fewer components' }).click()
+    await expect(chart.getByRole('link')).toHaveCount(8)
     await expect(page.getByRole('link', { name: 'View unassigned bugs in Jira' })).toHaveAttribute('href', jiraUrl)
     await expect(page.getByRole('group', { name: 'Jira issue counts' }).getByText('Unique Jira Issues', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'How Jira counts are calculated' }).click()

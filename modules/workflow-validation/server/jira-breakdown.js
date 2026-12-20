@@ -30,15 +30,19 @@ async function readJiraKeys(search, query, isClosed) {
 function jiraBreakdown(keys, decisions, host) {
   const groups = { components: new Map(), priorities: new Map(), statuses: new Map() };
   const unassigned = [];
+  const seen = new Set();
   let incomplete = false;
   let hasVerifiedIssues = false;
-  for (const key of keys) {
-    const decision = decisions.get(key);
+  for (const recordedKey of keys) {
+    const decision = decisions.get(recordedKey);
     if (!decision) { incomplete = true; continue; }
     hasVerifiedIssues = true;
     if (!decision.eligible) continue;
     const issue = decision.details;
     if (!issue) { incomplete = true; continue; }
+    const key = decision.jiraKey || recordedKey;
+    if (seen.has(key)) continue;
+    seen.add(key);
     if (!Array.isArray(issue.components) || issue.priority === undefined || !issue.statusName) incomplete = true;
     const labels = {
       components: issue.components?.length === 0 ? ['No component'] : issue.components || [],

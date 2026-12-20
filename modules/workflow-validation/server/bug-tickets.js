@@ -7,9 +7,11 @@ const COMPONENT_FILTER = `(component IS EMPTY OR component NOT IN ("${VALIDATION
 const CACHE_MS = 60_000;
 const MAX_CACHE_KEYS = 2000;
 const JIRA_BATCH_SIZE = 100;
+const JIRA_DETAIL_CONCURRENCY = 5;
 const LOOKUP_TIMEOUT_MS = 10_000;
 const ISSUE_FIELDS = ['labels', 'components'];
 const PRIORITY_FIELDS = [...ISSUE_FIELDS, 'issuetype', 'status', 'priority', 'assignee', 'created'];
+const JIRA_ISSUE_KEY = /^[A-Z][A-Z0-9_]*-\d+$/;
 
 const identity = (row) => JSON.stringify([row.suite, row.invocationId]);
 
@@ -37,6 +39,29 @@ async function withinDeadline(task) {
   } finally { clearTimeout(timer); }
 }
 
+function issueDecision(issue, includeDetails) {
+  const { key, fields } = issue || {};
+  if (!JIRA_ISSUE_KEY.test(key) || !Array.isArray(fields?.labels)
+    || !fields.labels.every(label => typeof label === 'string')) return null;
+  const eligible = !fields.labels.includes(INTERNAL_LABEL);
+  const components = Array.isArray(fields.components) && fields.components.every(c => typeof c?.name === 'string')
+    ? fields.components.map(c => c.name) : undefined;
+  return {
+    jiraKey: key,
+    eligible,
+    eligibleForSummary: components && !components.includes(VALIDATION_COMPONENT),
+    details: includeDetails && eligible ? {
+      type: fields.issuetype?.name,
+      status: fields.status?.statusCategory?.key,
+      statusName: fields.status?.name,
+      components,
+      priority: fields.priority === null ? null : fields.priority?.name,
+      assignee: fields.assignee === null ? null : fields.assignee?.displayName,
+      created: fields.created
+    } : undefined
+  };
+}
+
 /** Cache verified Jira metadata, isolated to the configured Jira client. */
 function createBugTickets({ getJiraClient }) {
   const cache = new Map();
@@ -56,6 +81,15 @@ function createBugTickets({ getJiraClient }) {
       else pending.push(key);
     }
     const current = ++generation;
+    function remember(key, decision) {
+      if (!decision || lookup.stopped) return;
+      decisions.set(key, decision);
+      if ((cache.get(key)?.generation || 0) <= current && cachedClient === client) {
+        cache.delete(key);
+        cache.set(key, { ...decision, generation: current, expiresAt: Date.now() + CACHE_MS });
+        if (cache.size > MAX_CACHE_KEYS) cache.delete(cache.keys().next().value);
+      }
+    }
     for (let offset = 0; offset < pending.length; offset += JIRA_BATCH_SIZE) {
       if (lookup.stopped) return;
       const batch = pending.slice(offset, offset + JIRA_BATCH_SIZE);
@@ -75,39 +109,28 @@ function createBugTickets({ getJiraClient }) {
         if (lookup.stopped) return;
         if (!Array.isArray(page.issues)) throw new Error('Invalid Jira response');
         for (const issue of page.issues) {
-          const key = issue.key;
-          const labels = issue.fields?.labels;
-          if (wanted.has(key) && Array.isArray(labels) && labels.every(label => typeof label === 'string')) {
-            const eligible = !labels.includes(INTERNAL_LABEL);
-            const details = includeDetails && eligible ? {
-              type: issue.fields.issuetype?.name,
-              status: issue.fields.status?.statusCategory?.key,
-              statusName: issue.fields.status?.name,
-              components: Array.isArray(issue.fields.components)
-                && issue.fields.components.every(component => typeof component?.name === 'string')
-                ? issue.fields.components.map(component => component.name) : undefined,
-              priority: issue.fields.priority === null ? null : issue.fields.priority?.name,
-              assignee: issue.fields.assignee === null ? null : issue.fields.assignee?.displayName,
-              created: issue.fields.created
-            } : undefined;
-            const components = issue.fields.components;
-            const eligibleForSummary = Array.isArray(components) && components.every(component => typeof component?.name === 'string')
-              ? !components.some(component => component.name === VALIDATION_COMPONENT) : undefined;
-            verified.set(key, { eligible, eligibleForSummary, details });
-          }
+          if (!wanted.has(issue?.key)) continue;
+          const decision = issueDecision(issue, includeDetails);
+          if (decision) verified.set(issue.key, decision);
         }
         token = page.isLast === true ? null : page.nextPageToken;
         if (token ? typeof token !== 'string' || seenTokens.has(token) : page.isLast === false) throw new Error('Incomplete Jira pagination');
         if (token) seenTokens.add(token);
       } while (token);
-      for (const [key, decision] of verified) {
-        decisions.set(key, decision);
-        if ((cache.get(key)?.generation || 0) <= current && cachedClient === client) {
-          cache.delete(key);
-          cache.set(key, { ...decision, generation: current, expiresAt: Date.now() + CACHE_MS });
-        }
-      }
-      while (cache.size > MAX_CACHE_KEYS) cache.delete(cache.keys().next().value);
+      for (const [key, decision] of verified) remember(key, decision);
+    }
+    if (!includeDetails) return;
+    // Jira search can omit a recorded key even when the issue is readable by key.
+    // The issue endpoint also resolves keys that changed when an issue moved.
+    const missing = pending.filter(key => !decisions.has(key) && JIRA_ISSUE_KEY.test(key));
+    const query = new URLSearchParams({ fields: PRIORITY_FIELDS.join(',') });
+    for (let offset = 0; offset < missing.length && !lookup.stopped; offset += JIRA_DETAIL_CONCURRENCY) {
+      await Promise.all(missing.slice(offset, offset + JIRA_DETAIL_CONCURRENCY).map(async key => {
+        try {
+          const issue = await client.jiraRequest(`/rest/api/3/issue/${encodeURIComponent(key)}?${query}`);
+          remember(key, issueDecision(issue, true));
+        } catch { /* An unreadable issue still makes the result partial. */ }
+      }));
     }
   }
 

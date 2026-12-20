@@ -102,6 +102,33 @@ describe('Open Blocker and Critical bugs', () => {
     expect(new URL(breakdown.unassignedUrl).searchParams.get('jql')).toContain('key IN (RHAI-1)')
   })
 
+  it('recovers issues omitted by Jira search and counts a moved issue once by its current key', async () => {
+    const fields = {
+      assignee: null, status: { name: 'Open', statusCategory: { key: 'new' } },
+      components: [{ name: 'Storage' }]
+    }
+    const { get, jiraRequest } = setup({
+      findings: [finding('RHAI-301', 'run-a', 'workflow-a'), finding('RHAI-900', 'run-b', 'workflow-b')],
+      pages: [{ issues: [jiraIssue('RHAI-900', fields)], isLast: true }]
+    })
+    jiraRequest.mockImplementation(async path => {
+      if (path.startsWith('/rest/api/3/issue/RHAI-301?')) return jiraIssue('RHAI-900', fields)
+      if (path.startsWith('/rest/api/3/issue/RHAI-302?')) return jiraIssue('RHAI-302', fields)
+      throw new Error('Unexpected Jira request')
+    })
+    const result = await get(['RHAI-301', 'RHAI-302', 'RHAI-900'])
+    expect(jiraRequest).toHaveBeenCalledTimes(3)
+    expect(result).toMatchObject({
+      incomplete: false,
+      issues: [{ key: 'RHAI-900', workflows: ['Deploy a model', 'Upgrade a model'] }],
+      breakdown: { incomplete: false, unassigned: 2, components: [{ label: 'Storage', count: 2 }] }
+    })
+    const link = new URL(result.breakdown.components[0].url).searchParams.get('jql')
+    expect(link).toContain('RHAI-900')
+    expect(link).toContain('RHAI-302')
+    expect(link).not.toContain('RHAI-301')
+  })
+
   it('stops before verifying Jira when OpenSearch returns an incomplete result', async () => {
     const { get, jiraRequest } = setup({ failedSearch: true })
     await expect(get()).rejects.toThrow('Incomplete search')

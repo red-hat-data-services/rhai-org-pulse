@@ -3,16 +3,17 @@
     <p v-if="breakdown.incomplete" class="mb-3 text-sm text-amber-800 dark:text-amber-300">
       Some Jira details are unavailable. The charts show verified results.
     </p>
-    <div class="mb-6 grid gap-4 lg:grid-cols-3">
-      <section v-for="chart in charts" :key="chart.label"
+    <div class="mb-6 grid items-start gap-4 lg:grid-cols-3">
+      <section v-for="chart in charts" :key="chart.group" :aria-labelledby="`${legendId}-${chart.group}-heading`"
         class="min-w-0 rounded-xl border border-gray-100 bg-white p-4 shadow-sm dark:border-gray-700/60 dark:bg-gray-800">
-        <h3 class="font-semibold text-gray-900 dark:text-gray-100">{{ chart.label }}</h3>
+        <h3 :id="`${legendId}-${chart.group}-heading`" class="font-semibold text-gray-900 dark:text-gray-100">{{ chart.label }}</h3>
         <template v-if="chart.slices.length">
           <div class="relative mx-auto h-36 max-w-64">
             <Pie :data="chart.data" :options="chart.options" aria-hidden="true" />
           </div>
-          <ul class="mt-3 max-h-44 overflow-y-auto text-sm">
-            <li v-for="(slice, index) in chart.slices" :key="slice.label" class="flex items-center justify-between gap-3 py-1">
+          <ul :id="`${legendId}-${chart.group}`" class="mt-3 text-sm">
+            <li v-for="(slice, index) in (expanded[chart.group] ? chart.slices : chart.slices.slice(0, legendLimit))"
+              :key="slice.label" class="flex items-center justify-between gap-3 py-1">
               <span class="flex min-w-0 items-center gap-2">
                 <span class="size-2 shrink-0 rounded-full" :style="{ backgroundColor: chart.data.datasets[0].backgroundColor[index] }" aria-hidden="true" />
                 <a v-if="slice.url" :href="slice.url" target="_blank" rel="noopener noreferrer"
@@ -22,6 +23,12 @@
               <span class="tabular-nums">{{ slice.count }}</span>
             </li>
           </ul>
+          <button v-if="chart.slices.length > legendLimit" type="button"
+            :aria-expanded="Boolean(expanded[chart.group])" :aria-controls="`${legendId}-${chart.group}`"
+            class="mt-2 rounded text-sm font-medium text-primary-700 underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 dark:text-primary-300"
+            @click="expanded[chart.group] = !expanded[chart.group]">
+            {{ expanded[chart.group] ? `Show fewer ${chart.group}` : `Show all ${chart.slices.length} ${chart.group}` }}
+          </button>
         </template>
         <p v-else class="mt-3 text-sm text-gray-500 dark:text-gray-400">No matching Jira details.</p>
       </section>
@@ -30,7 +37,7 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, reactive, useId } from 'vue'
 import { ArcElement, Chart as ChartJS, Tooltip } from 'chart.js'
 import { Pie } from 'vue-chartjs'
 import { useWorkflowColors } from '../composables/useWorkflowColors'
@@ -39,6 +46,9 @@ import { safeExternalUrl } from '../utils/external-url'
 ChartJS.register(ArcElement, Tooltip)
 const props = defineProps({ breakdown: { type: Object, default: null } })
 const colors = useWorkflowColors()
+const legendId = useId()
+const legendLimit = 8
+const expanded = reactive({})
 const categoryTones = ['new', 'existing', 'skip', 'purple', 'info', 'error', 'indigo', 'pass', 'fail']
 const knownTones = {
   blocker: 'error', critical: 'fail', major: 'skip', normal: 'new', minor: 'existing', trivial: 'unknown',
@@ -58,7 +68,7 @@ const charts = computed(() => Object.entries({
 }).map(([group, label]) => {
   const slices = (props.breakdown?.[group] || []).map(slice => ({ ...slice, url: safeExternalUrl(slice.url) }))
   return {
-    label, slices,
+    group, label, slices,
     data: {
       labels: slices.map(slice => slice.label),
       datasets: [{

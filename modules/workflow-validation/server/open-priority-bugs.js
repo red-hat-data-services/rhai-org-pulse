@@ -75,9 +75,9 @@ async function readOpenPriorityBugs(search, { findingQuery, executionQuery, look
 
   const breakdownKeys = issueKeys && [...new Set(issueKeys.map(jiraKey).filter(Boolean))].sort();
   const { decisions, host } = await lookup([...new Set([...workflowsByKey.keys(), ...(breakdownKeys || [])])], refresh);
-  const issues = [];
-  for (const [key, workflows] of workflowsByKey) {
-    const decision = decisions.get(key);
+  const issuesByKey = new Map();
+  for (const [recordedKey, workflows] of workflowsByKey) {
+    const decision = decisions.get(recordedKey);
     if (!decision) { incomplete = true; continue; }
     if (!decision.eligible) continue;
     const issue = decision.details;
@@ -90,11 +90,18 @@ async function readOpenPriorityBugs(search, { findingQuery, executionQuery, look
       continue;
     }
     if (!OPEN_STATUSES.has(issue.status)) { incomplete = true; continue; }
+    const key = decision.jiraKey || recordedKey;
+    const previous = issuesByKey.get(key);
+    if (previous) {
+      previous.workflows = [...new Set([...previous.workflows, ...workflows])].sort((a, b) => a.localeCompare(b, 'en'));
+      continue;
+    }
     const created = Date.parse(text(issue.created));
-    issues.push({ key, priority, workflows: [...workflows].sort((a, b) => a.localeCompare(b, 'en')),
+    issuesByKey.set(key, { key, priority, workflows: [...workflows].sort((a, b) => a.localeCompare(b, 'en')),
       assignee: issue.assignee === null ? 'Unassigned' : text(issue.assignee) || 'Unavailable',
       createdAt: Number.isFinite(created) ? new Date(created).toISOString() : null, url: issueUrl(host, key) });
   }
+  const issues = [...issuesByKey.values()];
   const oldestFirst = issue => issue.createdAt ? Date.parse(issue.createdAt) : Infinity;
   issues.sort((a, b) => a.priority.localeCompare(b.priority, 'en') || oldestFirst(a) - oldestFirst(b) || a.key.localeCompare(b.key, 'en'));
   const unavailable = incomplete && !issues.length;
