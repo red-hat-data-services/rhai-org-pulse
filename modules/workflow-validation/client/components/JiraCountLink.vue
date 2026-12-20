@@ -1,7 +1,7 @@
 <template>
   <a v-if="href && value != null" :href="href" target="_blank" rel="noopener noreferrer"
     :aria-label="`View ${label} in Jira (${formatted})`"
-    class="rounded underline decoration-gray-400 underline-offset-4 hover:text-primary-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 dark:decoration-gray-500 dark:hover:text-primary-300">{{ text }}</a>
+    class="rounded text-blue-700 underline underline-offset-4 hover:text-blue-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 dark:text-blue-400 dark:hover:text-blue-300">{{ text }}</a>
   <span v-else>{{ text }}</span>
 </template>
 

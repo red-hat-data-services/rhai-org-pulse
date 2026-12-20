@@ -2318,16 +2318,27 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     const versions = page.getByRole('combobox', { name: 'RHOAI Version' })
     await expect(versions.locator('option')).toHaveText(['All versions', '3.7.0-ea.1', '3.6.0', '3.6.0-ea.2', '3.6.0-ea.1', '3.4'])
     const occurrenceCard = page.getByRole('region', { name: 'Issue Occurrences' })
-    await expect(occurrenceCard.getByRole('link', { name: 'View newly filed issues in Jira (238)' }))
-      .toHaveAttribute('href', groupUrl(2, false))
+    const newIssuesLink = occurrenceCard.getByRole('link', { name: 'View newly filed issues in Jira (238)' })
+    await expect(newIssuesLink).toHaveAttribute('href', groupUrl(2, false))
     const fragment = page.getByRole('combobox', { name: 'FBC fragment' })
     await expect(fragment.locator('option').last()).toHaveAttribute('value', reference)
     const scoped = page.waitForRequest(request =>
       new URL(request.url()).pathname.endsWith('/bugs') && new URL(request.url()).searchParams.get('fbc') === reference)
     await fragment.selectOption(reference)
     await scoped
-    await expect(page.getByRole('link', { name: 'Storage', exact: true })).toHaveAttribute('href', jiraUrl)
+    const storageLink = page.getByRole('link', { name: 'Storage', exact: true })
+    await expect(storageLink).toHaveAttribute('href', jiraUrl)
     await expect(page.getByRole('link', { name: 'Platform', exact: true })).toHaveAttribute('href', jiraUrl)
+    const activityLink = page.getByRole('link', { name: 'View issues in this activity view in Jira (1)' })
+    const catalogLink = page.getByRole('link', { name: 'Workflow Catalog', exact: true })
+    for (const colorScheme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme })
+      await expect(page.locator('html.dark')).toHaveCount(colorScheme === 'dark' ? 1 : 0)
+      const color = await catalogLink.evaluate(link => getComputedStyle(link).color)
+      for (const link of [newIssuesLink, storageLink, activityLink]) {
+        await expect(link).toHaveCSS('color', color)
+      }
+    }
     const chart = page.getByRole('region', { name: 'By Jira component' })
     const swatch = label => chart.getByRole('listitem').filter({ has: page.getByRole('link', { name: label, exact: true }) })
       .locator('span[aria-hidden="true"]')

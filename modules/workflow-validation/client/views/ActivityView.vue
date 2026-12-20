@@ -28,10 +28,11 @@
           <div class="px-6 py-4 border-b border-gray-100 dark:border-gray-700/60 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ distinct ? 'Jira Issues' : 'Jira Issue Occurrences' }}</h3>
-              <JiraCountLink v-if="!loading" :value="total"
-                :url="distinct ? breakdown?.ticketLinks?.total : breakdown?.occurrenceLinks?.total"
-                label="issues in this activity view" :suffix="distinct ? 'issues' : 'occurrences'"
-                class="text-xs text-gray-500 dark:text-gray-400" />
+              <span v-if="!loading" class="text-xs text-gray-500 dark:text-gray-400">
+                <JiraCountLink :value="total"
+                  :url="distinct ? breakdown?.ticketLinks?.total : breakdown?.occurrenceLinks?.total"
+                  label="issues in this activity view" :suffix="distinct ? 'issues' : 'occurrences'" />
+              </span>
             </div>
             <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300 cursor-pointer">
               <input v-model="distinct" type="checkbox" class="accent-blue-600" @change="reload">

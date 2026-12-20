@@ -18,7 +18,7 @@
                 :target="slice.url ? '_blank' : undefined" :rel="slice.url ? 'noopener noreferrer' : undefined"
                 :aria-label="slice.url ? slice.label : undefined" :aria-description="slice.url ? `${slice.count} Jira issues` : undefined"
                 class="flex items-center justify-between gap-3 rounded py-1"
-                :class="{ 'text-primary-700 underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 dark:text-primary-300': slice.url }">
+                :class="{ 'text-blue-700 underline hover:text-blue-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 dark:text-blue-400 dark:hover:text-blue-300': slice.url }">
                 <span class="flex min-w-0 items-center gap-2">
                   <span class="size-2 shrink-0 rounded-full" :style="{ backgroundColor: chart.data.datasets[0].backgroundColor[index] }" aria-hidden="true" />
                   <span class="break-words">{{ slice.label }}</span>
