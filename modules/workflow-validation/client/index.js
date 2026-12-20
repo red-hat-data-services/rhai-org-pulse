@@ -18,11 +18,13 @@ function trackedView(label, load) {
 
 export const routes = {
   'recent-runs': trackedView(null, () => import('./views/RecentRunsView.vue')),
-  'overview': trackedView('Loading run overview…', () => import('./views/OverviewView.vue')),
+  'catalog': trackedView(null, () => import('./views/WorkflowCatalogView.vue')),
+  'catalog-detail': trackedView(null, () => import('./views/WorkflowCatalogDetail.vue')),
+  'overview': trackedView(null, () => import('./views/OverviewView.vue')),
   'runs': trackedView('Loading test runs…', () => import('./views/RunsView.vue')),
-  'run-detail': trackedView('Loading test details…', () => import('./views/RunDetailView.vue')),
+  'run-detail': trackedView(null, () => import('./views/RunDetailView.vue')),
   'compare': trackedView(null, () => import('./views/CompareView.vue')),
   'workflows': trackedView(null, () => import('./views/WorkflowsView.vue')),
-  'workflow-history': trackedView('Loading workflow history…', () => import('./views/WorkflowHistoryView.vue')),
+  'workflow-history': trackedView(null, () => import('./views/WorkflowHistoryView.vue')),
   'activity': trackedView(null, () => import('./views/ActivityView.vue'))
 }

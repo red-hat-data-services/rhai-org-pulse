@@ -9,16 +9,39 @@
   "client": {
     "entry": "./client/index.js",
     "navItems": [
-      { "id": "recent-runs", "label": "Runs", "icon": "LayoutDashboard", "default": true },
-      { "id": "workflows", "label": "Trends", "icon": "Kanban" },
-      { "id": "compare", "label": "Compare", "icon": "git-branch" },
-      { "id": "activity", "label": "Jira", "icon": "activity" }
+      {
+        "id": "recent-runs",
+        "label": "Runs",
+        "icon": "LayoutDashboard",
+        "default": true
+      },
+      {
+        "id": "catalog",
+        "label": "Workflow Catalog",
+        "icon": "BookOpen"
+      },
+      {
+        "id": "workflows",
+        "label": "Trends",
+        "icon": "Kanban"
+      },
+      {
+        "id": "compare",
+        "label": "Compare",
+        "icon": "git-branch"
+      },
+      {
+        "id": "activity",
+        "label": "Jira",
+        "icon": "activity"
+      }
     ],
     "hiddenRoutes": {
       "runs": "compare",
       "overview": "recent-runs",
       "run-detail": "recent-runs",
-      "workflow-history": "workflows"
+      "workflow-history": "workflows",
+      "catalog-detail": "catalog"
     },
     "settingsComponent": "./client/components/WorkflowValidationSettings.vue"
   },
@@ -26,7 +49,9 @@
     "entry": "./server/index.js"
   },
   "secrets": {
-    "platform": ["jira"],
+    "platform": [
+      "jira"
+    ],
     "module": [
       {
         "key": "WORKFLOW_VALIDATION_OPENSEARCH_USERNAME",

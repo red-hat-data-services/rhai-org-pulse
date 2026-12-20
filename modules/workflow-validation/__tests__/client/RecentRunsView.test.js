@@ -25,15 +25,17 @@ describe('Recent Runs', () => {
   beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); apiRequest.mockReset().mockResolvedValue(page()); resetFilters() })
   afterEach(() => { wrapper?.unmount(); vi.useRealTimers() })
 
-  it('starts with Aramco and Release Gate, independent of shared filters', async () => {
+  it('starts with internal suites hidden, independent of shared filters', async () => {
     Object.assign(filters, { version: 'older', testSuite: 'another-suite', invocationId: 'another-run', dateFrom: '2000-01-01' })
     wrapper = mount(RecentRunsView)
     await flushPromises()
-    expect(request(0).getAll('suites')).toEqual(['aramco', 'release_gate'])
+    expect(wrapper.get('details summary').text()).toBe('More filters')
+    expect(wrapper.get('details input[type="checkbox"]').element.checked).toBe(false)
+    expect(request(0).getAll('suites')).toEqual(['aramco', 'release_gate', 'release-gate'])
     expect(Object.fromEntries(request(0))).toMatchObject({ pageSize: '20', includeBugs: 'false', includeBugTickets: 'true', includeSummary: 'true', sortField: 'timestamp', sortDir: 'desc' })
     expect(wrapper.findAll('tbody tr')).toHaveLength(3)
-    expect(wrapper.findAll('thead th').map(cell => cell.attributes('aria-label'))).toEqual(['Test suite', 'Version', 'RHOAI build (UTC)', 'Executed at (UTC)', 'Issues found', 'Workflows', 'Tasks', 'Passed', 'Failed', 'Skipped', 'Bugs'])
-    expect(wrapper.findAll('th button')).toHaveLength(4)
+    expect(wrapper.findAll('thead th').map(cell => cell.attributes('aria-label'))).toEqual(['Test suite', 'Version', 'FBC fragment', 'Executed at (UTC)', 'Issues found', 'Workflows', 'Tasks', 'Passed', 'Failed', 'Skipped', 'Bugs'])
+    expect(wrapper.findAll('th button')).toHaveLength(3)
     expect(wrapper.findAll('th select')).toHaveLength(0)
     expect(wrapper.get('button[aria-label="Sort execution time"]').text()).toContain('↓')
     expect(wrapper.get('nav[aria-label="Recent run pages"]').text()).toContain('Showing 1–3 of 3 runs')
@@ -41,8 +43,8 @@ describe('Recent Runs', () => {
     expect(button('Next').element.disabled).toBe(true)
     expect(wrapper.text()).not.toContain('All versions · All suites · All run IDs · All time')
     expect(wrapper.text()).toContain('Version unavailable')
-    expect(wrapper.findAll('time')).toHaveLength(3)
-    expect(wrapper.text()).toContain('unavailable')
+    expect(wrapper.findAll('time')).toHaveLength(2)
+    expect(wrapper.text()).toContain('FBC not recorded')
     expect(wrapper.text()).not.toMatch(/Build date|Jenkins|Image release/)
   })
 
@@ -67,39 +69,32 @@ describe('Recent Runs', () => {
     expect(wrapper.get('[data-testid="summary-suiteRuns"] dd').text()).toBe('47')
   })
 
-  it('matches execution date formatting on one line without repeating UTC in build cells', async () => {
-    apiRequest.mockResolvedValueOnce(page([{ ...fixture.rows[0], buildDate: '2026-11-06T01:14:40+02:00', timestamp: '2026-11-05T23:14:40Z' }]))
+  it('shows the FBC fallback and the UTC execution time when build metadata exists', async () => {
+    apiRequest.mockResolvedValueOnce(page([{ ...fixture.rows[0], buildDate: '2026-11-05T01:14:40+02:00', timestamp: '2026-11-05T23:14:40Z' }]))
     wrapper = mount(RecentRunsView)
     await flushPromises()
-    const cell = wrapper.get('tbody tr').findAll('td')[2]
-    expect(cell.get('time').text()).toBe('5 Nov 2026, 23:14:40')
-    expect(cell.get('time').text()).toBe(wrapper.get('tbody tr').findAll('td')[3].text())
-    expect(cell.text()).toContain('FBC not recorded')
-    expect(cell.find('br').exists()).toBe(false)
-    expect(cell.text()).not.toContain('UTC')
-    expect(cell.get('time').attributes('datetime')).toBe('2026-11-06T01:14:40+02:00')
+    const cells = wrapper.get('tbody tr').findAll('td')
+    expect(cells[2].text()).toBe('FBC not recorded')
+    expect(cells[2].find('time').exists()).toBe(false)
+    expect(cells[3].get('time').text()).toBe('5 Nov 2026, 23:14:40')
+    expect(cells[3].get('time').attributes('datetime')).toBe('2026-11-05T23:14:40Z')
   })
 
-  it.each([
-    { buildDate: null, buildDateStatus: 'unavailable' },
-    { buildDate: 'not-a-date', buildDateStatus: 'verified' },
-    { buildDate: '2026-11-05T05:14:40Z', buildDateStatus: 'unavailable' },
-    { buildDate: undefined, buildDateStatus: undefined }
-  ])('shows lowercase unavailable for missing, invalid, or unverified build metadata: %j', async build => {
-    apiRequest.mockResolvedValueOnce(page([{ ...fixture.rows[0], ...build }]))
-    wrapper = mount(RecentRunsView)
+  it('falls back to execution time sorting for a saved build-date sort and cursor', async () => {
+    const nav = { params: ref({ recentSortField: 'buildDate', recentSort: 'asc', recentCursor: 'old-build-page' }) }
+    wrapper = mount(RecentRunsView, { global: { provide: { moduleNav: nav } } })
     await flushPromises()
-    const cell = wrapper.get('tbody tr').findAll('td')[2]
-    expect(cell.text()).toContain('unavailable')
-    expect(cell.text()).toContain('FBC not recorded')
-    expect(cell.find('time').exists()).toBe(false)
+    expect(request(0).get('sortField')).toBe('timestamp')
+    expect(request(0).get('sortDir')).toBe('desc')
+    expect(request(0).has('cursor')).toBe(false)
+    expect(wrapper.get('th[aria-label="FBC fragment"]').find('button').exists()).toBe(false)
   })
 
   it('opens exact runs from the whole row by click and Enter without a version filter', async () => {
     const nav = { navigateTo: vi.fn() }
     wrapper = mount(RecentRunsView, { global: { provide: { moduleNav: nav } } })
     await flushPromises()
-    expect(wrapper.findAll('a')).toHaveLength(0)
+    expect(wrapper.findAll('tbody a')).toHaveLength(0)
     for (const [index, row] of wrapper.findAll('tbody tr').entries()) {
       const run = fixture.rows[index]
       await row.trigger(index % 2 ? 'keydown.enter' : 'click')
@@ -117,7 +112,7 @@ describe('Recent Runs', () => {
     const nav = { navigateTo: vi.fn() }
     wrapper = mount(RecentRunsView, { global: { provide: { moduleNav: nav } } })
     await flushPromises()
-    const link = wrapper.get('a')
+    const link = wrapper.get('tbody a')
     expect(link.attributes()).toMatchObject({ href: url, target: '_blank', rel: 'noopener noreferrer' })
     await link.trigger('click')
     await link.trigger('keydown.enter')
@@ -132,7 +127,7 @@ describe('Recent Runs', () => {
     apiRequest.mockResolvedValueOnce(page([{ ...fixture.rows[0], bugTickets: { status: 'ready', url: 'javascript:alert(1)' } }]))
     wrapper = mount(RecentRunsView)
     await flushPromises()
-    expect(wrapper.find('a').exists()).toBe(false)
+    expect(wrapper.find('tbody a').exists()).toBe(false)
     expect(wrapper.text()).toContain('Issues unavailable')
   })
 
@@ -160,7 +155,7 @@ describe('Recent Runs', () => {
     await checkbox('older').setValue(true)
     await checkbox('3.5.0').setValue(true)
     await wrapper.findAll('button[aria-controls]')[1].trigger('click')
-    await wrapper.findAll('[role="group"]')[1].findAll('label').find(label => label.text() === 'Aramco').get('input').setValue(false)
+    await wrapper.findAll('[role="group"]')[1].findAll('label').find(label => label.text() === 'Release Gate').get('input').setValue(true)
     await wrapper.get('input[aria-label="Run ID"]').setValue('original-run')
     await wrapper.get('select[aria-label="Date Range"]').setValue('custom')
     await wrapper.get('input[aria-label="Start Date (UTC)"]').setValue('2026-01-01')
@@ -168,20 +163,23 @@ describe('Recent Runs', () => {
     await wrapper.get('button[aria-label="Sort test suite"]').trigger('click')
     await flushPromises()
     expect(request(-1).getAll('versions')).toEqual(['3.5.0', 'older'])
-    expect(request(-1).getAll('suites')).toEqual(['release_gate'])
+    expect(request(-1).getAll('suites')).toEqual(['release_gate', 'release-gate'])
     expect(Object.fromEntries(request(-1))).toMatchObject({ runQuery: 'original-run', dateFrom: '2026-01-01', dateTo: '2026-02-01', sortField: 'suite', sortDir: 'asc' })
     expect(request(-1).has('cursor')).toBe(false)
     expect(wrapper.find('button[type="submit"]').exists()).toBe(false)
     await button('Clear filters').trigger('click')
     await flushPromises()
-    expect(Object.fromEntries(request(-1))).toEqual({ pageSize: '20', includeBugs: 'false', includeBugTickets: 'true', includeSummary: 'true', includeAdjacent: 'true', adjacentPageCount: '3', sortField: 'timestamp', sortDir: 'desc' })
+    expect(request(-1).getAll('suites')).toEqual(['aramco', 'release_gate', 'release-gate'])
+    const cleared = request(-1)
+    cleared.delete('suites')
+    expect(Object.fromEntries(cleared)).toEqual({ pageSize: '20', includeBugs: 'false', includeBugTickets: 'true', includeSummary: 'true', includeAdjacent: 'true', adjacentPageCount: '3', sortField: 'timestamp', sortDir: 'desc' })
     expect(wrapper.get('select[aria-label="Date Range"]').element.value).toBe('all')
     expect(wrapper.find('input[type="date"]').exists()).toBe(false)
     expect(filters.version).toBe('')
   })
 
   it('shows only the latest suite results and Jira link when requests finish out of order', async () => {
-    const params = ref({})
+    const params = ref({ recentSuites: '["aramco","release_gate"]', recentExternalOnly: 'false' })
     const nav = { params, updateParams: values => { params.value = { ...params.value, ...values } } }
     const jira = key => `https://jira.example.test/issues/?jql=key%20%3D%20${key}`
     apiRequest.mockResolvedValueOnce(page(fixture.rows, { summary: { bugs: 1, bugUrl: jira('OLD-1') } }))
@@ -208,6 +206,8 @@ describe('Recent Runs', () => {
 
   it('keeps All suites checked when users activate it again', async () => {
     wrapper = mount(RecentRunsView)
+    await flushPromises()
+    await wrapper.get('details input[type="checkbox"]').setValue(true)
     await flushPromises()
     await wrapper.findAll('button[aria-controls]')[1].trigger('click')
     const all = wrapper.get('[role="group"] label input')
@@ -536,21 +536,23 @@ describe('Recent Runs', () => {
     const nav = { params, updateParams: vi.fn(values => { params.value = { ...params.value, ...values } }) }
     wrapper = mount(RecentRunsView, { global: { provide: { moduleNav: nav } } })
     await flushPromises()
-    for (const [index, field, first] of [[0, 'suite', 'asc'], [1, 'version', 'desc'], [2, 'buildDate', 'desc'], [3, 'timestamp', 'desc']]) {
-      await wrapper.findAll('th button')[index].trigger('click')
+    for (const [index, field, first] of [[0, 'suite', 'asc'], [1, 'version', 'desc'], [3, 'timestamp', 'desc']]) {
+      const header = wrapper.findAll('th')[index]
+      await header.get('button').trigger('click')
       await flushPromises()
       expect(request(-1).get('sortField')).toBe(field)
       expect(request(-1).get('sortDir')).toBe(first)
       expect(wrapper.findAll('th')[index].attributes('aria-sort')).toBe(first === 'asc' ? 'ascending' : 'descending')
-      await wrapper.findAll('th button')[index].trigger('click')
+      await header.get('button').trigger('click')
       await flushPromises()
       expect(request(-1).get('sortDir')).not.toBe(first)
     }
-    for (const [index, first] of [[0, 'asc'], [1, 'desc'], [2, 'desc'], [3, 'desc']]) {
-      await wrapper.findAll('th button')[index].trigger('click')
+    for (const [index, first] of [[0, 'asc'], [1, 'desc'], [3, 'desc']]) {
+      const sortButton = wrapper.findAll('th')[index].get('button')
+      await sortButton.trigger('click')
       await flushPromises()
       expect(request(-1).get('sortDir')).toBe(first)
-      expect(wrapper.findAll('th button')[index].text()).toContain(first === 'asc' ? '↑' : '↓')
+      expect(sortButton.text()).toContain(first === 'asc' ? '↑' : '↓')
       expect(request(-1).has('cursor')).toBe(false)
     }
     expect(JSON.parse(params.value.recentVersions)).toEqual(['3.6.0-ea.2', '3.5.0'])

@@ -135,10 +135,10 @@ async function initializeVersionFilter({ requireOptions = false } = {}) {
   }
 }
 
-async function filteredRequest(path, keys, extra = {}) {
+async function filteredRequest(path, keys, extra, ...options) {
   await initializeVersionFilter()
   const scoped = Object.fromEntries(keys.map((key) => [key, filters[key]]))
-  return apiRequest(`${BASE}/${path}${buildQuery(extra, scoped)}`)
+  return apiRequest(`${BASE}/${path}${buildQuery(extra, scoped)}`, ...options)
 }
 
 // ─── Formatting helpers ───
@@ -252,7 +252,7 @@ export const RECENT_RUNS_PAGE_SIZE = 20
 export function useWorkflowValidation() {
   const track = useTrackedWorkflowLoad()
   const request = (operation, path, ...options) => track(operation, () => apiRequest(`${BASE}/${path}`, ...options), options[0]?.signal)
-  const withFilters = (path, keys, extra) => track(path, () => filteredRequest(path, keys, extra))
+  const withFilters = (path, keys, extra, ...options) => track(path, () => filteredRequest(path, keys, extra, ...options), options[0]?.signal)
   const getFilters = (options) => track('filters', () => initializeVersionFilter(options))
   const getRecentRuns = (params = {}, options = {}) => apiRequest(`${BASE}/test-suites${buildQuery({ pageSize: RECENT_RUNS_PAGE_SIZE, includeBugs: false, includeBugTickets: true, includeSummary: true, ...params }, {})}`, options)
   const getCiStatuses = (runs, refresh, signal) => apiRequest(`${BASE}/ci-status`, {
@@ -261,11 +261,11 @@ export function useWorkflowValidation() {
   const getOverview = (extra = {}) => withFilters('overview', ['version', 'dateFrom', 'dateTo', 'testSuite', 'invocationId'], extra)
   const getCharts = (extra = {}) => withFilters('charts', ['version', 'dateFrom', 'dateTo', 'testSuite', 'invocationId'], extra)
   const getRuns = (cursor = '', size = 25, sorting = {}) => withFilters('runs', ['version', 'verdict', 'workflow', 'q', 'testSuite', 'invocationId', 'dateFrom', 'dateTo'], { cursor, size, ...sorting })
-  const getRun = (executionId) => request('run-detail', `runs/${encodeURIComponent(executionId)}`)
+  const getRun = (executionId, ...options) => request('run-detail', `runs/${encodeURIComponent(executionId)}`, ...options)
   const getBugs = (params, options) => request('bugs', `bugs${buildQuery(params, {})}`, options)
   const getOpenPriorityBugs = (params, options) => request('open-priority-bugs', `bugs/open-priority${buildQuery(params, {})}`, options)
   const getWorkflows = (extra = {}) => withFilters('workflows', ['version', 'q', 'testSuite', 'dateFrom', 'dateTo'], extra)
-  const getWorkflowHistory = (workflow) => withFilters('workflow-history', ['version', 'dateFrom', 'dateTo'], { workflow })
+  const getWorkflowHistory = (workflow, ...options) => withFilters('workflow-history', ['version', 'dateFrom', 'dateTo'], { workflow }, ...options)
   const getCompareRuns = (testSuite = '', ...options) => request('compare-runs', `compare-runs${buildQuery({ testSuite }, {})}`, ...options)
   const getRunCompare = (baselineInvocation, targetInvocation, testSuite, ...options) => request('run-compare', `run-compare${buildQuery({ baselineInvocation, targetInvocation, testSuite }, {})}`, ...options)
   const getTestSuites = (params = {}, ...options) => request('test-suites', `test-suites${buildQuery(params, {})}`, ...options)

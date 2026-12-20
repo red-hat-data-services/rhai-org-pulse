@@ -2,7 +2,7 @@
   <div class="min-w-0" data-wv-mobile-menu>
     <div class="mb-5 flex flex-wrap items-start justify-between gap-4">
       <div class="min-w-0">
-        <h2 class="text-2xl font-bold text-gray-900 dark:text-gray-100">Recent Runs</h2>
+        <div class="flex flex-wrap items-center gap-3"><h2 class="text-2xl font-bold text-gray-900 dark:text-gray-100">Recent Runs</h2><WorkflowCatalogLink /></div>
         <p class="mt-2 max-w-3xl text-sm leading-6 text-gray-600 dark:text-gray-300">
           Select a run for its results. Use <strong class="font-medium">Jira issues</strong> to open its linked bugs and RFEs. All dates are UTC.
           A <strong class="font-medium">suite run</strong> has a recorded plan. Other runs are <strong class="font-medium">ad hoc</strong>.
@@ -15,8 +15,9 @@
     <form aria-label="Run filters" class="mb-5 rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800" @submit.prevent="applyFilters">
       <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <RecentVersionSelect v-model="draft.versions" :options="options.versions" @update:model-value="applyFilters" />
-        <RecentFilterSelect v-model="draft.suites" :options="options.suites" label="Test suites" all-label="All suites"
-          :format-label="formatSuiteName" @update:model-value="applyFilters" />
+        <RecentFilterSelect v-model="draft.suites" :options="draft.externalOnly ? externalSuites : options.suites" label="Test suites"
+          all-label="All suites"
+          :format-label="value => suiteFilterLabel(value, draft)" @update:model-value="applyFilters" />
         <label class="text-sm text-gray-700 dark:text-gray-200">Run ID
           <input v-model="draft.runQuery" aria-label="Run ID" type="search" maxlength="256" placeholder="Search any run ID" :class="inputClass" @input="scheduleSearch">
         </label>
@@ -42,6 +43,16 @@
         <button type="button" :aria-pressed="draft.suiteRunsOnly"
           :class="[buttonClass, draft.suiteRunsOnly ? 'bg-primary-50 ring-1 ring-primary-400 dark:bg-primary-900/30' : '']"
           @click="draft.suiteRunsOnly = !draft.suiteRunsOnly; applyFilters()">Suite runs only</button>
+        <details class="relative ml-auto">
+          <summary :class="[buttonClass, 'cursor-pointer']">More filters</summary>
+          <div class="absolute right-0 z-30 mt-1 w-56 rounded-md border border-gray-200 bg-white p-4 shadow-lg dark:border-gray-700 dark:bg-gray-800">
+            <label class="flex cursor-pointer items-center gap-2 text-sm">
+              <input type="checkbox" :checked="!draft.externalOnly" class="accent-primary-600"
+                @change="setExternalOnly(!$event.target.checked)">
+              Display internal suites
+            </label>
+          </div>
+        </details>
       </div>
       <p v-if="invalidDateRange" role="alert" class="mt-3 text-sm text-amber-700 dark:text-amber-300">Start Date must be on or before End Date.</p>
       <ul v-if="appliedChips.length" ref="chipList" aria-label="Applied filters" class="mb-0 mt-3 flex list-none flex-wrap gap-2 border-t border-gray-100 pt-3 dark:border-gray-700">
@@ -73,13 +84,15 @@
             </colgroup>
             <thead class="sticky top-0 z-10 bg-white text-xs uppercase tracking-wide text-gray-500 dark:bg-gray-800 dark:text-gray-400">
               <tr>
-                <th v-for="column in columns" :key="column.field" scope="col" :aria-label="column.label" :aria-sort="applied.sortField === column.field ? (applied.sortDir === 'asc' ? 'ascending' : 'descending') : 'none'" class="p-0">
-                  <button type="button" :aria-label="column.sortLabel"
+                <th v-for="column in columns" :key="column.field" scope="col" :aria-label="column.label"
+                  :aria-sort="column.sortLabel ? (applied.sortField === column.field ? (applied.sortDir === 'asc' ? 'ascending' : 'descending') : 'none') : undefined" class="p-0">
+                  <button v-if="column.sortLabel" type="button" :aria-label="column.sortLabel"
                     class="flex min-h-12 w-full cursor-pointer items-center justify-between gap-3 px-5 py-3 text-left hover:bg-gray-50 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-500 dark:hover:bg-gray-700/30"
                     @click="setSort(column)">
                     <span>{{ column.label }}</span>
                     <span aria-hidden="true" class="shrink-0 text-sm">{{ applied.sortField === column.field ? (applied.sortDir === 'asc' ? '↑' : '↓') : '↕' }}</span>
                   </button>
+                  <span v-else class="block px-5 py-3">{{ column.label }}</span>
                 </th>
                 <th scope="col" aria-label="Issues found" class="px-5 py-3">Issues found</th>
                 <th v-for="column in countColumns" :key="column.key" scope="col" :aria-label="column.label" class="px-4 py-3 text-right">{{ column.label }}</th>
@@ -99,17 +112,12 @@
                   <div class="mt-1 break-all font-mono text-xs text-gray-500 dark:text-gray-400">{{ run.invocationId }}</div>
                 </td>
                 <td class="break-words px-5 py-4 font-mono text-xs text-gray-600 dark:text-gray-300">{{ run.rhoaiVersion ? versionLabel(run.rhoaiVersion) : 'Version unavailable' }}</td>
-                <td class="whitespace-nowrap px-5 py-4 text-gray-600 dark:text-gray-300">
-                  <time v-if="run.buildDateStatus === 'verified' && validTime(run.buildDate)" :datetime="run.buildDate">
-                    <span class="inline-block whitespace-nowrap">{{ recordedTime(run.buildDate).split(', ')[0] }},</span>{{ ' ' }}<span class="inline-block whitespace-nowrap">{{ recordedTime(run.buildDate).split(', ')[1] }}</span>
-                  </time>
-                  <span v-else title="No verified RHOAI operator image build time is recorded for this run.">unavailable</span>
-                  <div class="mt-1 text-xs">
-                    <button v-if="run.fbcFragment" type="button" aria-haspopup="dialog"
-                      class="cursor-pointer rounded font-medium text-primary-700 underline hover:text-primary-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 dark:text-primary-300"
-                      @click.stop="openFbc(run.fbcFragment, $event.currentTarget)" @keydown.enter.stop>{{ run.fbcFragment.status === 'unavailable' ? 'FBC unavailable' : 'View FBC' }}</button>
-                    <span v-else class="text-gray-500 dark:text-gray-400">FBC not recorded</span>
-                  </div>
+                <td class="whitespace-nowrap px-5 py-4 text-xs">
+                  <button v-if="run.fbcFragment" type="button" aria-haspopup="dialog"
+                    class="cursor-pointer rounded font-medium text-primary-700 underline hover:text-primary-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 dark:text-primary-300"
+                    :class="{ 'font-mono': run.fbcFragment.digest }"
+                    @click.stop="openFbc(run.fbcFragment, $event.currentTarget)" @keydown.enter.stop>{{ fbcLabel(run.fbcFragment) }}</button>
+                  <span v-else class="text-gray-500 dark:text-gray-400">FBC not recorded</span>
                 </td>
                 <td class="whitespace-nowrap px-5 py-4 text-gray-600 dark:text-gray-300">
                   <time v-if="validTime(run.timestamp)" :datetime="run.timestamp">
@@ -158,6 +166,8 @@
   </div>
 </template>
 <script setup>
+import WorkflowCatalogLink from '../components/WorkflowCatalogLink.vue'
+import externalSuiteValues from '../../lib/external-suites.json'
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { X } from 'lucide-vue-next'
 import { formatSuiteName, syncQueryParams, useWorkflowValidation } from '../composables/useWorkflowValidation'
@@ -182,7 +192,7 @@ const { ciStatusFor, loadCiStatuses } = useCiStatuses()
 const columns = [
   { field: 'suite', label: 'Test suite', sortLabel: 'Sort test suite', firstDirection: 'asc' },
   { field: 'version', label: 'Version', sortLabel: 'Sort version', firstDirection: 'desc' },
-  { field: 'buildDate', label: 'RHOAI build (UTC)', sortLabel: 'Sort RHOAI build time', firstDirection: 'desc' },
+  { field: 'fbc', label: 'FBC fragment' },
   { field: 'timestamp', label: 'Executed at (UTC)', sortLabel: 'Sort execution time', firstDirection: 'desc' }
 ]
 const countColumns = [
@@ -195,9 +205,17 @@ const countColumns = [
 ]
 const columnWidths = [20, 8, 13, 13, 11, 8, 5, 6, 5, 6, 5]
 const fields = { runQuery: 'recentRun', datePreset: 'recentDatePreset', dateFrom: 'recentFrom', dateTo: 'recentTo', sortField: 'recentSortField', sortDir: 'recentSort', cursor: 'recentCursor', bugsOnly: 'recentBugsOnly', suiteRunsOnly: 'recentSuiteRunsOnly' }
-const legacyFilters = ['recentVersion', 'recentVersions', ...Object.values(fields)]
-const unfiltered = () => ({ versions: [], suites: [], runQuery: '', datePreset: 'all', dateFrom: '', dateTo: '', sortField: 'timestamp', sortDir: 'desc', cursor: '', bugsOnly: false, suiteRunsOnly: false })
-const defaultSuites = ['aramco', 'release_gate']
+const toggleFields = ['bugsOnly', 'suiteRunsOnly']
+const legacyFilters = ['recentVersion', 'recentVersions', 'recentExternalOnly', ...Object.values(fields)]
+const unfiltered = () => ({ versions: [], suites: [], runQuery: '', datePreset: 'all', dateFrom: '', dateTo: '', sortField: 'timestamp', sortDir: 'desc', cursor: '', bugsOnly: false, suiteRunsOnly: false, externalOnly: false })
+const externalSuites = Object.keys(externalSuiteValues)
+const selectedExternalSuites = suites => externalSuites.filter(suite => externalSuiteValues[suite].some(value => suites.includes(value)))
+
+function apiQuery({ externalOnly, ...query }) {
+  if (!externalOnly) return query
+  const suites = query.suites.length ? query.suites : externalSuites
+  return { ...query, suites: suites.flatMap(suite => externalSuiteValues[suite]) }
+}
 const restoreError = ref('')
 /** Return inclusive UTC calendar bounds for a date preset. */
 function utcRange(days, now = new Date()) {
@@ -209,8 +227,8 @@ function fromUrl() {
   const query = unfiltered(), params = nav?.params?.value || {}
   restoreError.value = ''
   for (const [key, name] of Object.entries(fields)) if (typeof params[name] === 'string') query[key] = params[name]
-  query.bugsOnly = params.recentBugsOnly === 'true'
-  query.suiteRunsOnly = params.recentSuiteRunsOnly === 'true'
+  for (const key of toggleFields) query[key] = params[fields[key]] === 'true'
+  query.externalOnly = params.recentExternalOnly === 'true'
   if (params.recentVersions) {
     try {
       query.versions = JSON.parse(params.recentVersions)
@@ -224,9 +242,20 @@ function fromUrl() {
       query.suites = [...new Set(suites.map(value => value.trim()))].sort()
     } catch { restoreError.value = 'The saved test suite selection is invalid. Choose suites again or clear filters.' }
   } else if (typeof params.recentSuite === 'string') query.suites = params.recentSuite.trim() ? [params.recentSuite.trim()] : []
-  else if (!legacyFilters.some(key => Object.hasOwn(params, key))) query.suites = [...defaultSuites]
+  else if (!legacyFilters.some(key => Object.hasOwn(params, key))) query.externalOnly = true
+  // Older default URLs saved both suite names and an empty toggle. Keep existing cursor scopes.
+  if (params.recentExternalOnly === '' && !query.cursor && query.suites.length === externalSuites.length
+    && externalSuites.every(suite => query.suites.includes(suite))) {
+    query.externalOnly = true
+    query.suites = []
+  }
+  if (query.externalOnly) query.suites = selectedExternalSuites(query.suites)
   query.sortDir = query.sortDir === 'asc' ? 'asc' : 'desc'
-  query.sortField = columns.some(column => column.field === query.sortField) ? query.sortField : 'timestamp'
+  if (!columns.some(column => column.sortLabel && column.field === query.sortField)) {
+    query.sortField = 'timestamp'
+    query.sortDir = 'desc'
+    query.cursor = ''
+  }
   if (!['all', '7', '30', '90', 'custom'].includes(query.datePreset)) query.datePreset = 'all'
   if (!params.recentDatePreset && (query.dateFrom || query.dateTo)) query.datePreset = 'custom'
   if (query.datePreset === 'all') { query.dateFrom = ''; query.dateTo = '' }
@@ -237,12 +266,18 @@ const applied = ref(fromUrl()), draft = reactive({ ...applied.value })
 const invalidDateRange = computed(() => draft.dateFrom && draft.dateTo && draft.dateFrom > draft.dateTo)
 const runs = ref([]), options = ref({ versions: [], suites: [] }), page = ref({ total: 0, start: 0, end: 0, nextCursor: null, previousCursor: null })
 const loading = ref(false), searchPending = ref(false), hasLoaded = ref(false), error = ref(''), restartRequired = ref(false), lastAttempt = ref({ ...applied.value })
+function suiteFilterLabel(value, { externalOnly, suites }) {
+  const name = formatSuiteName(value)
+  const aliases = externalSuiteValues.release_gate
+  return !externalOnly && aliases.includes(value) && aliases.every(alias => suites.includes(alias) || options.value.suites.includes(alias))
+    ? `${name} (${value})` : name
+}
 const appliedChips = computed(() => {
   const { versions, suites, runQuery, dateFrom, dateTo, bugsOnly, suiteRunsOnly } = applied.value
   const chips = normalizeVersions(versions).map(value => ({ key: `version:${value}`, field: 'versions', value,
     label: `Version: ${versionLabel(value)}`, removeLabel: `Remove version ${versionLabel(value)}` }))
   for (const value of suites) {
-    const name = formatSuiteName(value)
+    const name = suiteFilterLabel(value, applied.value)
     chips.push({ key: `suite:${value}`, field: 'suites', value, label: `Suite: ${name}`, removeLabel: `Remove suite ${name}` })
   }
   const runId = runQuery.trim()
@@ -255,12 +290,16 @@ const appliedChips = computed(() => {
   if (suiteRunsOnly) chips.push({ key: 'suiteRuns', field: 'suiteRunsOnly', label: 'Suite runs only', removeLabel: 'Remove suite runs only filter' })
   return chips
 })
-const hasFilters = computed(() => appliedChips.value.length > 0)
+const hasFilters = computed(() => applied.value.externalOnly || appliedChips.value.length > 0)
 const emptySummary = () => ({ suiteRuns: null, workflows: null, tasks: null, passed: null, failed: null, skipped: null, bugs: null })
 const summary = ref(emptySummary()), bugFilterIncomplete = ref(false)
 const tableScroll = ref(null), chipList = ref(null), clearFiltersButton = ref(null)
 const selectedFbc = ref(null)
 let fbcTrigger
+function fbcLabel(fragment) {
+  if (fragment.digest) return fragment.digest.slice(-6)
+  return fragment.reference?.split('/').at(-1).includes(':') ? 'View tag' : 'FBC unavailable'
+}
 function openFbc(fragment, trigger) {
   fbcTrigger = trigger
   selectedFbc.value = fragment
@@ -344,14 +383,15 @@ async function requestRuns(query, refresh = false, paginate = false) {
   try {
     const signal = controller.signal
     const data = (paginate && pageCache.get(requested.cursor))
-      || await trackLoad('recent-runs', () => pageCache.load(requested, { refresh, paginate, signal }), signal)
+      || await trackLoad('recent-runs', () => pageCache.load(apiQuery(requested), { refresh, paginate, signal }), signal)
     if (!active || current !== sequence) return
     displayPage(data)
     // Keep the original spelling while a restored cursor still depends on its scope.
     if (!requested.cursor) requested.versions = normalizeVersions(requested.versions)
     applied.value = requested; hasLoaded.value = true
     void loadCiStatuses(data.rows, refresh)
-    syncQueryParams(nav, { ...Object.fromEntries(Object.entries(fields).map(([key, name]) => [name, ['bugsOnly', 'suiteRunsOnly'].includes(key) ? (requested[key] ? 'true' : '') : requested[key]])),
+    syncQueryParams(nav, { ...Object.fromEntries(Object.entries(fields).map(([key, name]) => [name, toggleFields.includes(key) ? (requested[key] ? 'true' : '') : requested[key]])),
+      recentExternalOnly: String(requested.externalOnly),
       recentVersions: requested.versions.length ? JSON.stringify(requested.versions) : '', recentVersion: '',
       recentSuites: JSON.stringify(requested.suites), recentSuite: '' })
     void prefetchPages()
@@ -366,16 +406,24 @@ async function requestRuns(query, refresh = false, paginate = false) {
 /** Refill the window after a move, including a move made during the previous refill. */
 async function prefetchPages() {
   const current = sequence
-  const handled = await pageCache.prefetch(applied.value)
+  const handled = await pageCache.prefetch(apiQuery(applied.value))
   if (handled !== undefined && active && !loading.value && !searchPending.value && (handled || current !== sequence)) void prefetchPages()
 }
 /** Retry a failed request, returning changed version results to page one. */
 function retryRuns() {
   requestRuns({ ...lastAttempt.value, ...(restartRequired.value ? { cursor: '' } : {}) }, true)
 }
+function setExternalOnly(externalOnly) {
+  if (draft.externalOnly && !externalOnly) {
+    draft.suites = draft.suites.flatMap(suite => externalSuiteValues[suite])
+  }
+  draft.externalOnly = externalOnly
+  return applyFilters()
+}
 /** Apply canonical filters from page one after a user changes the selection. */
 function applyFilters() {
   cancelSearch(); restoreError.value = ''
+  if (draft.externalOnly) draft.suites = selectedExternalSuites(draft.suites)
   return requestRuns({ ...draft, versions: normalizeVersions(draft.versions), cursor: '' })
 }
 /** Remove one filter and keep keyboard focus in the filter controls. */
@@ -414,8 +462,8 @@ function setSort(column) {
 }
 /** Cancel outdated work and debounce the next Run ID request. */
 function scheduleSearch() { cancelSearch(); sequence += 1; controller?.abort(); pageCache.reset(); loading.value = false; error.value = ''; searchPending.value = true; searchTimer = setTimeout(applyFilters, 300) }
-/** Restore the unfiltered newest-first first page. */
-function clearFilters() { Object.assign(draft, unfiltered()); applyFilters() }
+/** Restore the newest-first first page within the selected suite visibility. */
+function clearFilters() { Object.assign(draft, { ...unfiltered(), externalOnly: draft.externalOnly }); applyFilters() }
 /** Load a neighboring page with the exact filter scope that produced its cursor. */
 function loadPage(cursor) { requestRuns({ ...applied.value, cursor: cursor || '' }, false, true) }
 watch(() => nav?.params?.value, () => { const query = fromUrl(); if (JSON.stringify(query) === JSON.stringify(applied.value)) return; Object.assign(draft, query); requestRuns(query) }, { deep: true })
