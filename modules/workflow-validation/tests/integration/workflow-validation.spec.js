@@ -2280,6 +2280,11 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     const digest = 'sha256:' + 'a'.repeat(58) + 'fed321'
     const reference = 'quay.io/example/catalog@' + digest
     const jiraUrl = 'https://jira.example.test/issues/?jql=key%20IN%20%28RHAI-101%29'
+    const groupUrl = (number, scoped) => 'https://jira.example.test/issues/?jql='
+      + encodeURIComponent(`key IN (RHAI-${number + (scoped ? 200 : 100)})`)
+    const occurrenceGroups = ['total', 'opened', 'existing', 'outcomeUnknown']
+    const issueGroups = ['total', 'open', 'closed', 'internal', 'statusUnknown', 'openBugs',
+      'unassigned', 'assigned', 'assignmentUnknown']
     const bucket = label => ({ label, count: 1, url: jiraUrl })
     await page.route('**/api/modules/workflow-validation/filters', route => route.fulfill({ json: {
       versions: ['3.4', '3.6.0-ea.1', '3.6.0', '3.6.0-ea.2', '3.7.0-ea.1'].map(value => ({ value })),
@@ -2292,19 +2297,29 @@ test.describe('Workflow Validation module @workflow-validation', () => {
         fbcFragment: { digest, reference, status: 'verified' } }],
       total: 1, kpis: { total: 373, opened: 238, existing: 135, distinctJira: 256 }, byAction: [{ action: 'EXISTING', count: 135 }]
     } }))
-    await page.route('**/api/modules/workflow-validation/bugs/open-priority?**', route => route.fulfill({ json: {
-      total: 0, blocker: 0, critical: 0, issues: [], breakdown: {
-        components: ['Storage', 'Platform', 'AI Core Dashboard', 'No component',
-          ...Array.from({ length: 6 }, (_, i) => `Component ${i + 1}`)].map(bucket),
-        priorities: [bucket('Major')],
-        statuses: [bucket('In Progress')], unassigned: 116, unassignedUrl: jiraUrl, incomplete: false,
-        tickets: { total: 256, open: 171, closed: 82, internal: 3, statusUnknown: 0,
-          openBugs: { total: 135, unassigned: 116, assigned: 19, assignmentUnknown: 0 } }
-      }
-    } }))
+    await page.route('**/api/modules/workflow-validation/bugs/open-priority?**', route => {
+      const scoped = new URL(route.request().url()).searchParams.get('fbc') === reference
+      const links = (groups, offset) => Object.fromEntries(groups.map((group, i) => [group, groupUrl(offset + i, scoped)]))
+      return route.fulfill({ json: {
+        total: 0, blocker: 0, critical: 0, issues: [], links: links(['total', 'blocker', 'critical'], 21),
+        breakdown: {
+          components: ['Storage', 'Platform', 'AI Core Dashboard', 'No component',
+            ...Array.from({ length: 6 }, (_, i) => `Component ${i + 1}`)].map(bucket),
+          priorities: [bucket('Major')],
+          statuses: [bucket('In Progress')], unassigned: 116, incomplete: false,
+          tickets: { total: 256, open: 171, closed: 82, internal: 3, statusUnknown: 0,
+            openBugs: { total: 135, unassigned: 116, assigned: 19, assignmentUnknown: 0 } },
+          occurrenceLinks: links(occurrenceGroups, 1),
+          ticketLinks: links(issueGroups, 11)
+        }
+      } })
+    })
     await page.goto('/#/workflow-validation/activity')
     const versions = page.getByRole('combobox', { name: 'RHOAI Version' })
     await expect(versions.locator('option')).toHaveText(['All versions', '3.7.0-ea.1', '3.6.0', '3.6.0-ea.2', '3.6.0-ea.1', '3.4'])
+    const occurrenceCard = page.getByRole('region', { name: 'Issue Occurrences' })
+    await expect(occurrenceCard.getByRole('link', { name: 'View newly filed issues in Jira (238)' }))
+      .toHaveAttribute('href', groupUrl(2, false))
     const fragment = page.getByRole('combobox', { name: 'FBC fragment' })
     await expect(fragment.locator('option').last()).toHaveAttribute('value', reference)
     const scoped = page.waitForRequest(request =>
@@ -2326,15 +2341,32 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(chart.getByRole('link', { name: 'Component 6', exact: true })).toHaveAttribute('href', jiraUrl)
     await chart.getByRole('button', { name: 'Show fewer components' }).click()
     await expect(chart.getByRole('link')).toHaveCount(8)
-    await expect(page.getByRole('link', { name: 'View unassigned bugs in Jira' })).toHaveAttribute('href', jiraUrl)
-    const occurrenceCard = page.getByRole('region', { name: 'Issue Occurrences' })
     await expect(occurrenceCard.getByText('373', { exact: true })).toBeVisible()
     await expect(occurrenceCard.getByText('238', { exact: true })).toBeVisible()
     await expect(occurrenceCard.getByText('135', { exact: true })).toBeVisible()
     const ticketCard = page.getByRole('region', { name: 'Unique Jira Issues' })
-    for (const value of ['256', '171', '82', '3', '135', '116 unassigned', '19 assigned']) {
+    for (const value of ['256', '171', '82', '3', '135 open bugs', '116 unassigned', '19 assigned']) {
       await expect(ticketCard.getByText(value, { exact: true })).toBeVisible()
     }
+    const expectedSearches = [
+      [occurrenceCard, 'tickets from all occurrences', 373, 1],
+      [occurrenceCard, 'newly filed issues', 238, 2],
+      [occurrenceCard, 'matched existing issues', 135, 3],
+      [ticketCard, 'all unique issues', 256, 11],
+      [ticketCard, 'open issues', 171, 12],
+      [ticketCard, 'closed issues', 82, 13],
+      [ticketCard, 'internal issues', 3, 14],
+      [ticketCard, 'open bugs', 135, 16],
+      [ticketCard, 'unassigned bugs', 116, 17],
+      [ticketCard, 'assigned open bugs', 19, 18]
+    ]
+    for (const [card, label, count, group] of expectedSearches) {
+      const link = card.getByRole('link', { name: `View ${label} in Jira (${count})`, exact: true })
+      await expect(link).toHaveAttribute('href', groupUrl(group, true))
+      await expect(link).toHaveAttribute('target', '_blank')
+    }
+    await expect(page.getByRole('link', { name: 'View open blocker bugs in Jira (0)' }))
+      .toHaveAttribute('href', groupUrl(22, true))
     await page.getByRole('button', { name: 'How Jira counts are calculated' }).click()
     await expect(page.getByText(/4 occurrences, 1 new issue, 2 unique issues/)).toBeVisible()
     await page.getByRole('button', { name: 'fed321' }).click()

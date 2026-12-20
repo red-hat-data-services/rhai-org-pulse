@@ -11,6 +11,7 @@
         <p class="font-semibold">The counts use the active filters.</p>
         <p class="mt-2">Each finding either opened a Jira ticket, matched a known ticket, or had no recorded outcome. The same ticket can appear in several findings.</p>
         <p class="mt-2">Each Jira ticket counts once. Closed includes Jira’s Done status category. Internal tickets and unknown statuses have separate counts. Assignment applies to open bugs.</p>
+        <p class="mt-2">Select a count to open its Jira search. Each linked ticket appears once in Jira.</p>
         <p class="mt-2">If validation files ticket A, encounters it twice again, and encounters an older ticket B once, the counts are 4 occurrences, 1 new issue, 2 unique issues, and 3 existing issue occurrences.</p>
       </div>
     </div>
@@ -18,51 +19,60 @@
     <div role="group" aria-label="Jira issue counts" class="grid gap-4 xl:grid-cols-2">
       <section :aria-labelledby="`${helpId}-occurrences`" :class="cardClass">
         <div class="self-center">
-          <p :class="totalClass">{{ number(loading ? null : counts.total) }}</p>
+          <p :class="totalClass">
+            <JiraCountLink :value="loading ? null : counts.total" :url="occurrenceLinks?.total" label="tickets from all occurrences" />
+          </p>
           <h3 :id="`${helpId}-occurrences`" :class="headingClass">Issue Occurrences</h3>
         </div>
         <dl class="grid content-center gap-2 text-sm sm:border-l sm:border-gray-100 sm:pl-5 dark:sm:border-gray-700/60">
           <div :class="rowClass">
-            <dt>New Jira issues</dt><dd :class="valueClass">{{ number(loading ? null : counts.opened) }}</dd>
+            <dt>New Jira issues</dt>
+            <dd :class="valueClass"><JiraCountLink :value="loading ? null : counts.opened" :url="occurrenceLinks?.opened" label="newly filed issues" /></dd>
           </div>
           <div :class="rowClass">
-            <dt>Matches to existing issues</dt><dd :class="valueClass">{{ number(loading ? null : existingCount) }}</dd>
+            <dt>Matches to existing issues</dt>
+            <dd :class="valueClass"><JiraCountLink :value="loading ? null : existingCount" :url="occurrenceLinks?.existing" label="matched existing issues" /></dd>
           </div>
           <div v-if="!loading && otherOccurrences > 0" :class="rowClass">
-            <dt>Outcome unavailable</dt><dd :class="valueClass">{{ number(otherOccurrences) }}</dd>
+            <dt>Outcome unavailable</dt>
+            <dd :class="valueClass"><JiraCountLink :value="otherOccurrences" :url="occurrenceLinks?.outcomeUnknown" label="issues with an unavailable finding outcome" /></dd>
           </div>
         </dl>
       </section>
 
       <section :aria-labelledby="`${helpId}-tickets`" :class="cardClass">
         <div>
-          <p :class="totalClass">{{ number(loading ? null : tickets?.total ?? counts.distinctJira) }}</p>
+          <p :class="totalClass">
+            <JiraCountLink :value="loading ? null : tickets?.total ?? counts.distinctJira" :url="ticketLinks?.total" label="all unique issues" />
+          </p>
           <h3 :id="`${helpId}-tickets`" :class="headingClass">Unique Jira Issues</h3>
         </div>
         <dl v-if="tickets" class="grid content-start gap-2 text-sm sm:border-l sm:border-gray-100 sm:pl-5 dark:sm:border-gray-700/60">
           <div class="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 text-gray-700 dark:text-gray-200">
-            <dt>Open</dt><dd :class="valueClass">{{ number(tickets.open) }}</dd>
+            <dt>Open</dt>
+            <dd :class="valueClass"><JiraCountLink :value="tickets.open" :url="ticketLinks?.open" label="open issues" /></dd>
             <dd class="col-span-2 ml-1 border-l border-gray-200 pl-3 text-xs text-gray-600 dark:border-gray-600 dark:text-gray-300">
-              <p><strong class="font-semibold tabular-nums">{{ number(tickets.openBugs.total) }}</strong> open bugs</p>
+              <p><JiraCountLink :value="tickets.openBugs.total" :url="ticketLinks?.openBugs" label="open bugs" suffix="open bugs" /></p>
               <div class="mt-0.5 flex flex-wrap gap-x-3 gap-y-1 tabular-nums">
-                <a v-if="unassignedUrl" :href="unassignedUrl" target="_blank" rel="noopener noreferrer"
-                  aria-label="View unassigned bugs in Jira" class="font-medium text-primary-700 underline dark:text-primary-300">
-                  {{ number(tickets.openBugs.unassigned) }} unassigned
-                </a>
-                <span v-else>{{ number(tickets.openBugs.unassigned) }} unassigned</span>
-                <span>{{ number(tickets.openBugs.assigned) }} assigned</span>
-                <span v-if="tickets.openBugs.assignmentUnknown">{{ number(tickets.openBugs.assignmentUnknown) }} assignment unavailable</span>
+                <JiraCountLink :value="tickets.openBugs.unassigned" :url="ticketLinks?.unassigned ?? breakdown?.unassignedUrl"
+                  label="unassigned bugs" suffix="unassigned" />
+                <JiraCountLink :value="tickets.openBugs.assigned" :url="ticketLinks?.assigned" label="assigned open bugs" suffix="assigned" />
+                <JiraCountLink v-if="tickets.openBugs.assignmentUnknown" :value="tickets.openBugs.assignmentUnknown"
+                  :url="ticketLinks?.assignmentUnknown" label="open bugs with unavailable assignment" suffix="assignment unavailable" />
               </div>
             </dd>
           </div>
           <div :class="rowClass">
-            <dt>Closed</dt><dd :class="valueClass">{{ number(tickets.closed) }}</dd>
+            <dt>Closed</dt>
+            <dd :class="valueClass"><JiraCountLink :value="tickets.closed" :url="ticketLinks?.closed" label="closed issues" /></dd>
           </div>
           <div v-if="tickets.internal" :class="rowClass">
-            <dt>Internal</dt><dd :class="valueClass">{{ number(tickets.internal) }}</dd>
+            <dt>Internal</dt>
+            <dd :class="valueClass"><JiraCountLink :value="tickets.internal" :url="ticketLinks?.internal" label="internal issues" /></dd>
           </div>
           <div v-if="tickets.statusUnknown" :class="rowClass">
-            <dt>Status unavailable</dt><dd :class="valueClass">{{ number(tickets.statusUnknown) }}</dd>
+            <dt>Status unavailable</dt>
+            <dd :class="valueClass"><JiraCountLink :value="tickets.statusUnknown" :url="ticketLinks?.statusUnknown" label="issues with unavailable status" /></dd>
           </div>
         </dl>
         <p v-else class="self-center text-sm text-gray-500 sm:border-l sm:border-gray-100 sm:pl-5 dark:text-gray-400 dark:sm:border-gray-700/60">
@@ -76,7 +86,7 @@
 <script setup>
 import { computed, ref, useId } from 'vue'
 import { Info as InfoIcon } from 'lucide-vue-next'
-import { safeExternalUrl } from '../utils/external-url'
+import JiraCountLink from './JiraCountLink.vue'
 
 const props = defineProps({
   counts: { type: Object, required: true },
@@ -91,11 +101,10 @@ const totalClass = 'text-4xl font-bold leading-none tracking-tight tabular-nums 
 const headingClass = 'mt-2 text-sm font-semibold text-gray-600 dark:text-gray-300'
 const rowClass = 'flex items-baseline justify-between gap-3 text-gray-700 dark:text-gray-200'
 const valueClass = 'shrink-0 text-right font-semibold tabular-nums text-gray-900 dark:text-gray-100'
-const format = new Intl.NumberFormat()
-const number = value => value == null ? '—' : format.format(value)
 const helpId = useId()
 const showHelp = ref(false)
 const tickets = computed(() => props.breakdown?.tickets)
-const unassignedUrl = computed(() => safeExternalUrl(props.breakdown?.unassignedUrl))
+const ticketLinks = computed(() => props.breakdown?.ticketLinks)
+const occurrenceLinks = computed(() => props.breakdown?.occurrenceLinks)
 const otherOccurrences = computed(() => props.counts.total - props.counts.opened - props.existingCount)
 </script>

@@ -264,6 +264,8 @@ Important rules:
   issues, and findings with no recorded outcome. **Unique Jira Issues** groups
   current Jira tickets by open, closed, Internal, and unknown status.
   The assignment split covers the open Jira bugs within those tickets.
+  Select a count to open its Jira query for the current dashboard filters.
+  Jira lists each matching ticket once, including searches from occurrence counts.
 - Jira filings imported from Jira use `source: jira`. They contribute a filing
   occurrence and show **Run link unavailable** until their test execution is known.
   The open priority bugs panel uses findings with run evidence.

@@ -13,14 +13,18 @@
           </div>
           <ul :id="`${legendId}-${chart.group}`" class="mt-3 text-sm">
             <li v-for="(slice, index) in (expanded[chart.group] ? chart.slices : chart.slices.slice(0, legendLimit))"
-              :key="slice.label" class="flex items-center justify-between gap-3 py-1">
-              <span class="flex min-w-0 items-center gap-2">
-                <span class="size-2 shrink-0 rounded-full" :style="{ backgroundColor: chart.data.datasets[0].backgroundColor[index] }" aria-hidden="true" />
-                <a v-if="slice.url" :href="slice.url" target="_blank" rel="noopener noreferrer"
-                  class="break-words text-primary-700 underline dark:text-primary-300">{{ slice.label }}</a>
-                <span v-else class="break-words">{{ slice.label }}</span>
-              </span>
-              <span class="tabular-nums">{{ slice.count }}</span>
+              :key="slice.label">
+              <component :is="slice.url ? 'a' : 'span'" :href="slice.url || undefined"
+                :target="slice.url ? '_blank' : undefined" :rel="slice.url ? 'noopener noreferrer' : undefined"
+                :aria-label="slice.url ? slice.label : undefined" :aria-description="slice.url ? `${slice.count} Jira issues` : undefined"
+                class="flex items-center justify-between gap-3 rounded py-1"
+                :class="{ 'text-primary-700 underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 dark:text-primary-300': slice.url }">
+                <span class="flex min-w-0 items-center gap-2">
+                  <span class="size-2 shrink-0 rounded-full" :style="{ backgroundColor: chart.data.datasets[0].backgroundColor[index] }" aria-hidden="true" />
+                  <span class="break-words">{{ slice.label }}</span>
+                </span>
+                <span class="tabular-nums">{{ slice.count }}</span>
+              </component>
             </li>
           </ul>
           <button v-if="chart.slices.length > legendLimit" type="button"

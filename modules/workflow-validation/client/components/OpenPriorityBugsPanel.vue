@@ -10,10 +10,12 @@
       <template v-else-if="hasCount">
         <div class="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-0.5" aria-live="polite">
           <p class="text-3xl font-bold leading-tight tracking-tight tabular-nums" :class="summary.total > 0 ? 'text-red-800 dark:text-red-300' : 'text-gray-900 dark:text-gray-100'">
-            {{ formatCount(summary.total) }}<span v-if="summary.incomplete" class="text-sm font-medium">&nbsp;verified</span>
+            <JiraCountLink :value="summary.total" :url="summary.links?.total" label="open blocker and critical bugs" />
+            <span v-if="summary.incomplete" class="text-sm font-medium">&nbsp;verified</span>
           </p>
           <p v-if="summary.blocker != null && summary.critical != null" class="text-sm tabular-nums text-gray-700 dark:text-gray-200">
-            {{ formatCount(summary.blocker) }} Blocker · {{ formatCount(summary.critical) }} Critical
+            <JiraCountLink :value="summary.blocker" :url="summary.links?.blocker" label="open blocker bugs" suffix="Blocker" />
+            · <JiraCountLink :value="summary.critical" :url="summary.links?.critical" label="open critical bugs" suffix="Critical" />
           </p>
         </div>
         <p v-if="summary.incomplete" role="status" class="mt-1.5 text-sm text-amber-800 dark:text-amber-200">Some linked Jira bugs could not be verified. Use Refresh to retry.</p>
@@ -56,6 +58,7 @@
 
 <script setup>
 import { computed } from 'vue'
+import JiraCountLink from './JiraCountLink.vue'
 import { safeExternalUrl } from '../utils/external-url'
 
 const props = defineProps({ summary: { type: Object, default: null }, loading: { type: Boolean, default: false } })

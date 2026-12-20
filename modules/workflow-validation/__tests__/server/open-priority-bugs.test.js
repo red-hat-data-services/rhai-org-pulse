@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 const { createBugTickets } = require('../../server/bug-tickets')
 const { readOpenPriorityBugs } = require('../../server/open-priority-bugs')
+const { readJiraIssueGroups } = require('../../server/jira-breakdown')
 const { BUGS_INDEX, RUNS_INDEX } = require('../../server/opensearch')
 
 const jiraHost = 'https://jira.example.test'
@@ -22,8 +23,8 @@ const setup = ({ findings = [], pages = [{ issues: [], isLast: true }], failedSe
     return { hits: { hits: rows.map(_source => ({ _source })) } }
   })
   const executionQuery = { term: { telemetry_suite: 'release_gate' } }
-  const get = (issueKeys) => readOpenPriorityBugs(search, { findingQuery: { match_all: {} }, executionQuery, lookup,
-    isClosed: () => false, issueKeys })
+  const get = (issueKeys, occurrenceKeys) => readOpenPriorityBugs(search, { findingQuery: { match_all: {} }, executionQuery, lookup,
+    isClosed: () => false, issueKeys, occurrenceKeys })
   return { get, jiraRequest, search, executionQuery }
 }
 
@@ -91,7 +92,10 @@ describe('Open Blocker and Critical bugs', () => {
         jiraIssue('RHAI-4', { labels: ['rca-scope-internal'] })
       ] }]
     })
-    const { breakdown } = await get(['RHAI-1', 'RHAI-2', 'RHAI-1', 'RHAI-3', 'RHAI-4'])
+    const { breakdown, links } = await get(['RHAI-1', 'RHAI-2', 'RHAI-1', 'RHAI-3', 'RHAI-4'], {
+      total: ['RHAI-1', 'RHAI-2', 'RHAI-3', 'RHAI-4'],
+      opened: ['RHAI-1', 'RHAI-3'], existing: ['RHAI-1', 'RHAI-2'], outcomeUnknown: ['RHAI-4']
+    })
     expect(jiraRequest).toHaveBeenCalledTimes(1)
     expect(breakdown).toMatchObject({
       incomplete: false, unassigned: 1,
@@ -103,6 +107,17 @@ describe('Open Blocker and Critical bugs', () => {
     })
     expect(new URL(breakdown.components[0].url).searchParams.get('jql')).toContain('key IN (RHAI-1, RHAI-2)')
     expect(new URL(breakdown.unassignedUrl).searchParams.get('jql')).toContain('key IN (RHAI-1)')
+    const searches = links => Object.fromEntries(Object.entries(links).map(([group, url]) => [group, new URL(url).searchParams.get('jql')]))
+    expect(searches(breakdown.occurrenceLinks)).toEqual({
+      total: 'key IN (RHAI-1, RHAI-2, RHAI-3, RHAI-4)', opened: 'key IN (RHAI-1, RHAI-3)',
+      existing: 'key IN (RHAI-1, RHAI-2)', outcomeUnknown: 'key IN (RHAI-4)'
+    })
+    expect(searches(breakdown.ticketLinks)).toMatchObject({
+      total: 'key IN (RHAI-1, RHAI-2, RHAI-3, RHAI-4)', open: 'key IN (RHAI-1, RHAI-3)',
+      closed: 'key IN (RHAI-2)', internal: 'key IN (RHAI-4)', openBugs: 'key IN (RHAI-1)', unassigned: 'key IN (RHAI-1)',
+      assigned: 'statusCategory = Done AND statusCategory != Done'
+    })
+    expect(searches(links)).toMatchObject({ total: 'key IN (RHAI-1)', blocker: 'key IN (RHAI-1)' })
   })
 
   it('recovers issues omitted by Jira search and counts a moved issue once by its current key', async () => {
@@ -119,7 +134,7 @@ describe('Open Blocker and Critical bugs', () => {
       if (path.startsWith('/rest/api/3/issue/RHAI-302?')) return jiraIssue('RHAI-302', fields)
       throw new Error('Unexpected Jira request')
     })
-    const result = await get(['RHAI-301', 'RHAI-302', 'RHAI-900'])
+    const result = await get(['RHAI-301', 'RHAI-302', 'RHAI-900'], { existing: ['RHAI-301', 'RHAI-900'] })
     expect(jiraRequest).toHaveBeenCalledTimes(3)
     expect(result).toMatchObject({
       incomplete: false,
@@ -130,11 +145,36 @@ describe('Open Blocker and Critical bugs', () => {
     expect(link).toContain('RHAI-900')
     expect(link).toContain('RHAI-302')
     expect(link).not.toContain('RHAI-301')
+    expect(new URL(result.breakdown.occurrenceLinks.existing).searchParams.get('jql')).toBe('key IN (RHAI-900)')
   })
 
   it('stops before verifying Jira when OpenSearch returns an incomplete result', async () => {
     const { get, jiraRequest } = setup({ failedSearch: true })
     await expect(get()).rejects.toThrow('Incomplete search')
     expect(jiraRequest).not.toHaveBeenCalled()
+  })
+})
+
+describe('Jira occurrence query groups', () => {
+  it('collects exact memberships from every page of the filtered scope', async () => {
+    const bucket = (key, groups) => ({ key: { key }, occurred: {
+      doc_count: Object.values(groups).reduce((total, count) => total + count, 0),
+      outcomes: { buckets: Object.fromEntries(['opened', 'existing', 'outcomeUnknown'].map(group =>
+        [group, { doc_count: groups[group] || 0 }])) }
+    } })
+    const search = vi.fn()
+      .mockResolvedValueOnce({ aggregations: { keys: {
+        buckets: [bucket('RHAI-1', { opened: 1, existing: 3 })], after_key: { key: 'RHAI-1' }
+      } } })
+      .mockResolvedValueOnce({ aggregations: { keys: {
+        buckets: [bucket('RHAI-2', { outcomeUnknown: 1 }), bucket('RHAI-3', {})]
+      } } })
+    const filter = { term: { workflow: 'selected-workflow' } }
+    expect(await readJiraIssueGroups(search, filter, () => false)).toEqual({
+      keys: ['RHAI-1', 'RHAI-2', 'RHAI-3'],
+      occurrences: { total: ['RHAI-1', 'RHAI-2'], opened: ['RHAI-1'], existing: ['RHAI-1'], outcomeUnknown: ['RHAI-2'] }
+    })
+    expect(search.mock.calls[1][1]).toMatchObject({ query: filter, aggs: { keys: { composite: { after: { key: 'RHAI-1' } } } } })
+    expect(search.mock.calls[0][1].aggs.keys.aggs.occurred.filter).toEqual({ exists: { field: 'root_cause_id' } })
   })
 })

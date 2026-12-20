@@ -1,5 +1,6 @@
 const { BUGS_INDEX, RUNS_INDEX, readAll } = require('./opensearch');
 const { jiraBreakdown } = require('./jira-breakdown');
+const { jiraGroupLinks } = require('./bug-tickets');
 
 // Jira-confirmed aliases for historical findings after the RHAI migration.
 const MIGRATED_KEYS = new Map([
@@ -47,7 +48,9 @@ async function readScopedWorkflows(search, executionQuery, findings, isClosed) {
 }
 
 /** Select currently open, high-priority bugs linked to executions in the current view. */
-async function readOpenPriorityBugs(search, { findingQuery, executionQuery, lookup, refresh, isClosed, issueKeys }) {
+async function readOpenPriorityBugs(search, {
+  findingQuery, executionQuery, lookup, refresh, isClosed, issueKeys, occurrenceKeys, jiraHost
+}) {
   const findings = await readAll(search, BUGS_INDEX, {
     query: findingQuery, sort: [{ timestamp: 'desc' }, { root_cause_id: 'asc' }],
     _source: ['bug_key', 'run_id', 'workflow', 'impacted_workflows', 'source']
@@ -75,6 +78,7 @@ async function readOpenPriorityBugs(search, { findingQuery, executionQuery, look
 
   const breakdownKeys = issueKeys && [...new Set(issueKeys.map(jiraKey).filter(Boolean))].sort();
   const { decisions, host } = await lookup([...new Set([...workflowsByKey.keys(), ...(breakdownKeys || [])])], refresh);
+  const linkHost = host || jiraHost;
   const issuesByKey = new Map();
   for (const [recordedKey, workflows] of workflowsByKey) {
     const decision = decisions.get(recordedKey);
@@ -99,16 +103,29 @@ async function readOpenPriorityBugs(search, { findingQuery, executionQuery, look
     const created = Date.parse(text(issue.created));
     issuesByKey.set(key, { key, priority, workflows: [...workflows].sort((a, b) => a.localeCompare(b, 'en')),
       assignee: issue.assignee === null ? 'Unassigned' : text(issue.assignee) || 'Unavailable',
-      createdAt: Number.isFinite(created) ? new Date(created).toISOString() : null, url: issueUrl(host, key) });
+      createdAt: Number.isFinite(created) ? new Date(created).toISOString() : null, url: issueUrl(linkHost, key) });
   }
   const issues = [...issuesByKey.values()];
   const oldestFirst = issue => issue.createdAt ? Date.parse(issue.createdAt) : Infinity;
   issues.sort((a, b) => a.priority.localeCompare(b.priority, 'en') || oldestFirst(a) - oldestFirst(b) || a.key.localeCompare(b.key, 'en'));
   const unavailable = incomplete && !issues.length;
-  const blocker = issues.filter(issue => issue.priority === 'Blocker').length;
-  return { total: unavailable ? null : issues.length, blocker: unavailable ? null : blocker,
-    critical: unavailable ? null : issues.length - blocker, incomplete, issues,
-    ...(breakdownKeys ? { breakdown: jiraBreakdown(breakdownKeys, decisions, host) } : {}) };
+  const blockers = issues.filter(issue => issue.priority === 'Blocker').map(issue => issue.key);
+  const criticals = issues.filter(issue => issue.priority === 'Critical').map(issue => issue.key);
+  const result = { total: unavailable ? null : issues.length, blocker: unavailable ? null : blockers.length,
+    critical: unavailable ? null : criticals.length, incomplete, issues };
+  if (!breakdownKeys) return result;
+
+  const breakdown = jiraBreakdown(breakdownKeys, decisions, linkHost);
+  if (occurrenceKeys) {
+    const currentKeys = Object.fromEntries(Object.entries(occurrenceKeys).map(([group, keys]) => [group, keys.map(raw => {
+      const recorded = jiraKey(raw);
+      return decisions.get(recorded)?.jiraKey || recorded;
+    })]));
+    breakdown.occurrenceLinks = jiraGroupLinks(linkHost, currentKeys);
+  }
+  return { ...result, breakdown, links: jiraGroupLinks(linkHost, {
+    total: issues.map(issue => issue.key), blocker: blockers, critical: criticals
+  }) };
 }
 
 module.exports = { readOpenPriorityBugs };

@@ -28,7 +28,10 @@
           <div class="px-6 py-4 border-b border-gray-100 dark:border-gray-700/60 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ distinct ? 'Jira Issues' : 'Jira Issue Occurrences' }}</h3>
-              <span v-if="!loading" class="text-xs text-gray-500 dark:text-gray-400">{{ total }} {{ distinct ? 'issues' : 'occurrences' }}</span>
+              <JiraCountLink v-if="!loading" :value="total"
+                :url="distinct ? breakdown?.ticketLinks?.total : breakdown?.occurrenceLinks?.total"
+                label="issues in this activity view" :suffix="distinct ? 'issues' : 'occurrences'"
+                class="text-xs text-gray-500 dark:text-gray-400" />
             </div>
             <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300 cursor-pointer">
               <input v-model="distinct" type="checkbox" class="accent-blue-600" @change="reload">
@@ -63,6 +66,7 @@ import { computed, inject, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ServerCrash as ServerCrashIcon } from 'lucide-vue-next'
 import JiraFilterBar from '../components/JiraFilterBar.vue'
 import JiraIssueCounts from '../components/JiraIssueCounts.vue'
+import JiraCountLink from '../components/JiraCountLink.vue'
 import BugRow from '../components/BugRow.vue'
 import OpenPriorityBugsPanel from '../components/OpenPriorityBugsPanel.vue'
 import JiraBreakdownCharts from '../components/JiraBreakdownCharts.vue'

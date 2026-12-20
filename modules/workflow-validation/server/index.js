@@ -23,7 +23,7 @@ const { createBugTickets } = require('./bug-tickets');
 const { FBC_RUN_KEY, fbcRunKey, exactKeyword, normalizeImageTimestamp, readFbcFragment } = require('./fbc-image');
 const { taskAggregations, workflowVerdictAggregation, recoverSkipped, groupCounts, emptyExecutionCounts } = require('./run-summary');
 const { readOpenPriorityBugs } = require('./open-priority-bugs');
-const { readJiraKeys } = require('./jira-breakdown');
+const { readJiraIssueGroups, occurrenceFilters } = require('./jira-breakdown');
 const { markSuiteRuns, addCoverage, suiteRunDetail, readCiJobReferences } = require('./suite-runs');
 const { registerCatalog } = require('./catalog');
 const { createCiStatusLookup } = require('./ci-status');
@@ -1416,7 +1416,7 @@ module.exports = function registerRoutes(router, context) {
    *       - { in: query, name: includeBreakdown, schema: { type: boolean } }
    *       - { in: query, name: refresh, schema: { type: boolean, default: false }, description: Bypass the Jira metadata cache }
    *     responses:
-   *       200: { description: Unique open priority bugs and their count. Incomplete counts reflect verified records and can be null. }
+   *       200: { description: "Unique open priority bugs, linked Jira searches, and optional breakdowns. Incomplete counts reflect verified records and can be null." }
    *       502: { description: OpenSearch search failed or returned incomplete results }
    *       503: { description: OpenSearch unavailable }
    */
@@ -1426,10 +1426,10 @@ module.exports = function registerRoutes(router, context) {
     const executionQuery = await jiraExecutionQuery(q, isClosed);
     const scopedFindings = q.includeBreakdown === 'true' || q.fbc
       ? visibleJiraIssues(await jiraIssueQuery(q, executionQuery)) : null;
-    const issueKeys = q.includeBreakdown === 'true' ? await readJiraKeys(osSearch, scopedFindings, isClosed) : undefined;
+    const groups = q.includeBreakdown === 'true' ? await readJiraIssueGroups(osSearch, scopedFindings, isClosed) : undefined;
     const summary = await readOpenPriorityBugs(osSearch, {
       findingQuery: q.fbc ? scopedFindings : visibleJiraIssues(bugFilters({ ...q, version: '', testSuite: '' })),
-      executionQuery, issueKeys,
+      executionQuery, issueKeys: groups?.keys, occurrenceKeys: groups?.occurrences, jiraHost,
       lookup: enrichBugTickets.lookupPriorityIssues,
       refresh: q.refresh === 'true', isClosed
     });
@@ -1509,7 +1509,6 @@ module.exports = function registerRoutes(router, context) {
     const executionQuery = q.fbc ? await jiraExecutionQuery(q, isClosed) : undefined;
     const query = visibleJiraIssues(await jiraIssueQuery(q, executionQuery));
     const occurred = { value_count: { field: 'root_cause_id' } };
-    const opened = { term: { opened: true } };
     const body = {
       size: distinct ? 0 : size + 1,
       track_total_hits: true,
@@ -1520,11 +1519,8 @@ module.exports = function registerRoutes(router, context) {
       } : {}),
       aggs: {
         total: occurred,
-        opened: { filter: opened, aggs: { count: occurred } },
-        matched: { filter: { bool: {
-          filter: [{ terms: { action: ['EXISTING', 'MATCH'] } }],
-          must_not: [opened]
-        } }, aggs: { count: occurred } },
+        opened: { filter: occurrenceFilters.opened, aggs: { count: occurred } },
+        matched: { filter: occurrenceFilters.existing, aggs: { count: occurred } },
         distinct_jira: { cardinality: { field: 'bug_key', precision_threshold: 40000 } },
         by_category: { terms: { field: 'category', size: 20 } },
         by_action: { terms: { field: 'action', size: 20 } },

@@ -18,14 +18,23 @@ const identity = (row) => JSON.stringify([row.suite, row.invocationId]);
 /** Build the same Jira search for a row or a summary of verified keys. */
 function bugSearchUrl(host, keys, { summary = false } = {}) {
   if (!keys.length) return null;
+  return jiraKeySearchUrl(host, keys, summary ? [LABEL_FILTER, COMPONENT_FILTER] : [LABEL_FILTER]);
+}
+
+/** Generate a JQL search for the exact keys in a displayed group. */
+function jiraKeySearchUrl(host, keys, conditions = []) {
   try {
     const url = new URL('/issues/', host);
     if (url.protocol !== 'https:' || url.username || url.password) return null;
-    const conditions = [`key IN (${keys.join(', ')})`, LABEL_FILTER];
-    if (summary) conditions.push(COMPONENT_FILTER);
-    url.searchParams.set('jql', conditions.join(' AND '));
+    const safeKeys = [...new Set([...keys].filter(key => typeof key === 'string' && JIRA_ISSUE_KEY.test(key)))];
+    const selection = safeKeys.length ? `key IN (${safeKeys.join(', ')})` : 'statusCategory = Done AND statusCategory != Done';
+    url.searchParams.set('jql', [selection, ...conditions].join(' AND '));
     return url.href;
   } catch { return null; }
+}
+
+function jiraGroupLinks(host, groups) {
+  return Object.fromEntries(Object.entries(groups).map(([group, keys]) => [group, jiraKeySearchUrl(host, keys)]));
 }
 
 /** Bound the page's wait for Jira, including shared-client retries. */
@@ -229,4 +238,4 @@ function createBugTickets({ getJiraClient }) {
   return bugTickets;
 }
 
-module.exports = { createBugTickets, bugSearchUrl };
+module.exports = { createBugTickets, bugSearchUrl, jiraGroupLinks };

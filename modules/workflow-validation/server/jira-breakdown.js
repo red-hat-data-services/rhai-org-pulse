@@ -1,40 +1,65 @@
-const { bugSearchUrl } = require('./bug-tickets');
+const { bugSearchUrl, jiraGroupLinks } = require('./bug-tickets');
 const { BUGS_INDEX } = require('./opensearch');
 
-async function readJiraKeys(search, query, isClosed) {
+const opened = { term: { opened: true } };
+const existingAction = { terms: { action: ['EXISTING', 'MATCH'] } };
+const occurrenceFilters = {
+  opened,
+  existing: { bool: { filter: [existingAction], must_not: [opened] } },
+  outcomeUnknown: { bool: { must_not: [opened, existingAction] } }
+};
+
+async function readJiraIssueGroups(search, query, isClosed) {
   const keys = [];
+  const occurrences = { total: [], opened: [], existing: [], outcomeUnknown: [] };
   let after;
   do {
     if (isClosed()) throw new Error('Request closed');
     const result = await search(BUGS_INDEX, {
       size: 0,
       query,
-      aggs: { keys: { composite: {
-        size: 500,
-        sources: [{ key: { terms: { field: 'bug_key' } } }],
-        ...(after ? { after } : {})
-      } } }
+      aggs: { keys: {
+        composite: {
+          size: 500,
+          sources: [{ key: { terms: { field: 'bug_key' } } }],
+          ...(after ? { after } : {})
+        },
+        aggs: { occurred: {
+          filter: { exists: { field: 'root_cause_id' } },
+          aggs: { outcomes: { filters: { filters: occurrenceFilters } } }
+        } }
+      } }
     });
     const page = result.aggregations?.keys;
     if (result.timed_out || result._shards?.failed || !Array.isArray(page?.buckets)) {
       throw new Error('Incomplete Jira issue keys');
     }
     if (!page.buckets.length) break;
-    keys.push(...page.buckets.map(bucket => bucket.key.key));
+    for (const bucket of page.buckets) {
+      const key = bucket.key.key;
+      const { occurred } = bucket;
+      const outcomes = occurred?.outcomes?.buckets;
+      if (!outcomes || !Number.isSafeInteger(occurred.doc_count)
+        || Object.keys(occurrenceFilters).some(group => !Number.isSafeInteger(outcomes[group]?.doc_count))) {
+        throw new Error('Incomplete Jira occurrence groups');
+      }
+      keys.push(key);
+      if (occurred.doc_count > 0) occurrences.total.push(key);
+      for (const group of Object.keys(occurrenceFilters)) {
+        if (outcomes[group].doc_count > 0) occurrences[group].push(key);
+      }
+    }
     if (page.after_key && page.after_key.key === after?.key) throw new Error('Repeated Jira issue cursor');
     after = page.after_key;
   } while (after);
-  return keys;
+  return { keys, occurrences };
 }
 
 function jiraBreakdown(keys, decisions, host) {
   const groups = { components: new Map(), priorities: new Map(), statuses: new Map() };
-  const unassigned = [];
   const seen = new Set();
-  const tickets = {
-    open: 0, closed: 0, internal: 0, statusUnknown: 0,
-    openBugs: { total: 0, assigned: 0, assignmentUnknown: 0 }
-  };
+  const ticketKeys = { open: [], closed: [], internal: [], statusUnknown: [] };
+  const bugKeys = { total: [], assigned: [], unassigned: [], assignmentUnknown: [] };
   let incomplete = false;
   let hasVerifiedIssues = false;
   for (const recordedKey of keys) {
@@ -43,21 +68,21 @@ function jiraBreakdown(keys, decisions, host) {
     if (seen.has(key)) continue;
     seen.add(key);
     if (!decision) {
-      tickets.statusUnknown++;
+      ticketKeys.statusUnknown.push(key);
       incomplete = true;
       continue;
     }
     hasVerifiedIssues = true;
     if (!decision.eligible) {
-      tickets.internal++;
+      ticketKeys.internal.push(key);
       continue;
     }
     const issue = decision.details;
     const isOpen = issue?.status === 'new' || issue?.status === 'indeterminate';
-    if (isOpen) tickets.open++;
-    else if (issue?.status === 'done') tickets.closed++;
+    if (isOpen) ticketKeys.open.push(key);
+    else if (issue?.status === 'done') ticketKeys.closed.push(key);
     else {
-      tickets.statusUnknown++;
+      ticketKeys.statusUnknown.push(key);
       incomplete = true;
     }
     if (!issue) continue;
@@ -74,28 +99,30 @@ function jiraBreakdown(keys, decisions, host) {
       }
     }
     if (isOpen && issue.type?.toLowerCase() === 'bug') {
-      tickets.openBugs.total++;
-      if (issue.assignee === null) unassigned.push(key);
-      else if (typeof issue.assignee === 'string' && issue.assignee.trim()) tickets.openBugs.assigned++;
+      bugKeys.total.push(key);
+      if (issue.assignee === null) bugKeys.unassigned.push(key);
+      else if (typeof issue.assignee === 'string' && issue.assignee.trim()) bugKeys.assigned.push(key);
       else {
-        tickets.openBugs.assignmentUnknown++;
+        bugKeys.assignmentUnknown.push(key);
         incomplete = true;
       }
     } else if (!issue.type) incomplete = true;
   }
+  const counts = groups => Object.fromEntries(Object.entries(groups).map(([key, members]) => [key, members.length]));
   return {
     ...Object.fromEntries(Object.entries(groups).map(([group, buckets]) => [group, [...buckets]
       .map(([label, members]) => ({ label, count: members.length, url: bugSearchUrl(host, members) }))
       .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, 'en'))])),
-    unassigned: !hasVerifiedIssues && incomplete ? null : unassigned.length,
-    unassignedUrl: bugSearchUrl(host, unassigned),
+    unassigned: !hasVerifiedIssues && incomplete ? null : bugKeys.unassigned.length,
+    unassignedUrl: bugSearchUrl(host, bugKeys.unassigned),
     tickets: {
-      ...tickets,
+      ...counts(ticketKeys),
       total: seen.size,
-      openBugs: { ...tickets.openBugs, unassigned: unassigned.length }
+      openBugs: counts(bugKeys)
     },
+    ticketLinks: jiraGroupLinks(host, { ...ticketKeys, ...bugKeys, openBugs: bugKeys.total, total: seen }),
     incomplete
   };
 }
 
-module.exports = { readJiraKeys, jiraBreakdown };
+module.exports = { readJiraIssueGroups, jiraBreakdown, occurrenceFilters };
