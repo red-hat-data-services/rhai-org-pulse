@@ -328,3 +328,23 @@ test.describe('Package Analysis @package-analysis', () => {
     expect(appErrors).toHaveLength(0);
   });
 });
+
+test('Nightly channel switches same-day pipeline history @package-analysis', async ({ page }) => {
+  await page.route('**/nightly-pipelines**', route => {
+    const url = new URL(route.request().url());
+    if (!url.pathname.endsWith('/nightly-pipelines')) return route.fulfill({ json: null });
+    return route.fulfill({ json: {
+      schedule_id: 1,
+      schedules: [{ id: 1, channel: 'cpu' }, { id: 2, channel: 'cuda' }],
+      pipelines: [1, 2].map(id => ({
+        id, schedule_id: id, created_at: '2026-12-19T03:00:00Z',
+        status: 'success', web_url: 'https://gitlab.com/example/project/-/pipelines/' + id,
+      })),
+    } });
+  });
+  await page.goto('/#/product-builds/package-analysis?tab=nightly');
+  const link = page.getByRole('link', { name: /View on GitLab/ }).first();
+  await expect(link).toHaveAttribute('href', /pipelines\/1$/);
+  await page.getByLabel('Nightly channel').selectOption('2');
+  await expect(link).toHaveAttribute('href', /pipelines\/2$/);
+});

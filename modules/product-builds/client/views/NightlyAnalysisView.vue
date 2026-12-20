@@ -81,7 +81,7 @@ function jobCellClass(status) { return JOB_CELL[status] || JOB_CELL._default }
 function jobLabel(status) { return status === 'success' ? 'Pass' : status === 'failed' ? 'Fail' : status }
 
 const {
-  pipelines, schedule, jobs, selectedPipelineId, loading, jobsLoading, error,
+  pipelines, schedule, schedules, scheduleId, jobs, selectedPipelineId, loading, jobsLoading, error,
   packages, packagesLoading, rca, rcaLoading,
   loadPipelines, loadPipelineJobs, loadRca, loadCollectionPackages,
   latestPipeline, successRate, currentStreak, lastSuccess,
@@ -207,17 +207,33 @@ function jobTitle(job) {
   return parts.join(' · ')
 }
 
-onMounted(async () => {
-  await loadPipelines()
+function selectSchedule(id) {
+  scheduleId.value = id
+  selectedPipelineId.value = null
+  jobs.value = null
+  rca.value = null
+  error.value = null
   if (latestPipeline.value) {
     loadPipelineJobs(latestPipeline.value.id)
     loadRca(latestPipeline.value.id)
   }
+}
+
+onMounted(async () => {
+  await loadPipelines()
+  if (!error.value) selectSchedule(scheduleId.value)
 })
 </script>
 
 <template>
   <div>
+    <label v-if="schedules.length > 1" class="mb-4 flex items-center gap-2">
+      Nightly channel
+      <select :value="scheduleId" class="rounded border p-2 dark:bg-gray-800"
+        @change="selectSchedule(Number($event.target.value))">
+        <option v-for="s in schedules" :key="s.id" :value="s.id">{{ s.channel }}</option>
+      </select>
+    </label>
     <!-- Error -->
     <div v-if="error" class="mb-4 p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg text-sm text-red-700 dark:text-red-400">
       {{ error }}

@@ -4,8 +4,11 @@ import { apiRequest } from '@shared/client/services/api.js'
 const BASE = '/modules/product-builds/nightly-pipelines'
 
 export function useNightlyPipelines() {
-  const pipelines = ref([])
-  const schedule = ref(null)
+  const runs = ref([])
+  const schedules = ref([])
+  const scheduleId = ref(null)
+  const schedule = computed(() => schedules.value.find(s => s.id === scheduleId.value))
+  const pipelines = computed(() => runs.value.filter(p => p.schedule_id === scheduleId.value))
   const jobs = ref(null)
   const selectedPipelineId = ref(null)
   const loading = ref(false)
@@ -21,11 +24,12 @@ export function useNightlyPipelines() {
     error.value = null
     try {
       const data = await apiRequest(`${BASE}?limit=${limit}`)
-      pipelines.value = data.pipelines || []
-      schedule.value = data.schedule || null
+      runs.value = data.pipelines || []
+      schedules.value = data.schedules || [data.schedule || {}]
+      scheduleId.value = data.schedules ? data.schedule_id : undefined
     } catch (e) {
       error.value = e.message
-      pipelines.value = []
+      runs.value = []
     } finally {
       loading.value = false
     }
@@ -40,12 +44,14 @@ export function useNightlyPipelines() {
     packages.value = {}
     packagesLoading.value = new Set()
     try {
-      jobs.value = await apiRequest(`${BASE}/${pipelineId}/jobs`)
+      const result = await apiRequest(`${BASE}/${pipelineId}/jobs`)
+      if (pipelineId === selectedPipelineId.value) jobs.value = result
     } catch (e) {
+      if (pipelineId !== selectedPipelineId.value) return
       error.value = e.message
       jobs.value = null
     } finally {
-      jobsLoading.value = false
+      if (pipelineId === selectedPipelineId.value) jobsLoading.value = false
     }
   }
 
@@ -53,11 +59,12 @@ export function useNightlyPipelines() {
     rca.value = null
     rcaLoading.value = true
     try {
-      rca.value = await apiRequest(`${BASE}/${pipelineId}/rca`)
+      const result = await apiRequest(`${BASE}/${pipelineId}/rca`)
+      if (pipelineId === selectedPipelineId.value) rca.value = result
     } catch {
-      rca.value = null
+      if (pipelineId === selectedPipelineId.value) rca.value = null
     } finally {
-      rcaLoading.value = false
+      if (pipelineId === selectedPipelineId.value) rcaLoading.value = false
     }
   }
 
@@ -66,13 +73,17 @@ export function useNightlyPipelines() {
     packagesLoading.value = new Set([...packagesLoading.value, collection])
     try {
       const data = await apiRequest(`${BASE}/${pipelineId}/packages?collection=${encodeURIComponent(collection)}`)
+      if (pipelineId !== selectedPipelineId.value) return
       packages.value = { ...packages.value, [collection]: data }
     } catch (e) {
+      if (pipelineId !== selectedPipelineId.value) return
       packages.value = { ...packages.value, [collection]: { error: e.message } }
     } finally {
-      const next = new Set(packagesLoading.value)
-      next.delete(collection)
-      packagesLoading.value = next
+      if (pipelineId === selectedPipelineId.value) {
+        const next = new Set(packagesLoading.value)
+        next.delete(collection)
+        packagesLoading.value = next
+      }
     }
   }
 
@@ -102,6 +113,8 @@ export function useNightlyPipelines() {
   return {
     pipelines,
     schedule,
+    schedules,
+    scheduleId,
     jobs,
     selectedPipelineId,
     loading,
