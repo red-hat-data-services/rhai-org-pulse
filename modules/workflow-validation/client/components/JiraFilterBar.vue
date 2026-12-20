@@ -60,6 +60,14 @@
         </select>
       </label>
 
+      <label :class="labelClass" class="col-span-2 sm:max-w-60">FBC fragment
+        <select v-model="filters.fbc" aria-label="FBC fragment" :class="inputClass" @change="emitChange">
+          <option value="">All fragments</option>
+          <option v-if="filters.fbc && !fragmentReferences.includes(filters.fbc)" :value="filters.fbc">{{ filters.fbc }}</option>
+          <option v-for="reference in fragmentReferences" :key="reference" :value="reference">{{ reference }}</option>
+        </select>
+      </label>
+
       <label :class="labelClass" class="col-span-2 flex-1 sm:min-w-[15rem]">Search
         <span class="relative">
           <SearchIcon :size="15" class="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
@@ -72,6 +80,10 @@
       Could not load Jira filters.
       <button type="button" class="ml-1 font-semibold underline" @click="retry">Retry</button>
     </div>
+    <p v-if="fragmentsError" role="status" class="mt-3 text-xs text-gray-600 dark:text-gray-300">
+      FBC fragment options unavailable.
+      <button type="button" class="ml-1 font-semibold underline" @click="loadFragments">Retry</button>
+    </p>
   </div>
 </template>
 
@@ -79,17 +91,21 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { Search as SearchIcon } from 'lucide-vue-next'
 import { defaultDateRange, formatDate, formatSuiteName, highestNumberedVersion, useWorkflowValidation } from '../composables/useWorkflowValidation'
+import { compareVersions } from '../../lib/versions'
 
 const filters = defineModel('filters', { type: Object, required: true })
 const emit = defineEmits(['change'])
 const ready = defineModel('ready', { type: Boolean, default: false })
 const loading = defineModel('loading', { type: Boolean, default: true })
-const { getFilters, getTestSuite, getTestSuites, getWorkflows } = useWorkflowValidation()
+const { getFilters, getTestSuite, getTestSuites, getWorkflows, getJiraFbcFragments } = useWorkflowValidation()
 const options = ref({ versions: [], workflows: [], testSuites: [] })
 const workflows = ref([])
 const suiteRuns = ref([])
 const initialized = ref(false)
 const loadError = ref(false)
+const fragmentReferences = ref([])
+const fragmentsError = ref(false)
+let fragmentsRequest
 let selectionRequest = 0
 const inputClass = 'min-w-0 max-w-full text-sm font-normal rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100 px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-red-500/40'
 const labelClass = 'flex min-w-0 max-w-full flex-col gap-1 text-xs font-semibold text-gray-500 dark:text-gray-400'
@@ -206,7 +222,7 @@ async function initialize() {
   try {
     const response = await getFilters({ requireOptions: true })
     if (request !== selectionRequest) return
-    options.value = response
+    options.value = { ...response, versions: [...response.versions].sort((a, b) => compareVersions(b.value, a.value)) }
   } catch {
     if (request === selectionRequest) {
       loadError.value = true
@@ -249,6 +265,19 @@ function retry() {
   else initialize()
 }
 
-onMounted(initialize)
-onBeforeUnmount(() => { selectionRequest += 1 })
+async function loadFragments() {
+  fragmentsRequest?.abort()
+  const controller = new AbortController()
+  fragmentsRequest = controller
+  fragmentsError.value = false
+  try {
+    const { references } = await getJiraFbcFragments({ signal: controller.signal })
+    if (!controller.signal.aborted) fragmentReferences.value = references || []
+  } catch {
+    if (!controller.signal.aborted) fragmentsError.value = true
+  }
+}
+
+onMounted(() => { initialize(); loadFragments() })
+onBeforeUnmount(() => { selectionRequest += 1; fragmentsRequest?.abort() })
 </script>

@@ -11,20 +11,21 @@
       <span v-else-if="bug.bug_key" class="shrink-0 font-mono text-sm font-semibold text-gray-700 dark:text-gray-200">{{ bug.bug_key }}</span>
       <span v-if="bug.occurrenceCount > 1" class="text-xs text-gray-500 dark:text-gray-400">{{ bug.occurrenceCount }} occurrences</span>
       <span
-        class="inline-block px-2.5 py-0.5 rounded-full text-[0.68rem] font-semibold"
-        :class="issueOutcome.tone"
+        class="wv-tinted-badge inline-block px-2.5 py-0.5 rounded-full text-[0.68rem] font-semibold"
+        :style="{ '--wv-tone': `var(--wv-${issueOutcome.tone})` }"
         :title="issueOutcome.detail"
       >{{ issueOutcome.label }}</span>
 
       <p class="flex-1 min-w-[200px] text-sm text-gray-700 dark:text-gray-300">{{ bug.error_summary || '—' }}</p>
     </div>
     <div class="flex flex-wrap gap-x-4 gap-y-1 mt-2 text-xs text-gray-500 dark:text-gray-400">
-      <span v-if="bug.category">Category: {{ String(bug.category).replaceAll('_', ' ') }}</span>
-      <span v-if="bug.rhoaieng_component || bug.component">{{ bug.rhoaieng_component || bug.component }}</span>
+      <span v-if="bug.category">Finding category: {{ String(bug.category).replaceAll('_', ' ') }}</span>
+      <span v-if="bug.rhoaieng_component || bug.component">Jira component: {{ bug.rhoaieng_component || bug.component }}</span>
       <span v-if="bug.execution_rhoai_version || bug.rhoai_version">Version {{ bug.execution_rhoai_version || bug.rhoai_version }}</span>
       <span v-if="bug.workflow">Test: {{ bug.workflow }}</span>
       <span v-if="bug.status">Status: {{ bug.status }}</span>
       <span v-if="bug.confidence">Confidence: {{ bug.confidence }}</span>
+      <span v-if="showFbc">FBC fragment <RunFbcReference :fragment="bug.fbcFragment" /></span>
       <button v-if="bug.execution_id" class="font-medium text-blue-600 hover:underline dark:text-blue-400" @click="$emit('open-test', bug.execution_id)">View test execution →</button>
     </div>
     <details v-if="hasDetails" class="mt-3 text-sm">
@@ -64,10 +65,13 @@
 
 <script setup>
 import { computed } from 'vue'
+import '../styles/workflow-colors.css'
+import RunFbcReference from './RunFbcReference.vue'
 import { safeExternalUrl } from '../utils/external-url'
 import { hasJiraId, isVisibleFinding } from '../utils/product-bugs'
 const props = defineProps({
-  bug: { type: Object, required: true }
+  bug: { type: Object, required: true },
+  showFbc: { type: Boolean, default: false }
 })
 defineEmits(['open-test'])
 
@@ -75,7 +79,7 @@ const issueOutcome = computed(() => {
   if (props.bug.source === 'jira' && !props.bug.execution_id) return {
     label: 'Run link unavailable',
     detail: 'The Jira ticket was filed from a test finding. Its run link is unavailable.',
-    tone: 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300'
+    tone: 'unknown'
   }
   if (!hasJiraId(props.bug)) return {
     label: {
@@ -87,17 +91,17 @@ const issueOutcome = computed(() => {
   if (props.bug.action === 'FILED' || props.bug.opened) return {
     label: 'New Jira issue opened',
     detail: `${props.bug.bug_key} was opened for this finding.`,
-    tone: 'bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300'
+    tone: 'new'
   }
   if (props.bug.action === 'EXISTING' || props.bug.action === 'MATCH') return {
     label: 'Existing Jira issue encountered',
     detail: `This occurrence matched the previously reported issue ${props.bug.bug_key}; no new issue was opened.`,
-    tone: 'bg-teal-100 text-teal-800 dark:bg-teal-900/40 dark:text-teal-300'
+    tone: 'existing'
   }
   return {
     label: 'Jira handling unknown',
     detail: `The telemetry identifies ${props.bug.bug_key}, but does not say whether the issue was new or pre-existing.`,
-    tone: 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300'
+    tone: 'unknown'
   }
 })
 

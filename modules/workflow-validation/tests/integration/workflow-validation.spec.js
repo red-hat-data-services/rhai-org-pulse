@@ -2169,7 +2169,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await page.goto('/#/workflow-validation/activity?jiraScope=all&version=3.6.0&distinct=false')
     await priority
     await expect(page.getByRole('combobox', { name: 'RHOAI Version' })).toHaveValue('3.6.0')
-    await expect(page.getByRole('checkbox', { name: 'Show distinct issues only' })).not.toBeChecked()
+    await expect(page.getByRole('checkbox', { name: 'Show unique issues only' })).not.toBeChecked()
     await expect(page.getByRole('link', { name: 'TEST-36', exact: true })).toBeVisible()
     await expect(first).toHaveCount(0)
   })
@@ -2274,6 +2274,47 @@ test.describe('Workflow Validation module @workflow-validation', () => {
       const url = new URL(latest)
       return ['version', 'testSuite', 'invocationId', 'dateFrom', 'dateTo', 'category'].every((key) => !url.searchParams.has(key))
     }).toBe(true)
+  })
+
+  test('sorts Jira versions and shows interactive FBC and issue breakdowns', async ({ page }) => {
+    const digest = 'sha256:' + 'a'.repeat(58) + 'fed321'
+    const reference = 'quay.io/example/catalog@' + digest
+    const jiraUrl = 'https://jira.example.test/issues/?jql=key%20IN%20%28RHAI-101%29'
+    const bucket = label => ({ label, count: 1, url: jiraUrl })
+    await page.route('**/api/modules/workflow-validation/filters', route => route.fulfill({ json: {
+      versions: ['3.4', '3.6.0-ea.1', '3.6.0', '3.6.0-ea.2', '3.7.0-ea.1'].map(value => ({ value })),
+      workflows: [], testSuites: []
+    } }))
+    await page.route('**/api/modules/workflow-validation/bugs/fbc-fragments', route =>
+      route.fulfill({ json: { references: [reference] } }))
+    await page.route('**/api/modules/workflow-validation/bugs?**', route => route.fulfill({ json: {
+      bugs: [{ id: 'finding', bug_key: 'RHAI-101', category: 'PRODUCT_BUG', action: 'EXISTING',
+        fbcFragment: { digest, reference, status: 'verified' } }],
+      total: 1, kpis: { total: 1, opened: 0, distinctJira: 1 }, byAction: [{ action: 'EXISTING', count: 1 }]
+    } }))
+    await page.route('**/api/modules/workflow-validation/bugs/open-priority?**', route => route.fulfill({ json: {
+      total: 0, blocker: 0, critical: 0, issues: [], breakdown: {
+        components: [bucket('Storage'), bucket('Platform')], priorities: [bucket('Major')],
+        statuses: [bucket('In Progress')], unassigned: 1, unassignedUrl: jiraUrl, incomplete: false
+      }
+    } }))
+    await page.goto('/#/workflow-validation/activity')
+    const versions = page.getByRole('combobox', { name: 'RHOAI Version' })
+    await expect(versions.locator('option')).toHaveText(['All versions', '3.7.0-ea.1', '3.6.0', '3.6.0-ea.2', '3.6.0-ea.1', '3.4'])
+    const fragment = page.getByRole('combobox', { name: 'FBC fragment' })
+    await expect(fragment.locator('option').last()).toHaveAttribute('value', reference)
+    const scoped = page.waitForRequest(request =>
+      new URL(request.url()).pathname.endsWith('/bugs') && new URL(request.url()).searchParams.get('fbc') === reference)
+    await fragment.selectOption(reference)
+    await scoped
+    await expect(page.getByRole('link', { name: 'Storage', exact: true })).toHaveAttribute('href', jiraUrl)
+    await expect(page.getByRole('link', { name: 'Platform', exact: true })).toHaveAttribute('href', jiraUrl)
+    await expect(page.getByRole('link', { name: 'View unassigned bugs in Jira' })).toHaveAttribute('href', jiraUrl)
+    await expect(page.getByRole('group', { name: 'Jira issue counts' }).getByText('Unique Jira Issues', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'How Jira counts are calculated' }).click()
+    await expect(page.getByText(/4 occurrences, 1 new issue, 2 unique issues/)).toBeVisible()
+    await page.getByRole('button', { name: 'fed321' }).click()
+    await expect(page.getByRole('dialog', { name: 'FBC fragment' })).toContainText(reference)
   })
 
   test('updates open priority bugs with the release and recovers independently of the activity list', async ({ page }, testInfo) => {
@@ -2482,8 +2523,8 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(page.getByText('RHAI-123')).toBeVisible()
     await expect(page.getByText('Run link unavailable', { exact: true })).toHaveCount(1)
     await expect(page.getByRole('button', { name: 'View test execution →' })).toBeVisible()
-    await expect(page.getByText('Category: FEATURE REQUEST')).toBeVisible()
-    await expect(page.getByText('Category: FUTURE CATEGORY')).toBeVisible()
+    await expect(page.getByText('Finding category: FEATURE REQUEST')).toBeVisible()
+    await expect(page.getByText('Finding category: FUTURE CATEGORY')).toBeVisible()
     await expect(page.getByText('New Jira issue opened')).toBeVisible()
     await expect(page.getByText('Existing Jira issue encountered')).toBeVisible()
   })
@@ -2504,7 +2545,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
       } })
     })
     await page.goto('/#/workflow-validation/activity')
-    const toggle = page.getByRole('checkbox', { name: 'Show distinct issues only' })
+    const toggle = page.getByRole('checkbox', { name: 'Show unique issues only' })
     await expect(toggle).toBeChecked()
     await expect(page.getByRole('heading', { name: 'Jira Issues', exact: true })).toBeVisible()
     await expect(page.getByText('2 occurrences')).toBeVisible()
@@ -2857,7 +2898,7 @@ test('catalog defaults to external suites and finds a failure older than the lat
   const moreFilters = page.getByText('More filters', { exact: true })
   const internal = page.getByLabel('Display internal suites', { exact: true })
   const suites = page.getByRole('combobox', { name: 'Test suite', exact: true })
-  const areas = page.getByRole('combobox', { name: 'Product area', exact: true })
+  const areas = page.getByRole('combobox', { name: 'Component', exact: true })
   const search = page.getByRole('searchbox', { name: 'Search workflows' })
   const storage = page.getByRole('row').filter({ hasText: 'Connect storage' })
   await expect(internal).toBeHidden()
@@ -2869,7 +2910,7 @@ test('catalog defaults to external suites and finds a failure older than the lat
   await expect(page.getByRole('link', { name: 'Internal regression' })).toHaveCount(0)
 
   await suites.selectOption('aramco')
-  await expect(areas.locator('option')).toHaveText(['All product areas', 'Model serving', 'Platform', 'Storage'])
+  await expect(areas.locator('option')).toHaveText(['All components', 'Model serving', 'Platform', 'Storage'])
   await areas.selectOption('Model serving')
   const workflowColumn = page.getByRole('columnheader', { name: 'Workflow', exact: true })
   const firstWorkflow = page.getByRole('table').locator('tbody tr').first()

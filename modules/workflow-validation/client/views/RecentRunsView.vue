@@ -116,7 +116,7 @@
                   <button v-if="run.fbcFragment" type="button" aria-haspopup="dialog"
                     class="cursor-pointer rounded font-medium text-primary-700 underline hover:text-primary-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 dark:text-primary-300"
                     :class="{ 'font-mono': run.fbcFragment.digest }"
-                    @click.stop="openFbc(run.fbcFragment, $event.currentTarget)" @keydown.enter.stop>{{ fbcLabel(run.fbcFragment) }}</button>
+                    @click.stop="openFbc(run.fbcFragment, $event.currentTarget)" @keydown.enter.stop>{{ fbcFragmentLabel(run.fbcFragment) }}</button>
                   <span v-else class="text-gray-500 dark:text-gray-400">FBC not recorded</span>
                 </td>
                 <td class="whitespace-nowrap px-5 py-4 text-gray-600 dark:text-gray-300">
@@ -178,6 +178,7 @@ import CiStatusBadge from '../components/CiStatusBadge.vue'
 import RecentVersionSelect from '../components/RecentVersionSelect.vue'
 import RecentFilterSelect from '../components/RecentFilterSelect.vue'
 import RunFbcDialog from '../components/RunFbcDialog.vue'
+import { fbcFragmentLabel } from '../utils/fbc-reference'
 import VersionSummaryPanel from '../components/VersionSummaryPanel.vue'
 import WorkflowLoadingResults from '../components/WorkflowLoadingResults.vue'
 import * as versionRules from '../../lib/versions.js'
@@ -198,9 +199,9 @@ const columns = [
 const countColumns = [
   { key: 'workflows', label: 'Workflows' },
   { key: 'tasks', label: 'Tasks' },
-  { key: 'passed', label: 'Passed', tone: 'text-emerald-600 dark:text-emerald-400' },
-  { key: 'failed', label: 'Failed', tone: 'text-red-600 dark:text-red-400' },
-  { key: 'skipped', label: 'Skipped', tone: 'text-amber-600 dark:text-amber-400' },
+  { key: 'passed', label: 'Passed', tone: 'text-[color:var(--wv-pass)]' },
+  { key: 'failed', label: 'Failed', tone: 'text-[color:var(--wv-fail)]' },
+  { key: 'skipped', label: 'Skipped', tone: 'text-[color:var(--wv-skip)]' },
   { key: 'bugs', label: 'Bugs' }
 ]
 const columnWidths = [20, 8, 13, 13, 11, 8, 5, 6, 5, 6, 5]
@@ -296,10 +297,6 @@ const summary = ref(emptySummary()), bugFilterIncomplete = ref(false)
 const tableScroll = ref(null), chipList = ref(null), clearFiltersButton = ref(null)
 const selectedFbc = ref(null)
 let fbcTrigger
-function fbcLabel(fragment) {
-  if (fragment.digest) return fragment.digest.slice(-6)
-  return fragment.reference?.split('/').at(-1).includes(':') ? 'View tag' : 'FBC unavailable'
-}
 function openFbc(fragment, trigger) {
   fbcTrigger = trigger
   selectedFbc.value = fragment

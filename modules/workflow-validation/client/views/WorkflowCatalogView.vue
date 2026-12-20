@@ -37,7 +37,7 @@ const extraFilters = [
 const showComparison = computed(() => params.value.compare === 'true' && result.value?.head?.is_default_branch === false)
 const columns = computed(() => [
   { field: 'workflow', label: 'Workflow', firstDirection: 'asc' },
-  { field: 'area', label: 'Product area', firstDirection: 'asc' },
+  { field: 'area', label: 'Component', firstDirection: 'asc' },
   { field: 'tasks', label: 'Tasks', firstDirection: 'desc' },
   { field: 'latest', label: 'Latest result', firstDirection: 'desc' },
   { field: 'duration', label: 'Duration', firstDirection: 'desc' },
@@ -165,12 +165,12 @@ const executionHref = (row, execution = row.latest) => catalogHref('run-detail',
         </select>
       </label>
       <label class="grid gap-1 text-sm font-medium">
-        Product area
+        Component
         <select :value="params.area" :disabled="!areaOptions" :class="[catalogControl, 'disabled:opacity-60']"
           @change="update({ area: $event.target.value })">
-          <option v-if="!areaOptions" :value="params.area">{{ loading ? 'Loading product areas…' : 'Product areas unavailable' }}</option>
+          <option v-if="!areaOptions" :value="params.area">{{ loading ? 'Loading components…' : 'Components unavailable' }}</option>
           <template v-else>
-            <option value="">All product areas</option>
+            <option value="">All components</option>
             <option v-for="area in areaOptions" :key="area" :value="area">{{ area }}</option>
           </template>
         </select>

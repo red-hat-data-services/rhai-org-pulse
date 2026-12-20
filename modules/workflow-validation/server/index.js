@@ -23,6 +23,7 @@ const { createBugTickets } = require('./bug-tickets');
 const { FBC_RUN_KEY, fbcRunKey, exactKeyword, normalizeImageTimestamp, readFbcFragment } = require('./fbc-image');
 const { taskAggregations, workflowVerdictAggregation, recoverSkipped, groupCounts, emptyExecutionCounts } = require('./run-summary');
 const { readOpenPriorityBugs } = require('./open-priority-bugs');
+const { readJiraKeys } = require('./jira-breakdown');
 const { markSuiteRuns, addCoverage, suiteRunDetail, readCiJobReferences } = require('./suite-runs');
 const { registerCatalog } = require('./catalog');
 const { createCiStatusLookup } = require('./ci-status');
@@ -496,9 +497,9 @@ module.exports = function registerRoutes(router, context) {
     return (test) => test.workflow_id ? byId.get(test.workflow_id) : byName.get(test.workflow);
   }
 
-  async function executionLinks(q) {
+  async function executionLinks(q, query = runFilters(q)) {
     const hits = await searchAll(RUNS_INDEX, {
-      query: runFilters(q),
+      query,
       sort: [{ timestamp: 'asc' }, { execution_id: 'asc' }],
       _source: ['execution_id', 'invocation_id', 'workflow']
     });
@@ -529,12 +530,12 @@ module.exports = function registerRoutes(router, context) {
     return query;
   }
 
-  async function jiraIssueQuery(q) {
-    if (!q.version) return rootCauseQuery(q);
+  async function jiraIssueQuery(q, executionQuery) {
+    if (!q.version && !q.fbc) return rootCauseQuery(q);
     // The Jira dropdown lists execution versions. Match each finding by the
     // linked invocation and workflow, since a finding can store a shorter version.
     const runsByWorkflow = new Map();
-    for (const { invocation_id, workflow } of await executionLinks({ ...q, q: '' })) {
+    for (const { invocation_id, workflow } of await executionLinks({ ...q, q: '' }, executionQuery)) {
       if (!invocation_id || !workflow) continue;
       if (!runsByWorkflow.has(workflow)) runsByWorkflow.set(workflow, new Set());
       runsByWorkflow.get(workflow).add(invocation_id);
@@ -547,6 +548,58 @@ module.exports = function registerRoutes(router, context) {
     } }));
     return addFilter(bugFilters({ ...q, version: '', testSuite: '' }),
       { bool: { should: matches, minimum_should_match: 1 } });
+  }
+
+  async function jiraFbcRows(rows, isClosed) {
+    if (!rows.length) return [];
+    const { client } = await getRuntimeClient();
+    const fields = await imageMetadataFields(client);
+    return fields.fbcExecutionField ? addImageMetadata(rows, osSearch, fields, isClosed) : [];
+  }
+
+  async function jiraExecutionQuery(q, isClosed) {
+    const query = runFilters({ ...q, q: '' });
+    if (!q.fbc) return query;
+    if (typeof q.fbc !== 'string' || q.fbc.length > 512) {
+      throw Object.assign(new Error('Invalid FBC fragment filter'), { code: 'BAD_REQUEST' });
+    }
+    const { client } = await getRuntimeClient();
+    const fields = await imageMetadataFields(client);
+    if (!fields.fbcExecutionField) return { match_none: {} };
+    const candidates = await searchAll(IMAGES_INDEX, {
+      query: { term: { 'fbc_fragment.reference': q.fbc } },
+      sort: [{ 'fbc_fragment.observed_at': 'desc' }, { [fields.fbcExecutionField]: 'asc' }],
+      _source: ['telemetry_suite', 'invocation_id']
+    });
+    const rows = new Map();
+    for (const { _source: source } of candidates) {
+      if (!source?.telemetry_suite || !source.invocation_id) continue;
+      const row = { suite: source.telemetry_suite, invocationId: source.invocation_id };
+      rows.set(fbcRunKey(row.suite, row.invocationId), row);
+    }
+    const bySuite = new Map();
+    for (const row of await jiraFbcRows([...rows.values()], isClosed) || []) {
+      if (row.fbcFragment?.reference !== q.fbc) continue;
+      if (!bySuite.has(row.suite)) bySuite.set(row.suite, []);
+      bySuite.get(row.suite).push(row.invocationId);
+    }
+    if (!bySuite.size) return { match_none: {} };
+    const should = [...bySuite].map(([suite, invocationIds]) => ({ bool: { filter: [
+      { term: { telemetry_suite: suite } }, { terms: { invocation_id: invocationIds } }
+    ] } }));
+    return addFilter(query, { bool: { should, minimum_should_match: 1 } });
+  }
+
+  async function jiraPageFragments(executions, isClosed) {
+    const subjects = new Map();
+    for (const { _source: source } of executions) {
+      if (source?.telemetry_suite && source.invocation_id) {
+        const row = { suite: source.telemetry_suite, invocationId: source.invocation_id };
+        subjects.set(fbcRunKey(row.suite, row.invocationId), row);
+      }
+    }
+    const enriched = await jiraFbcRows([...subjects.values()], isClosed);
+    return new Map((enriched || []).map(row => [fbcRunKey(row.suite, row.invocationId), row.fbcFragment]));
   }
 
   async function productBugFindings(q, { invocationIds = [], workflows = [] } = {}) {
@@ -1349,7 +1402,7 @@ module.exports = function registerRoutes(router, context) {
    * @openapi
    * /api/modules/workflow-validation/bugs/open-priority:
    *   get:
-   *     summary: Open Blocker and Critical Jira bugs linked to the selected workflow executions
+   *     summary: Open Blocker and Critical Jira bugs and optional issue breakdowns for the selected scope
    *     tags: [Workflow Validation]
    *     parameters:
    *       - { in: query, name: version, schema: { type: string }, description: Match the version on linked workflow executions. }
@@ -1359,6 +1412,8 @@ module.exports = function registerRoutes(router, context) {
    *       - { in: query, name: q, schema: { type: string } }
    *       - { in: query, name: dateFrom, schema: { type: string } }
    *       - { in: query, name: dateTo, schema: { type: string } }
+   *       - { in: query, name: fbc, schema: { type: string }, description: Match the exact FBC fragment reference. }
+   *       - { in: query, name: includeBreakdown, schema: { type: boolean } }
    *       - { in: query, name: refresh, schema: { type: boolean, default: false }, description: Bypass the Jira metadata cache }
    *     responses:
    *       200: { description: Unique open priority bugs and their count. Incomplete counts reflect verified records and can be null. }
@@ -1368,13 +1423,52 @@ module.exports = function registerRoutes(router, context) {
   router.get('/bugs/open-priority', requireAuth, safe(async function (req, res) {
     const q = req.query;
     const isClosed = () => Boolean(res.destroyed);
+    const executionQuery = await jiraExecutionQuery(q, isClosed);
+    const scopedFindings = q.includeBreakdown === 'true' || q.fbc
+      ? visibleJiraIssues(await jiraIssueQuery(q, executionQuery)) : null;
+    const issueKeys = q.includeBreakdown === 'true' ? await readJiraKeys(osSearch, scopedFindings, isClosed) : undefined;
     const summary = await readOpenPriorityBugs(osSearch, {
-      findingQuery: visibleJiraIssues(bugFilters({ ...q, version: '', testSuite: '' })),
-      executionQuery: runFilters({ ...q, q: '' }),
+      findingQuery: q.fbc ? scopedFindings : visibleJiraIssues(bugFilters({ ...q, version: '', testSuite: '' })),
+      executionQuery, issueKeys,
       lookup: enrichBugTickets.lookupPriorityIssues,
       refresh: q.refresh === 'true', isClosed
     });
     if (!isClosed()) res.json(summary);
+  }));
+
+  /**
+   * @openapi
+   * /api/modules/workflow-validation/bugs/fbc-fragments:
+   *   get:
+   *     summary: Exact FBC fragment references from recorded runs
+   *     tags: [Workflow Validation]
+   *     responses:
+   *       200: { description: Recorded fragment filter options }
+   */
+  router.get('/bugs/fbc-fragments', requireAuth, safe(async function (_req, res) {
+    const references = [];
+    let after;
+    do {
+      if (res.destroyed) return;
+      const result = await osSearch(IMAGES_INDEX, {
+        size: 0,
+        query: { exists: { field: FBC_RUN_KEY } },
+        aggs: { references: { composite: {
+          size: 250,
+          sources: [{ reference: { terms: { field: 'fbc_fragment.reference' } } }],
+          ...(after ? { after } : {})
+        } } }
+      });
+      const page = result.aggregations?.references;
+      if (result.timed_out || result._shards?.failed || !Array.isArray(page?.buckets)) {
+        throw new Error('Incomplete FBC fragment options');
+      }
+      if (!page.buckets.length) break;
+      references.push(...page.buckets.map(bucket => bucket.key.reference));
+      if (page.after_key && page.after_key.reference === after?.reference) throw new Error('Repeated FBC fragment cursor');
+      after = page.after_key;
+    } while (after);
+    res.json({ references });
   }));
 
   /**
@@ -1393,6 +1487,8 @@ module.exports = function registerRoutes(router, context) {
    *       - { in: query, name: q, schema: { type: string }, description: Failure summary text }
    *       - { in: query, name: dateFrom, schema: { type: string, format: date } }
    *       - { in: query, name: dateTo, schema: { type: string, format: date } }
+   *       - { in: query, name: fbc, schema: { type: string }, description: Match the exact FBC fragment reference. }
+   *       - { in: query, name: includeFbc, schema: { type: boolean }, description: Include fragment metadata on linked occurrences. }
    *       - { in: query, name: distinct, schema: { type: boolean, default: false }, description: Group by Jira key and return the latest matching occurrence per issue }
    *       - { in: query, name: cursor, schema: { type: string }, description: Opaque pagination cursor for the selected mode }
    *       - { in: query, name: size, schema: { type: integer, default: 50 } }
@@ -1408,7 +1504,10 @@ module.exports = function registerRoutes(router, context) {
       err.code = 'BAD_REQUEST';
       throw err;
     }
-    const query = visibleJiraIssues(await jiraIssueQuery(req.query));
+    const q = req.query;
+    const isClosed = () => Boolean(res.destroyed);
+    const executionQuery = q.fbc ? await jiraExecutionQuery(q, isClosed) : undefined;
+    const query = visibleJiraIssues(await jiraIssueQuery(q, executionQuery));
     const body = {
       size: distinct ? 0 : size + 1,
       track_total_hits: true,
@@ -1449,18 +1548,25 @@ module.exports = function registerRoutes(router, context) {
     // Naming mismatch: RCA run_id is looked up as execution invocation_id.
     // Execution run_id is obsolete legacy ETL data and is never this join key.
     const linkedExecutions = occurrenceRunIds.length ? await searchAll(RUNS_INDEX, {
-      query: req.query.version
-        ? addFilter(runFilters({ version: req.query.version }), { terms: { invocation_id: occurrenceRunIds } })
+      query: executionQuery || q.version || q.testSuite
+        ? addFilter(executionQuery || runFilters({ version: q.version, testSuite: q.testSuite }), { terms: { invocation_id: occurrenceRunIds } })
         : { terms: { invocation_id: occurrenceRunIds } },
       sort: [{ timestamp: 'desc' }, { execution_id: 'asc' }],
-      _source: ['execution_id', 'invocation_id', 'workflow', 'rhoai_version']
+      _source: ['execution_id', 'invocation_id', 'workflow', 'rhoai_version', 'telemetry_suite']
     }) : [];
+    const fragments = q.fbc || q.includeFbc === 'true'
+      ? await jiraPageFragments(linkedExecutions, isClosed).catch((error) => {
+        if (q.fbc) throw error;
+        return new Map();
+      }) : new Map();
     const executionByOccurrence = new Map();
     for (const execution of linkedExecutions) {
       const source = execution._source || {};
       const key = `${source.invocation_id || ''}\u0000${source.workflow || ''}`;
       if (!executionByOccurrence.has(key)) executionByOccurrence.set(key, {
-        execution_id: source.execution_id || execution._id, execution_rhoai_version: source.rhoai_version
+        execution_id: source.execution_id || execution._id,
+        execution_rhoai_version: source.rhoai_version,
+        fbcFragment: fragments.get(fbcRunKey(source.telemetry_suite, source.invocation_id))
       });
     }
     res.json({

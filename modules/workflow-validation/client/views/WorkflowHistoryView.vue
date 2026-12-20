@@ -35,8 +35,8 @@
             <div class="flex items-center justify-between mb-4">
               <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">Task Pass / Fail per Execution</h3>
               <div class="flex items-center gap-4 text-xs text-gray-500 dark:text-gray-400">
-                <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-sm bg-green-500"></span>Passed</span>
-                <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-sm bg-red-500"></span>Failed</span>
+                <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-sm bg-[var(--wv-pass)]"></span>Passed</span>
+                <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-sm bg-[var(--wv-fail)]"></span>Failed</span>
               </div>
             </div>
             <div v-if="runs.length" class="relative" style="height: 240px"><Bar :data="outcomeData" :options="outcomeOptions" /></div>
@@ -102,6 +102,7 @@
 </template>
 
 <script setup>
+import { useWorkflowColors } from '../composables/useWorkflowColors'
 import { computed, inject, ref, watch } from 'vue'
 import { ChevronLeft as ChevronLeftIcon } from 'lucide-vue-next'
 import { Bar, Line } from 'vue-chartjs'
@@ -169,11 +170,12 @@ const labels = computed(() => runs.value.map((r) => {
   return `${r.rhoai_version || 'Unknown version'} · ${date}`
 }))
 
+const colors = useWorkflowColors()
 const outcomeData = computed(() => ({
   labels: labels.value,
   datasets: [
-    { label: 'Passed', data: runs.value.map((r) => r.tasks_passed ?? null), backgroundColor: '#22c55e', stack: 't', borderRadius: 3 },
-    { label: 'Failed', data: runs.value.map((r) => r.tasks_failed ?? null), backgroundColor: '#ef4444', stack: 't', borderRadius: 3 }
+    { label: 'Passed', data: runs.value.map((r) => r.tasks_passed ?? null), backgroundColor: colors.value.pass, stack: 't', borderRadius: 3 },
+    { label: 'Failed', data: runs.value.map((r) => r.tasks_failed ?? null), backgroundColor: colors.value.fail, stack: 't', borderRadius: 3 }
   ]
 }))
 const outcomeOptions = {
@@ -194,7 +196,7 @@ const durationData = computed(() => ({
     borderColor: '#0ea5e9',
     backgroundColor: 'rgba(14,165,233,0.12)',
     borderWidth: 2, pointRadius: 3, pointHoverRadius: 5, tension: 0.3, fill: true,
-    pointBackgroundColor: runs.value.map((r) => ({ PASS: '#22c55e', FAIL: '#ef4444', SKIP: '#f97316' })[recordedTestOutcome(r)] || '#94a3b8')
+    pointBackgroundColor: runs.value.map((r) => ({ PASS: colors.value.pass, FAIL: colors.value.fail, SKIP: colors.value.skip })[recordedTestOutcome(r)] || colors.value.unknown)
   }]
 }))
 const durationOptions = {

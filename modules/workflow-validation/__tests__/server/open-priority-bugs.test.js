@@ -22,7 +22,8 @@ const setup = ({ findings = [], pages = [{ issues: [], isLast: true }], failedSe
     return { hits: { hits: rows.map(_source => ({ _source })) } }
   })
   const executionQuery = { term: { telemetry_suite: 'release_gate' } }
-  const get = () => readOpenPriorityBugs(search, { findingQuery: { match_all: {} }, executionQuery, lookup, isClosed: () => false })
+  const get = (issueKeys) => readOpenPriorityBugs(search, { findingQuery: { match_all: {} }, executionQuery, lookup,
+    isClosed: () => false, issueKeys })
   return { get, jiraRequest, search, executionQuery }
 }
 
@@ -76,6 +77,29 @@ describe('Open Blocker and Critical bugs', () => {
       issues: [{ key: 'RHAI-1', workflows: ['Deploy a model'] }] })
     expect(jiraRequest.mock.calls[0][1].body.jql).toBe('key IN (RHAI-1)')
     expect(search.mock.calls[0][1]._source).toContain('source')
+  })
+
+  it('counts distinct issues in every Jira component and counts only open unassigned bugs', async () => {
+    const open = { name: 'In Progress', statusCategory: { key: 'indeterminate' } }
+    const closed = { name: 'Closed', statusCategory: { key: 'done' } }
+    const { get, jiraRequest } = setup({
+      findings: [finding('RHAI-1', 'run-a', 'workflow-a')],
+      pages: [{ isLast: true, issues: [
+        jiraIssue('RHAI-1', { assignee: null, status: open, components: [{ name: 'Storage' }, { name: 'Platform' }] }),
+        jiraIssue('RHAI-2', { assignee: null, status: closed, components: [{ name: 'Platform' }] }),
+        jiraIssue('RHAI-3', { assignee: null, status: open, issuetype: { name: 'Story' }, components: [] })
+      ] }]
+    })
+    const { breakdown } = await get(['RHAI-1', 'RHAI-2', 'RHAI-1', 'RHAI-3'])
+    expect(jiraRequest).toHaveBeenCalledTimes(1)
+    expect(breakdown).toMatchObject({
+      incomplete: false, unassigned: 1,
+      components: [{ label: 'Platform', count: 2 }, { label: 'No component', count: 1 }, { label: 'Storage', count: 1 }],
+      priorities: [{ label: 'Blocker', count: 3 }],
+      statuses: [{ label: 'In Progress', count: 2 }, { label: 'Closed', count: 1 }]
+    })
+    expect(new URL(breakdown.components[0].url).searchParams.get('jql')).toContain('key IN (RHAI-1, RHAI-2)')
+    expect(new URL(breakdown.unassignedUrl).searchParams.get('jql')).toContain('key IN (RHAI-1)')
   })
 
   it('stops before verifying Jira when OpenSearch returns an incomplete result', async () => {

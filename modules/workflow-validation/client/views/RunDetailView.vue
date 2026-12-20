@@ -49,7 +49,7 @@
           <div><span class="text-gray-500 dark:text-gray-400">Cluster:</span> <span class="text-gray-800 dark:text-gray-200 break-all">{{ run.cluster_name || '—' }}</span></div>
           <div v-if="run.telemetry_origin"><span class="text-gray-500 dark:text-gray-400">Origin:</span> <span class="text-gray-800 dark:text-gray-200">{{ run.telemetry_origin }}</span></div>
           <div v-if="run.classification"><span class="text-gray-500 dark:text-gray-400">RCA:</span> <StatusBadge :value="run.classification" /></div>
-          <div v-if="run.rhoaieng_component"><span class="text-gray-500 dark:text-gray-400">Component:</span> <span class="text-gray-800 dark:text-gray-200">{{ run.rhoaieng_component }}</span></div>
+          <div v-if="run.rhoaieng_component"><span class="text-gray-500 dark:text-gray-400">Jira component:</span> <span class="text-gray-800 dark:text-gray-200">{{ run.rhoaieng_component }}</span></div>
         </div>
 
         <!-- Root cause cards -->
@@ -85,7 +85,7 @@
                 <span class="text-sm text-gray-800 dark:text-gray-200 font-medium">{{ t.task || 'Unknown task' }}</span>
               </div>
               <p v-if="t.reason" class="text-xs mt-1 pl-1 italic"
-                :class="String(t.status).toUpperCase() === 'FAIL' ? 'text-red-600 dark:text-red-400' : 'text-gray-500 dark:text-gray-400'">
+                :class="String(t.status).toUpperCase() === 'FAIL' ? 'text-[color:var(--wv-fail)]' : 'text-gray-500 dark:text-gray-400'">
                 {{ t.reason }}
               </p>
             </div>

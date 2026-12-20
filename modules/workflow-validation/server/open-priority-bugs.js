@@ -1,4 +1,5 @@
 const { BUGS_INDEX, RUNS_INDEX, readAll } = require('./opensearch');
+const { jiraBreakdown } = require('./jira-breakdown');
 
 // Jira-confirmed aliases for historical findings after the RHAI migration.
 const MIGRATED_KEYS = new Map([
@@ -14,6 +15,10 @@ const MIGRATED_KEYS = new Map([
 const OPEN_STATUSES = new Set(['new', 'indeterminate']);
 const PRIORITIES = new Map([['blocker', 'Blocker'], ['critical', 'Critical']]);
 const text = value => typeof value === 'string' ? value.trim() : '';
+const jiraKey = value => {
+  const key = text(value).toUpperCase();
+  return /^[A-Z][A-Z0-9_]*-\d+$/.test(key) ? MIGRATED_KEYS.get(key) ?? key : null;
+};
 
 function issueUrl(host, key) {
   try {
@@ -42,7 +47,7 @@ async function readScopedWorkflows(search, executionQuery, findings, isClosed) {
 }
 
 /** Select currently open, high-priority bugs linked to executions in the current view. */
-async function readOpenPriorityBugs(search, { findingQuery, executionQuery, lookup, refresh, isClosed }) {
+async function readOpenPriorityBugs(search, { findingQuery, executionQuery, lookup, refresh, isClosed, issueKeys }) {
   const findings = await readAll(search, BUGS_INDEX, {
     query: findingQuery, sort: [{ timestamp: 'desc' }, { root_cause_id: 'asc' }],
     _source: ['bug_key', 'run_id', 'workflow', 'impacted_workflows', 'source']
@@ -62,14 +67,14 @@ async function readOpenPriorityBugs(search, { findingQuery, executionQuery, look
     if (!workflows.length || scope.has(undefined) || scope.has(null) || scope.has('')) incomplete = true;
     const labels = workflows.map(workflow => scope.get(workflow)).filter(Boolean);
     if (!labels.length) continue;
-    const recorded = text(finding.bug_key).toUpperCase();
-    if (!/^[A-Z][A-Z0-9_]*-\d+$/.test(recorded)) { incomplete = true; continue; }
-    const key = MIGRATED_KEYS.get(recorded) ?? recorded;
+    const key = jiraKey(finding.bug_key);
+    if (!key) { incomplete = true; continue; }
     if (!workflowsByKey.has(key)) workflowsByKey.set(key, new Set());
     for (const label of labels) workflowsByKey.get(key).add(label);
   }
 
-  const { decisions, host } = await lookup([...workflowsByKey.keys()], refresh);
+  const breakdownKeys = issueKeys && [...new Set(issueKeys.map(jiraKey).filter(Boolean))].sort();
+  const { decisions, host } = await lookup([...new Set([...workflowsByKey.keys(), ...(breakdownKeys || [])])], refresh);
   const issues = [];
   for (const [key, workflows] of workflowsByKey) {
     const decision = decisions.get(key);
@@ -95,7 +100,8 @@ async function readOpenPriorityBugs(search, { findingQuery, executionQuery, look
   const unavailable = incomplete && !issues.length;
   const blocker = issues.filter(issue => issue.priority === 'Blocker').length;
   return { total: unavailable ? null : issues.length, blocker: unavailable ? null : blocker,
-    critical: unavailable ? null : issues.length - blocker, incomplete, issues };
+    critical: unavailable ? null : issues.length - blocker, incomplete, issues,
+    ...(breakdownKeys ? { breakdown: jiraBreakdown(breakdownKeys, decisions, host) } : {}) };
 }
 
 module.exports = { readOpenPriorityBugs };

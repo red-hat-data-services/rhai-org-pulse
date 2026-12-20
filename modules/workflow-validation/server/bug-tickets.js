@@ -82,6 +82,10 @@ function createBugTickets({ getJiraClient }) {
             const details = includeDetails && eligible ? {
               type: issue.fields.issuetype?.name,
               status: issue.fields.status?.statusCategory?.key,
+              statusName: issue.fields.status?.name,
+              components: Array.isArray(issue.fields.components)
+                && issue.fields.components.every(component => typeof component?.name === 'string')
+                ? issue.fields.components.map(component => component.name) : undefined,
               priority: issue.fields.priority === null ? null : issue.fields.priority?.name,
               assignee: issue.fields.assignee === null ? null : issue.fields.assignee?.displayName,
               created: issue.fields.created

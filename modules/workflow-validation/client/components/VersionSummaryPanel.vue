@@ -39,7 +39,7 @@
             <dl aria-label="Task outcomes" class="summary-task-cards grid gap-2">
               <div v-for="metric in taskMetrics" :key="metric.key" :data-testid="`summary-${metric.key}`"
                 class="min-w-0 rounded-lg px-2.5 py-2 text-center"
-                :class="summary[metric.key] > 0 ? 'text-white' : neutralCardClass"
+                :class="summary[metric.key] > 0 ? 'text-[color:var(--wv-solid-foreground)]' : neutralCardClass"
                 :style="summary[metric.key] > 0 ? { backgroundColor: metric.color } : undefined">
                 <dt class="text-xs font-semibold">
                   {{ metric.label }}
@@ -107,6 +107,7 @@
 </template>
 
 <script setup>
+import '../styles/workflow-colors.css'
 import { computed } from 'vue'
 import OutcomeDonut from './OutcomeDonut.vue'
 import { safeExternalUrl } from '../utils/external-url'
@@ -118,15 +119,15 @@ const formatter = new Intl.NumberFormat('en-US')
 const formatCount = value => value == null ? '—' : formatter.format(value)
 const neutralCardClass = 'bg-gray-50 text-gray-900 dark:bg-gray-900/45 dark:text-gray-100'
 const outcomes = [
-  { key: 'passed', label: 'Passed', color: '#15803d' },
-  { key: 'failed', label: 'Failed', color: '#b91c1c' },
-  { key: 'skipped', label: 'Skipped', color: '#a16207' }
+  { key: 'passed', label: 'Passed', color: 'var(--wv-pass)' },
+  { key: 'failed', label: 'Failed', color: 'var(--wv-fail)' },
+  { key: 'skipped', label: 'Skipped', color: 'var(--wv-skip)' }
 ]
-const taskMetrics = [{ key: 'tasks', label: 'Total tasks', color: '#334155' }, ...outcomes]
+const taskMetrics = [{ key: 'tasks', label: 'Total tasks', color: 'var(--wv-unknown)' }, ...outcomes]
 const workflowMetrics = [
   ...outcomes,
-  { key: 'errors', label: 'Execution errors', color: '#9f1239' },
-  { key: 'unknown', label: 'Unknown verdict', color: '#64748b' },
+  { key: 'errors', label: 'Execution errors', color: 'var(--wv-error)' },
+  { key: 'unknown', label: 'Unknown verdict', color: 'var(--wv-unknown)' },
 ]
 const taskOutcomes = computed(() => outcomes.map(outcome => ({ ...outcome, count: props.summary[outcome.key] })))
 const workflowOutcomes = computed(() => workflowMetrics.map(outcome => ({ ...outcome, count: props.summary.workflowOutcomes?.[outcome.key] })))

@@ -19,13 +19,35 @@
       </div>
 
       <template v-else-if="filtersReady">
-        <!-- KPIs -->
-        <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
-          <MetricCard :value="loading ? '—' : kpis.total" label="Issue Occurrences" tone="amber" />
-          <MetricCard :value="loading ? '—' : kpis.opened" label="New Jira Issues" tone="red" />
-          <MetricCard :value="loading ? '—' : kpis.distinctJira" label="Distinct Jira Issues" tone="teal" />
-          <MetricCard :value="loading ? '—' : existingCount" label="Existing Issue Occurrences" tone="neutral" />
+        <div class="relative mb-2 ml-auto w-fit" @keydown.esc.stop="showCountHelp = false">
+          <button type="button" aria-label="How Jira counts are calculated" :aria-controls="countHelpId" :aria-expanded="showCountHelp"
+            class="block cursor-pointer rounded-full p-1 text-gray-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 dark:text-gray-400"
+            @click="showCountHelp = !showCountHelp">
+            <InfoIcon :size="18" />
+          </button>
+          <div v-show="showCountHelp" :id="countHelpId"
+            class="absolute right-0 z-10 mt-2 w-80 max-w-[calc(100vw-3rem)] rounded-lg border border-gray-200 bg-white p-4 text-sm text-gray-700 shadow-lg dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200">
+            <p class="font-semibold">The counts use the active filters.</p>
+            <dl class="mt-2 space-y-2">
+              <div><dt class="font-semibold">Issue Occurrences</dt><dd>Every recorded finding linked to a Jira ticket. A ticket can appear more than once.</dd></div>
+              <div><dt class="font-semibold">New Jira Issues</dt><dd>Tickets filed by Workflow Validation in the selected results.</dd></div>
+              <div><dt class="font-semibold">Unique Jira Issues</dt><dd>Each Jira ticket counts once, whether it was newly filed or already known.</dd></div>
+              <div><dt class="font-semibold">Existing Issue Occurrences</dt><dd>Each finding that matched a previously reported Jira issue.</dd></div>
+            </dl>
+            <p class="mt-3">If validation files ticket A, encounters it twice again, and encounters an older ticket B once, the counts are 4 occurrences, 1 new issue, 2 unique issues, and 3 existing issue occurrences.</p>
+          </div>
         </div>
+        <div role="group" aria-label="Jira issue counts" class="grid grid-cols-2 gap-4 mb-6 md:grid-cols-3 xl:grid-cols-5">
+          <MetricCard :value="loading ? '—' : kpis.total" label="Issue Occurrences" tone="amber" />
+          <MetricCard :value="loading ? '—' : kpis.opened" label="New Jira Issues" tone="blue" />
+          <MetricCard :value="loading ? '—' : kpis.distinctJira" label="Unique Jira Issues" />
+          <MetricCard :value="loading ? '—' : existingCount" label="Existing Issue Occurrences" tone="teal" />
+          <MetricCard :value="breakdown?.unassigned ?? '—'" label="Unassigned bugs" sub="Open Jira bugs">
+            <a v-if="unassignedUrl" :href="unassignedUrl" target="_blank" rel="noopener noreferrer"
+              class="mt-1 inline-block text-xs font-medium text-primary-700 underline dark:text-primary-300">View unassigned bugs in Jira</a>
+          </MetricCard>
+        </div>
+        <JiraBreakdownCharts :breakdown="breakdown" />
 
         <!-- Activity feed -->
         <div class="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-100 dark:border-gray-700/60 overflow-hidden">
@@ -36,11 +58,11 @@
             </div>
             <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300 cursor-pointer">
               <input v-model="distinct" type="checkbox" class="accent-blue-600" @change="reload">
-              Show distinct issues only
+              Show unique issues only
             </label>
           </div>
           <div v-if="bugs.length" class="divide-y divide-gray-50 dark:divide-gray-700/40">
-            <BugRow v-for="b in bugs" :key="b.id" :bug="b" @open-test="openTest" />
+            <BugRow v-for="b in bugs" :key="b.id" :bug="b" show-fbc @open-test="openTest" />
           </div>
           <p v-else-if="!loading" class="px-6 py-10 text-center text-sm text-gray-400 dark:text-gray-500">No Jira issues match the current filters</p>
 
@@ -63,13 +85,15 @@
 
 <script setup>
 import WorkflowCatalogLink from '../components/WorkflowCatalogLink.vue'
-import { computed, inject, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { ServerCrash as ServerCrashIcon } from 'lucide-vue-next'
+import { computed, inject, onBeforeUnmount, reactive, ref, useId, watch } from 'vue'
+import { Info as InfoIcon, ServerCrash as ServerCrashIcon } from 'lucide-vue-next'
 import JiraFilterBar from '../components/JiraFilterBar.vue'
 import MetricCard from '../components/MetricCard.vue'
 import BugRow from '../components/BugRow.vue'
 import OpenPriorityBugsPanel from '../components/OpenPriorityBugsPanel.vue'
+import JiraBreakdownCharts from '../components/JiraBreakdownCharts.vue'
 import WorkflowLoadingResults from '../components/WorkflowLoadingResults.vue'
+import { safeExternalUrl } from '../utils/external-url'
 import '../styles/mobile-menu.css'
 import { syncQueryParams, useWorkflowValidation } from '../composables/useWorkflowValidation'
 
@@ -85,6 +109,7 @@ function filtersFromParams(params) {
     testSuite: params.testSuite || '',
     invocationId: params.invocationId || '',
     workflow: params.workflow || '',
+    fbc: params.fbc || '',
     q: params.q || '',
     datePreset: params.datePreset || '90',
     dateFrom: params.dateFrom || '',
@@ -96,6 +121,8 @@ const filterRevision = ref(0)
 let writingParams = false
 
 const bugs = ref([])
+const showCountHelp = ref(false)
+const countHelpId = useId()
 const distinct = ref(initialParams.distinct !== 'false')
 const total = ref(0)
 const size = ref(50)
@@ -110,6 +137,8 @@ const unreachable = ref('')
 const kpis = reactive({ total: 0, opened: 0, distinctJira: 0 })
 const byAction = ref([])
 const openPriority = ref(null)
+const breakdown = computed(() => openPriority.value?.breakdown)
+const unassignedUrl = computed(() => safeExternalUrl(breakdown.value?.unassignedUrl))
 const priorityLoading = ref(false)
 const waitingForPriority = ref(false)
 const loadingResults = computed(() => filtersLoading.value || loading.value || waitingForPriority.value)
@@ -120,8 +149,8 @@ const existingCount = computed(() => byAction.value
   .filter((item) => ['EXISTING', 'MATCH'].includes(item.action))
   .reduce((total, item) => total + item.count, 0))
 
-function issueScope({ version, testSuite, invocationId, workflow, q, dateFrom, dateTo }) {
-  return { version, testSuite, invocationId, workflow, q, dateFrom, dateTo }
+function issueScope({ version, testSuite, invocationId, workflow, q, dateFrom, dateTo, fbc }) {
+  return { version, testSuite, invocationId, workflow, q, dateFrom, dateTo, fbc }
 }
 
 async function load() {
@@ -135,7 +164,7 @@ async function load() {
   unreachable.value = ''
   try {
     const data = await getBugs({
-      ...issueScope(applied), cursor: cursor.value, size: size.value, distinct: useDistinct
+      ...issueScope(applied), cursor: cursor.value, size: size.value, distinct: useDistinct, includeFbc: true
     }, { signal: request.signal })
     if (request.signal.aborted) return
     bugs.value = data.bugs
@@ -169,7 +198,7 @@ async function loadPriority(refresh = false) {
   openPriority.value = null
   try {
     const data = await getOpenPriorityBugs({
-      ...issueScope(filters.value), ...(refresh ? { refresh: true } : {})
+      ...issueScope(filters.value), includeBreakdown: true, ...(refresh ? { refresh: true } : {})
     }, { signal: request.signal })
     if (!request.signal.aborted) openPriority.value = data
   } catch {

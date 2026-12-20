@@ -151,6 +151,7 @@
 </template>
 
 <script setup>
+import '../styles/workflow-colors.css'
 import { computed, inject, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ServerCrash as ServerCrashIcon } from 'lucide-vue-next'
 import FilterBar from '../components/FilterBar.vue'
@@ -217,11 +218,11 @@ const recordedOutcomes = computed(() => {
   const { pass, fail, skip } = outcomeCounts.value
   const unknown = (recordedResultCount.value ?? 0) - pass - fail - skip
   const outcomes = [
-    { label: 'Passed', count: pass, color: '#15803d' },
-    { label: 'Failed', count: fail, color: '#b91c1c' }
+    { label: 'Passed', count: pass, color: 'var(--wv-pass)' },
+    { label: 'Failed', count: fail, color: 'var(--wv-fail)' }
   ]
-  if (skip > 0) outcomes.push({ label: 'Skipped', count: skip, color: '#a16207' })
-  if (unknown > 0) outcomes.push({ label: 'Unknown verdict', count: unknown, color: '#64748b' })
+  if (skip > 0) outcomes.push({ label: 'Skipped', count: skip, color: 'var(--wv-skip)' })
+  if (unknown > 0) outcomes.push({ label: 'Unknown verdict', count: unknown, color: 'var(--wv-unknown)' })
   return outcomes
 })
 const recordedPassRate = computed(() => recordedResultCount.value
