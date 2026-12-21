@@ -2278,7 +2278,8 @@ test.describe('Workflow Validation module @workflow-validation', () => {
 
   test('sorts Jira versions and shows interactive FBC and issue breakdowns', async ({ page }) => {
     const digest = 'sha256:' + 'a'.repeat(58) + 'fed321'
-    const reference = 'quay.io/example/catalog@' + digest
+    const tag = 'quay.io/example/catalog:example'
+    const reference = tag + '@' + digest
     const jiraUrl = 'https://jira.example.test/issues/?jql=key%20IN%20%28RHAI-101%29'
     const groupUrl = (number, scoped) => 'https://jira.example.test/issues/?jql='
       + encodeURIComponent(`key IN (RHAI-${number + (scoped ? 200 : 100)})`)
@@ -2291,7 +2292,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
       workflows: [], testSuites: []
     } }))
     await page.route('**/api/modules/workflow-validation/bugs/fbc-fragments', route =>
-      route.fulfill({ json: { references: [reference] } }))
+      route.fulfill({ json: { references: [reference, tag] } }))
     await page.route('**/api/modules/workflow-validation/bugs?**', route => route.fulfill({ json: {
       bugs: [{ id: 'finding', bug_key: 'RHAI-101', category: 'PRODUCT_BUG', action: 'EXISTING',
         fbcFragment: { digest, reference, status: 'verified' } }],
@@ -2321,10 +2322,10 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     const newIssuesLink = occurrenceCard.getByRole('link', { name: 'View newly filed issues in Jira (238)' })
     await expect(newIssuesLink).toHaveAttribute('href', groupUrl(2, false))
     const fragment = page.getByRole('combobox', { name: 'FBC fragment' })
-    await expect(fragment.locator('option').last()).toHaveAttribute('value', reference)
+    await expect(fragment.locator('option')).toHaveText(['All fragments', 'fed321', tag])
     const scoped = page.waitForRequest(request =>
       new URL(request.url()).pathname.endsWith('/bugs') && new URL(request.url()).searchParams.get('fbc') === reference)
-    await fragment.selectOption(reference)
+    await fragment.selectOption({ label: 'fed321' })
     await scoped
     const storageLink = page.getByRole('link', { name: 'Storage', exact: true })
     await expect(storageLink).toHaveAttribute('href', jiraUrl)

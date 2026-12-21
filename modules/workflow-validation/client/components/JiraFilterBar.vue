@@ -63,8 +63,8 @@
       <label :class="labelClass" class="col-span-2 sm:max-w-60">FBC fragment
         <select v-model="filters.fbc" aria-label="FBC fragment" :class="inputClass" @change="emitChange">
           <option value="">All fragments</option>
-          <option v-if="filters.fbc && !fragmentReferences.includes(filters.fbc)" :value="filters.fbc">{{ filters.fbc }}</option>
-          <option v-for="reference in fragmentReferences" :key="reference" :value="reference">{{ reference }}</option>
+          <option v-if="filters.fbc && !fragmentReferences.includes(filters.fbc)" :value="filters.fbc">{{ fragmentOptionLabel(filters.fbc) }}</option>
+          <option v-for="reference in fragmentReferences" :key="reference" :value="reference">{{ fragmentOptionLabel(reference) }}</option>
         </select>
       </label>
 
@@ -91,6 +91,7 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { Search as SearchIcon } from 'lucide-vue-next'
 import { defaultDateRange, formatDate, formatSuiteName, highestNumberedVersion, useWorkflowValidation } from '../composables/useWorkflowValidation'
+import { fbcFragmentLabel } from '../utils/fbc-reference'
 import { compareVersions } from '../../lib/versions'
 
 const filters = defineModel('filters', { type: Object, required: true })
@@ -109,6 +110,11 @@ let fragmentsRequest
 let selectionRequest = 0
 const inputClass = 'min-w-0 max-w-full text-sm font-normal rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100 px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-red-500/40'
 const labelClass = 'flex min-w-0 max-w-full flex-col gap-1 text-xs font-semibold text-gray-500 dark:text-gray-400'
+
+function fragmentOptionLabel(reference) {
+  const digest = reference.match(/(?:^|@)(sha256:[a-f0-9]{64})$/i)?.[1]
+  return digest ? fbcFragmentLabel({ digest }) : reference
+}
 
 function emitChange() {
   if (ready.value) emit('change')
