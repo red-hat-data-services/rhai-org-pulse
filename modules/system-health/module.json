@@ -17,9 +17,9 @@
       { "id": "promotion-gates", "label": "Promotion Gates", "icon": "Shield" }
     ],
     "hiddenRoutes": {
-      "component-build-release-check-detail": "component-build-release-check",
       "disconnected-repo-detail": "component-maturity",
       "e2e-run-detail": "odh-e2e-health",
+      "component-build-release-check-detail": "component-build-release-check",
       "test-execution-detail": "test-execution"
     },
     "settingsComponent": "./client/components/PromotionGatesSettings.vue"
