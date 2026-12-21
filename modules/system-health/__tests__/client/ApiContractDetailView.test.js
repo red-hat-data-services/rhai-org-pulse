@@ -1,8 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { ref } from 'vue'
-import { readFileSync } from 'fs'
-import { join } from 'path'
+import fixture from '../fixtures/api-contracts.js'
 
 vi.mock('@shared/client/services/api', () => ({
   apiRequest: vi.fn()
@@ -11,12 +10,7 @@ vi.mock('@shared/client/services/api', () => ({
 import { apiRequest } from '@shared/client/services/api'
 import ApiContractDetailView from '../../client/views/ApiContractDetailView.vue'
 
-const fixture = JSON.parse(readFileSync(
-  join(__dirname, '../../../../fixtures/system-health/api-contracts/reports.json'),
-  'utf8'
-))
-
-function mountView(repoKey = 'opendatahub-io--eval-hub', payload = null) {
+function mountView(repoKey = 'example-org--breaking-provider', payload = null) {
   const navigateTo = vi.fn()
   vi.mocked(apiRequest).mockResolvedValue(payload || {
     ...fixture.repos[repoKey],
@@ -43,36 +37,36 @@ describe('ApiContractDetailView', () => {
 
   it('renders repo status, checks and contract reports', async () => {
     const { wrapper } = mountView()
-    await vi.waitFor(() => expect(wrapper.text()).toContain('eval-hub'))
+    await vi.waitFor(() => expect(wrapper.text()).toContain('breaking-provider'))
 
     const text = wrapper.text()
-    expect(text).toContain('opendatahub-io/eval-hub')
+    expect(text).toContain('example-org/breaking-provider')
     expect(text).toContain('Failing')
-    expect(text).toContain('api-contract (eval-hub-api-v1) / check')
-    expect(text).toContain('eval-hub-api-v1')
-    expect(text).toContain('eval-hub-api-internal-v1')
-    expect(text).toContain('8 breaking')
+    expect(text).toContain('api-contract (catalog-v1) / check')
+    expect(text).toContain('catalog-v1')
+    expect(text).toContain('catalog-internal-v1')
+    expect(text).toContain('1 breaking')
     expect(text).toContain('Recent runs')
   })
 
   it('expands a report to show breaking findings', async () => {
     const { wrapper } = mountView()
-    await vi.waitFor(() => expect(wrapper.text()).toContain('eval-hub-api-v1'))
+    await vi.waitFor(() => expect(wrapper.text()).toContain('catalog-v1'))
 
-    expect(wrapper.text()).not.toContain('guardrails_output_check enum value')
+    expect(wrapper.text()).not.toContain('backordered enum value')
 
-    const reportButton = wrapper.findAll('button').find((button) => button.text().includes('eval-hub-api-v1'))
+    const reportButton = wrapper.findAll('button').find((button) => button.text().includes('catalog-v1'))
     expect(reportButton).toBeDefined()
     await reportButton.trigger('click')
 
-    expect(wrapper.text()).toContain('guardrails_output_check')
+    expect(wrapper.text()).toContain('backordered enum value')
     expect(wrapper.text()).toContain('response-property-enum-value-added')
     expect(wrapper.text()).not.toContain('Showing the first')
   })
 
   it('navigates back to the API contracts list', async () => {
     const { wrapper, navigateTo } = mountView()
-    await vi.waitFor(() => expect(wrapper.text()).toContain('eval-hub'))
+    await vi.waitFor(() => expect(wrapper.text()).toContain('breaking-provider'))
 
     const back = wrapper.findAll('button').find((button) => button.text().includes('Back to API contracts'))
     await back.trigger('click')

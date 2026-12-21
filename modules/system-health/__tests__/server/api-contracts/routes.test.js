@@ -1,13 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { readFileSync } from 'fs'
-import { join } from 'path'
-
 const registerRoutes = require('../../../server/api-contracts/routes')
-
-const fixture = JSON.parse(readFileSync(
-  join(__dirname, '../../../../../fixtures/system-health/api-contracts/reports.json'),
-  'utf8'
-))
+const fixture = require('../../fixtures/api-contracts')
 
 function makeStorage(data = {}) {
   const store = { ...data }
@@ -90,36 +83,43 @@ describe('api-contracts routes', () => {
 
     expect(res._status).toBe(200)
     expect(res._json.totals).toMatchObject({
-      repoCount: 26,
-      passingRepos: 24,
+      repoCount: 5,
+      passingRepos: 3,
       failingRepos: 1,
       pendingRepos: 1,
       noRunRepos: 0,
-      breakingFindings: 16
+      breakingFindings: 1
     })
-    expect(res._json.repos).toHaveLength(26)
+    expect(res._json.repos).toHaveLength(5)
     expect(res._json.repos[0]).not.toHaveProperty('workflows')
-    expect(res._json.recentFailures[0].repo).toBe('opendatahub-io/eval-hub')
+    expect(res._json.recentFailures[0].repo).toBe('example-org/breaking-provider')
+  })
+
+  it('returns an empty summary when no snapshot has been published', async () => {
+    await storage.writeToStorage(STORAGE_KEY, null)
+    const res = await invoke(router, 'get', '/summary')
+    expect(res._status).toBe(200)
+    expect(res._json).toMatchObject({ lastSyncedAt: null, repoCount: 0, repos: [], recentFailures: [] })
   })
 
   it('filters the summary by status and contract kind', async () => {
     const failed = await invoke(router, 'get', '/summary', { query: { status: 'fail' } })
-    expect(failed._json.repos.map((repo) => repo.name)).toEqual(['eval-hub'])
+    expect(failed._json.repos.map((repo) => repo.name)).toEqual(['breaking-provider'])
 
     const consumer = await invoke(router, 'get', '/summary', { query: { kind: 'consumer' } })
-    expect(consumer._json.repos.map((repo) => repo.name)).toEqual(['odh-dashboard'])
+    expect(consumer._json.repos.map((repo) => repo.name)).toEqual(['consumer-service'])
   })
 
   it('returns the full workflow detail for a repo', async () => {
     const res = await invoke(router, 'get', '/repos/:repoKey', {
-      params: { repoKey: 'opendatahub-io--eval-hub' }
+      params: { repoKey: 'example-org--breaking-provider' }
     })
 
     expect(res._status).toBe(200)
-    expect(res._json.repo).toBe('opendatahub-io/eval-hub')
+    expect(res._json.repo).toBe('example-org/breaking-provider')
     expect(res._json.workflows).toHaveLength(1)
-    expect(res._json.workflows[0].reports[0].findingsCount).toBe(8)
-    expect(res._json.id).toBe('opendatahub-io--eval-hub')
+    expect(res._json.workflows[0].reports[0].findingsCount).toBe(1)
+    expect(res._json.id).toBe('example-org--breaking-provider')
   })
 
   it.each(['not-a-key', '--repo', 'owner--', 'owner--repo/extra', 'owner--repo\n'])(
@@ -141,8 +141,8 @@ describe('api-contracts routes', () => {
     expect(res._json).toEqual({
       dataAvailable: true,
       lastSyncedAt: fixture.lastSyncedAt,
-      org: 'opendatahub-io',
-      repoCount: 26
+      org: 'example-org',
+      repoCount: 5
     })
   })
 
@@ -153,10 +153,10 @@ describe('api-contracts routes', () => {
     expect(cooldown.set).toHaveBeenCalledWith('Retry-After', '30')
     expect(cooldown._json).toEqual({ status: 'cooldown', retryAfter: 30 })
 
-    scheduler.manualRefresh.mockResolvedValueOnce({ status: 'success', repoCount: 26 })
+    scheduler.manualRefresh.mockResolvedValueOnce({ status: 'success', repoCount: 5 })
     const success = await invoke(router, 'post', '/refresh')
     expect(success._status).toBe(200)
-    expect(success._json).toEqual({ status: 'success', repoCount: 26 })
+    expect(success._json).toEqual({ status: 'success', repoCount: 5 })
   })
 
   it('omits the refresh route when no scheduler is provided', () => {

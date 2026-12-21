@@ -3470,11 +3470,12 @@ API-contract test results for every component repository onboarded to
 The `system-health:api-contracts` handler uses the platform refresh registry,
 with a default hourly cadence. The admin page's **Refresh** action targets API
 Contracts only and has a five-minute cooldown after a successful fetch. Both
-paths share one in-process lock and cancel GitHub requests after ten minutes;
-demo mode serves the saved fixture without contacting GitHub. Authentication
-uses the platform GitHub App installation token, with `GITHUB_TOKEN` as a
-fallback. The credential needs read access to workflow contents and Actions
-runs, jobs, and artifacts for the repositories being tracked.
+paths share one in-process lock and cancel GitHub requests after ten minutes.
+Demo mode does not contact GitHub or preload an API Contracts snapshot. The
+[dashboard screenshot](assets/system-health-api-contracts.png) shows the
+populated view. Authentication uses the platform GitHub App installation token,
+with `GITHUB_TOKEN` as a fallback. The credential needs read access to workflow
+contents and Actions runs, jobs, and artifacts for the repositories being tracked.
 
 Repository/workflow discovery is cached for 24 hours in
 `system-health/api-contracts/discovery.json`. An incomplete scan never replaces
