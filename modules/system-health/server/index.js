@@ -7,6 +7,7 @@ const aicpE2ERoutes = require('./odh-e2e-health/routes');
 const aicpE2EScheduler = require('./odh-e2e-health/scheduler');
 const blockerJiras = require('./odh-e2e-health/blocker-jiras');
 const registerPromotionGatesRoutes = require('./promotion-gates/routes');
+const registerKubeLinter = require('./kube-linter');
 
 module.exports = function registerRoutes(router, context) {
   const { storage, requireAuth, requireAdmin, requireScope } = context;
@@ -23,6 +24,8 @@ module.exports = function registerRoutes(router, context) {
     { key: 'system-health:read', label: 'System Health (Read)', description: 'Read system health data', category: 'System Health' },
     { key: 'system-health:write', label: 'System Health (Write)', description: 'Push system health data', category: 'System Health' }
   ]);
+
+  registerKubeLinter(router, context);
 
   const disconnectedRouter = express.Router();
   registerDisconnectedRoutes(disconnectedRouter, {
