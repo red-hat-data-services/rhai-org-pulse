@@ -20,22 +20,22 @@
       <section :aria-labelledby="`${helpId}-occurrences`" :class="cardClass">
         <div class="self-center">
           <p :class="totalClass">
-            <JiraCountLink :value="loading ? null : counts.total" :url="occurrenceLinks?.total" label="tickets from all occurrences" />
+            <JiraCountLink :value="loading ? null : counts.total" :url="occurrenceLinks?.total" label="tickets from all occurrences" tone="unknown" />
           </p>
           <h3 :id="`${helpId}-occurrences`" :class="headingClass">Issue Occurrences</h3>
         </div>
         <dl class="grid content-center gap-2 text-sm sm:border-l sm:border-gray-100 sm:pl-5 dark:sm:border-gray-700/60">
           <div :class="rowClass">
             <dt>New Jira issues</dt>
-            <dd :class="valueClass"><JiraCountLink :value="loading ? null : counts.opened" :url="occurrenceLinks?.opened" label="newly filed issues" /></dd>
+            <dd :class="valueClass"><JiraCountLink :value="loading ? null : counts.opened" :url="occurrenceLinks?.opened" label="newly filed issues" tone="new" /></dd>
           </div>
           <div :class="rowClass">
             <dt>Matches to existing issues</dt>
-            <dd :class="valueClass"><JiraCountLink :value="loading ? null : existingCount" :url="occurrenceLinks?.existing" label="matched existing issues" /></dd>
+            <dd :class="valueClass"><JiraCountLink :value="loading ? null : existingCount" :url="occurrenceLinks?.existing" label="matched existing issues" tone="existing" /></dd>
           </div>
           <div v-if="!loading && otherOccurrences > 0" :class="rowClass">
             <dt>Outcome unavailable</dt>
-            <dd :class="valueClass"><JiraCountLink :value="otherOccurrences" :url="occurrenceLinks?.outcomeUnknown" label="issues with an unavailable finding outcome" /></dd>
+            <dd :class="valueClass"><JiraCountLink :value="otherOccurrences" :url="occurrenceLinks?.outcomeUnknown" label="issues with an unavailable finding outcome" tone="unknown" /></dd>
           </div>
         </dl>
       </section>
@@ -43,36 +43,36 @@
       <section :aria-labelledby="`${helpId}-tickets`" :class="cardClass">
         <div>
           <p :class="totalClass">
-            <JiraCountLink :value="loading ? null : tickets?.total ?? counts.distinctJira" :url="ticketLinks?.total" label="all unique issues" />
+            <JiraCountLink :value="loading ? null : tickets?.total ?? counts.distinctJira" :url="ticketLinks?.total" label="all unique issues" tone="unknown" />
           </p>
           <h3 :id="`${helpId}-tickets`" :class="headingClass">Unique Jira Issues</h3>
         </div>
         <dl v-if="tickets" class="grid content-start gap-2 text-sm sm:border-l sm:border-gray-100 sm:pl-5 dark:sm:border-gray-700/60">
           <div class="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 text-gray-700 dark:text-gray-200">
             <dt>Open</dt>
-            <dd :class="valueClass"><JiraCountLink :value="tickets.open" :url="ticketLinks?.open" label="open issues" /></dd>
+            <dd :class="valueClass"><JiraCountLink :value="tickets.open" :url="ticketLinks?.open" label="open issues" tone="info" /></dd>
             <dd class="col-span-2 ml-1 border-l border-gray-200 pl-3 text-xs text-gray-600 dark:border-gray-600 dark:text-gray-300">
-              <p><JiraCountLink :value="tickets.openBugs.total" :url="ticketLinks?.openBugs" label="open bugs" suffix="open bugs" /></p>
+              <p><JiraCountLink :value="tickets.openBugs.total" :url="ticketLinks?.openBugs" label="open bugs" suffix="open bugs" tone="fail" /></p>
               <div class="mt-0.5 flex flex-wrap gap-x-3 gap-y-1 tabular-nums">
                 <JiraCountLink :value="tickets.openBugs.unassigned" :url="ticketLinks?.unassigned ?? breakdown?.unassignedUrl"
-                  label="unassigned bugs" suffix="unassigned" />
-                <JiraCountLink :value="tickets.openBugs.assigned" :url="ticketLinks?.assigned" label="assigned open bugs" suffix="assigned" />
+                  label="unassigned bugs" suffix="unassigned" tone="skip" />
+                <JiraCountLink :value="tickets.openBugs.assigned" :url="ticketLinks?.assigned" label="assigned open bugs" suffix="assigned" tone="info" />
                 <JiraCountLink v-if="tickets.openBugs.assignmentUnknown" :value="tickets.openBugs.assignmentUnknown"
-                  :url="ticketLinks?.assignmentUnknown" label="open bugs with unavailable assignment" suffix="assignment unavailable" />
+                  :url="ticketLinks?.assignmentUnknown" label="open bugs with unavailable assignment" suffix="assignment unavailable" tone="unknown" />
               </div>
             </dd>
           </div>
           <div :class="rowClass">
             <dt>Closed</dt>
-            <dd :class="valueClass"><JiraCountLink :value="tickets.closed" :url="ticketLinks?.closed" label="closed issues" /></dd>
+            <dd :class="valueClass"><JiraCountLink :value="tickets.closed" :url="ticketLinks?.closed" label="closed issues" tone="pass" /></dd>
           </div>
           <div v-if="tickets.statusUnknown" :class="rowClass">
             <dt>Status unavailable</dt>
-            <dd :class="valueClass"><JiraCountLink :value="tickets.statusUnknown" :url="ticketLinks?.statusUnknown" label="issues with unavailable status" /></dd>
+            <dd :class="valueClass"><JiraCountLink :value="tickets.statusUnknown" :url="ticketLinks?.statusUnknown" label="issues with unavailable status" tone="unknown" /></dd>
           </div>
           <div v-if="tickets.internal" :class="rowClass">
             <dt>Of which internal</dt>
-            <dd :class="valueClass"><JiraCountLink :value="tickets.internal" :url="ticketLinks?.internal" label="internal issues" /></dd>
+            <dd :class="valueClass"><JiraCountLink :value="tickets.internal" :url="ticketLinks?.internal" label="internal issues" tone="indigo" /></dd>
           </div>
         </dl>
         <p v-else class="self-center text-sm text-gray-500 sm:border-l sm:border-gray-100 sm:pl-5 dark:text-gray-400 dark:sm:border-gray-700/60">

@@ -2305,7 +2305,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
       const scoped = new URL(route.request().url()).searchParams.get('fbc') === reference
       const links = (groups, offset) => Object.fromEntries(groups.map((group, i) => [group, groupUrl(offset + i, scoped)]))
       return route.fulfill({ json: {
-        total: 0, blocker: 0, critical: 0, issues: [], links: links(['total', 'blocker', 'critical'], 21),
+        total: 1, blocker: 1, critical: 0, issues: [], links: links(['total', 'blocker', 'critical'], 21),
         breakdown: {
           components: ['Storage', 'Platform', 'AI Core Dashboard', 'No component',
             ...Array.from({ length: 6 }, (_, i) => `Component ${i + 1}`)].map(bucket),
@@ -2335,11 +2335,35 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(page.getByRole('link', { name: 'Platform', exact: true })).toHaveAttribute('href', jiraUrl)
     const activityLink = page.getByRole('link', { name: 'View issues in this activity view in Jira (1)' })
     const catalogLink = page.getByRole('link', { name: 'Workflow Catalog', exact: true })
+    const ticketCard = page.getByRole('region', { name: 'Unique Jira Issues' })
+    const blockerLink = page.getByRole('link', { name: 'View open blocker bugs in Jira (1)' })
+    const countShades = [
+      [newIssuesLink, 'new'],
+      [occurrenceCard.getByRole('link', { name: 'View matched existing issues in Jira (135)' }), 'existing'],
+      [ticketCard.getByRole('link', { name: 'View closed issues in Jira (82)' }), 'pass'],
+      [ticketCard.getByRole('link', { name: 'View unassigned bugs in Jira (116)' }), 'skip'],
+      [blockerLink, 'error'],
+      [page.getByRole('link', { name: 'View open critical bugs in Jira (0)' }), 'unknown']
+    ]
     for (const colorScheme of ['light', 'dark']) {
       await page.emulateMedia({ colorScheme })
       await expect(page.locator('html.dark')).toHaveCount(colorScheme === 'dark' ? 1 : 0)
       const color = await catalogLink.evaluate(link => getComputedStyle(link).color)
       for (const link of [newIssuesLink, storageLink, activityLink]) {
+        await expect(link).toHaveCSS('color', color)
+      }
+      for (const [link, tone] of countShades) {
+        const shade = await link.evaluate((count, tone) => {
+          const badge = document.createElement('span')
+          badge.className = 'wv-tinted-badge'
+          badge.style.setProperty('--wv-tone', `var(--wv-${tone})`)
+          count.after(badge)
+          const background = getComputedStyle(badge).backgroundColor
+          badge.remove()
+          return background
+        }, tone)
+        expect(shade).not.toBe('rgba(0, 0, 0, 0)')
+        await expect(link).toHaveCSS('background-color', shade)
         await expect(link).toHaveCSS('color', color)
       }
     }
@@ -2359,7 +2383,6 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(occurrenceCard.getByText('373', { exact: true })).toBeVisible()
     await expect(occurrenceCard.getByText('238', { exact: true })).toBeVisible()
     await expect(occurrenceCard.getByText('135', { exact: true })).toBeVisible()
-    const ticketCard = page.getByRole('region', { name: 'Unique Jira Issues' })
     for (const value of ['256', '171', '82', '3', '135 open bugs', '116 unassigned', '19 assigned']) {
       await expect(ticketCard.getByText(value, { exact: true })).toBeVisible()
     }
@@ -2380,8 +2403,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
       await expect(link).toHaveAttribute('href', groupUrl(group, true))
       await expect(link).toHaveAttribute('target', '_blank')
     }
-    await expect(page.getByRole('link', { name: 'View open blocker bugs in Jira (0)' }))
-      .toHaveAttribute('href', groupUrl(22, true))
+    await expect(blockerLink).toHaveAttribute('href', groupUrl(22, true))
     const search = page.getByLabel('Search Jira keys, tests, components, or issue details…', { exact: true })
     await page.clock.install()
     const searchRequests = value => Promise.all(['bugs', 'bugs/open-priority'].map(endpoint => page.waitForRequest(request => {
