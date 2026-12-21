@@ -2,12 +2,12 @@ const express = require('express');
 const registerDisconnectedRoutes = require('./disconnected/routes');
 const disconnectedScheduler = require('./disconnected/scheduler');
 const registerQualityRoutes = require('./quality/routes');
+const registerKubeLinter = require('./kube-linter');
 const qualityScheduler = require('./quality/scheduler');
 const aicpE2ERoutes = require('./odh-e2e-health/routes');
 const aicpE2EScheduler = require('./odh-e2e-health/scheduler');
 const blockerJiras = require('./odh-e2e-health/blocker-jiras');
 const registerPromotionGatesRoutes = require('./promotion-gates/routes');
-const registerKubeLinter = require('./kube-linter');
 
 module.exports = function registerRoutes(router, context) {
   const { storage, requireAuth, requireAdmin, requireScope } = context;
