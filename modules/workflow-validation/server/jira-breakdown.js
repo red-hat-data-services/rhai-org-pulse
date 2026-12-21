@@ -1,4 +1,4 @@
-const { bugSearchUrl, jiraGroupLinks } = require('./bug-tickets');
+const { bugSearchUrl, jiraGroupLinks, isInternalJiraIssue } = require('./bug-tickets');
 const { BUGS_INDEX } = require('./opensearch');
 
 const opened = { term: { opened: true } };
@@ -55,7 +55,7 @@ async function readJiraIssueGroups(search, query, isClosed) {
   return { keys, occurrences };
 }
 
-function jiraBreakdown(keys, decisions, host) {
+function jiraBreakdown(keys, decisions, host, includeInternal) {
   const groups = { components: new Map(), priorities: new Map(), statuses: new Map() };
   const seen = new Set();
   const ticketKeys = { open: [], closed: [], internal: [], statusUnknown: [] };
@@ -65,7 +65,8 @@ function jiraBreakdown(keys, decisions, host) {
   for (const recordedKey of keys) {
     const decision = decisions.get(recordedKey);
     const key = decision?.jiraKey || recordedKey;
-    if (seen.has(key)) continue;
+    const internal = includeInternal === undefined ? decision?.eligible === false : isInternalJiraIssue(decision);
+    if (seen.has(key) || (includeInternal === false && internal)) continue;
     seen.add(key);
     if (!decision) {
       ticketKeys.statusUnknown.push(key);
@@ -73,9 +74,9 @@ function jiraBreakdown(keys, decisions, host) {
       continue;
     }
     hasVerifiedIssues = true;
-    if (!decision.eligible) {
+    if (internal) {
       ticketKeys.internal.push(key);
-      continue;
+      if (!includeInternal) continue;
     }
     const issue = decision.details;
     const isOpen = issue?.status === 'new' || issue?.status === 'indeterminate';
@@ -111,10 +112,10 @@ function jiraBreakdown(keys, decisions, host) {
   const counts = groups => Object.fromEntries(Object.entries(groups).map(([key, members]) => [key, members.length]));
   return {
     ...Object.fromEntries(Object.entries(groups).map(([group, buckets]) => [group, [...buckets]
-      .map(([label, members]) => ({ label, count: members.length, url: bugSearchUrl(host, members) }))
+      .map(([label, members]) => ({ label, count: members.length, url: bugSearchUrl(host, members, { includeInternal }) }))
       .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, 'en'))])),
     unassigned: !hasVerifiedIssues && incomplete ? null : bugKeys.unassigned.length,
-    unassignedUrl: bugSearchUrl(host, bugKeys.unassigned),
+    unassignedUrl: bugSearchUrl(host, bugKeys.unassigned, { includeInternal }),
     tickets: {
       ...counts(ticketKeys),
       total: seen.size,

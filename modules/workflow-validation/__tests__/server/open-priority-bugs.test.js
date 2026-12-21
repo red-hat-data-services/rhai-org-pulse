@@ -1,11 +1,17 @@
 import { describe, expect, it, vi } from 'vitest'
 
 const { createBugTickets } = require('../../server/bug-tickets')
-const { readOpenPriorityBugs } = require('../../server/open-priority-bugs')
+const { readInternalJiraKeys, readOpenPriorityBugs } = require('../../server/open-priority-bugs')
 const { readJiraIssueGroups } = require('../../server/jira-breakdown')
 const { BUGS_INDEX, RUNS_INDEX } = require('../../server/opensearch')
 
 const jiraHost = 'https://jira.example.test'
+function issueSearchFilter(url) {
+  const jql = new URL(url).searchParams.get('jql')
+  const ordering = ' ORDER BY created DESC'
+  expect(jql.endsWith(ordering)).toBe(true)
+  return jql.slice(0, -ordering.length)
+}
 const finding = (bug_key, run_id, workflow, impacted_workflows = []) => ({ bug_key, run_id, workflow, impacted_workflows })
 const jiraIssue = (key, fields = {}) => ({ key, fields: {
   issuetype: { name: 'Bug' }, status: { statusCategory: { key: 'new' } }, priority: { name: 'Blocker' }, labels: [], ...fields
@@ -13,7 +19,8 @@ const jiraIssue = (key, fields = {}) => ({ key, fields: {
 const setup = ({ findings = [], pages = [{ issues: [], isLast: true }], failedSearch = false } = {}) => {
   const jiraRequest = vi.fn()
   for (const page of pages) jiraRequest.mockResolvedValueOnce(page)
-  const lookup = createBugTickets({ getJiraClient: () => ({ JIRA_HOST: jiraHost, jiraRequest }) }).lookupPriorityIssues
+  const client = { JIRA_HOST: jiraHost, jiraRequest }
+  const lookup = createBugTickets({ getJiraClient: () => client }).lookupPriorityIssues
   const search = vi.fn(async index => {
     if (index === BUGS_INDEX && failedSearch) return { timed_out: true, hits: { hits: [] } }
     const rows = index === BUGS_INDEX ? findings : [
@@ -23,9 +30,9 @@ const setup = ({ findings = [], pages = [{ issues: [], isLast: true }], failedSe
     return { hits: { hits: rows.map(_source => ({ _source })) } }
   })
   const executionQuery = { term: { telemetry_suite: 'release_gate' } }
-  const get = (issueKeys, occurrenceKeys) => readOpenPriorityBugs(search, { findingQuery: { match_all: {} }, executionQuery, lookup,
-    isClosed: () => false, issueKeys, occurrenceKeys })
-  return { get, jiraRequest, search, executionQuery }
+  const get = (issueKeys, occurrenceKeys, includeInternal) => readOpenPriorityBugs(search, { findingQuery: { match_all: {} }, executionQuery, lookup,
+    isClosed: () => false, issueKeys, occurrenceKeys, includeInternal })
+  return { get, jiraRequest, search, executionQuery, lookup }
 }
 
 describe('Open Blocker and Critical bugs', () => {
@@ -107,7 +114,7 @@ describe('Open Blocker and Critical bugs', () => {
     })
     expect(new URL(breakdown.components[0].url).searchParams.get('jql')).toContain('key IN (RHAI-1, RHAI-2)')
     expect(new URL(breakdown.unassignedUrl).searchParams.get('jql')).toContain('key IN (RHAI-1)')
-    const searches = links => Object.fromEntries(Object.entries(links).map(([group, url]) => [group, new URL(url).searchParams.get('jql')]))
+    const searches = links => Object.fromEntries(Object.entries(links).map(([group, url]) => [group, issueSearchFilter(url)]))
     expect(searches(breakdown.occurrenceLinks)).toEqual({
       total: 'key IN (RHAI-1, RHAI-2, RHAI-3, RHAI-4)', opened: 'key IN (RHAI-1, RHAI-3)',
       existing: 'key IN (RHAI-1, RHAI-2)', outcomeUnknown: 'key IN (RHAI-4)'
@@ -145,7 +152,35 @@ describe('Open Blocker and Critical bugs', () => {
     expect(link).toContain('RHAI-900')
     expect(link).toContain('RHAI-302')
     expect(link).not.toContain('RHAI-301')
-    expect(new URL(result.breakdown.occurrenceLinks.existing).searchParams.get('jql')).toBe('key IN (RHAI-900)')
+    expect(issueSearchFilter(result.breakdown.occurrenceLinks.existing)).toBe('key IN (RHAI-900)')
+  })
+
+  it('uses one Jira lookup and applies the internal scope to counts, priority bugs, and Jira searches', async () => {
+    const component = 'AI Testing + Workflow Validation'
+    const fields = { assignee: null, status: { name: 'Open', statusCategory: { key: 'new' } } }
+    const keys = ['RHOAIENG-100723', 'RHAI-2', 'RHAI-3']
+    const { get, jiraRequest, lookup } = setup({
+      findings: keys.map(key => finding(key, 'run-a', 'workflow-a')),
+      pages: [{ isLast: true, issues: [
+        jiraIssue('RHAI-10253', { ...fields, components: [{ name: component }] }),
+        jiraIssue('RHAI-2', { ...fields, labels: ['rca-scope-internal'], components: [] }),
+        jiraIssue('RHAI-3', { ...fields, components: [{ name: 'Storage' }] })
+      ] }]
+    })
+    const occurrences = { total: keys }
+    const [hidden, visible] = await Promise.all([readInternalJiraKeys(keys, lookup), get(keys, occurrences, false)])
+    expect(hidden).toEqual(['RHOAIENG-100723', 'RHAI-2'])
+    expect(visible).toMatchObject({ total: 1, issues: [{ key: 'RHAI-3' }], breakdown: {
+      tickets: { total: 1, open: 1, internal: 0 }, components: [{ label: 'Storage', count: 1 }]
+    } })
+    expect(issueSearchFilter(visible.breakdown.occurrenceLinks.total)).toBe('key IN (RHAI-3)')
+
+    const expanded = await get(keys, occurrences, true)
+    expect(expanded).toMatchObject({ total: 3, breakdown: { tickets: { total: 3, open: 3, internal: 2, openBugs: { unassigned: 3 } } } })
+    expect(issueSearchFilter(expanded.breakdown.occurrenceLinks.total)).toBe('key IN (RHAI-10253, RHAI-2, RHAI-3)')
+    expect(issueSearchFilter(expanded.breakdown.components.find(slice => slice.label === component).url)).toBe('key IN (RHAI-10253)')
+    expect(issueSearchFilter(expanded.breakdown.components.find(slice => slice.label === 'No component').url)).toBe('key IN (RHAI-2)')
+    expect(jiraRequest).toHaveBeenCalledTimes(1)
   })
 
   it('stops before verifying Jira when OpenSearch returns an incomplete result', async () => {

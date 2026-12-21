@@ -16,9 +16,10 @@ const JIRA_ISSUE_KEY = /^[A-Z][A-Z0-9_]*-\d+$/;
 const identity = (row) => JSON.stringify([row.suite, row.invocationId]);
 
 /** Build the same Jira search for a row or a summary of verified keys. */
-function bugSearchUrl(host, keys, { summary = false } = {}) {
+function bugSearchUrl(host, keys, { summary = false, includeInternal = false } = {}) {
   if (!keys.length) return null;
-  return jiraKeySearchUrl(host, keys, summary ? [LABEL_FILTER, COMPONENT_FILTER] : [LABEL_FILTER]);
+  const conditions = includeInternal ? [] : summary ? [LABEL_FILTER, COMPONENT_FILTER] : [LABEL_FILTER];
+  return jiraKeySearchUrl(host, keys, conditions);
 }
 
 /** Generate a JQL search for the exact keys in a displayed group. */
@@ -28,7 +29,7 @@ function jiraKeySearchUrl(host, keys, conditions = []) {
     if (url.protocol !== 'https:' || url.username || url.password) return null;
     const safeKeys = [...new Set([...keys].filter(key => typeof key === 'string' && JIRA_ISSUE_KEY.test(key)))];
     const selection = safeKeys.length ? `key IN (${safeKeys.join(', ')})` : 'statusCategory = Done AND statusCategory != Done';
-    url.searchParams.set('jql', [selection, ...conditions].join(' AND '));
+    url.searchParams.set('jql', [selection, ...conditions].join(' AND ') + ' ORDER BY created DESC');
     return url.href;
   } catch { return null; }
 }
@@ -59,7 +60,7 @@ function issueDecision(issue, includeDetails) {
     jiraKey: key,
     eligible,
     eligibleForSummary: components && !components.includes(VALIDATION_COMPONENT),
-    details: includeDetails && eligible ? {
+    details: includeDetails ? {
       type: fields.issuetype?.name,
       status: fields.status?.statusCategory?.key,
       statusName: fields.status?.name,
@@ -71,9 +72,14 @@ function issueDecision(issue, includeDetails) {
   };
 }
 
+function isInternalJiraIssue(decision) {
+  return decision?.eligible === false || decision?.eligibleForSummary === false;
+}
+
 /** Cache verified Jira metadata, isolated to the configured Jira client. */
 function createBugTickets({ getJiraClient }) {
   const cache = new Map();
+  const pendingPriority = new WeakMap();
   let cachedClient;
   let generation = 0;
 
@@ -86,7 +92,7 @@ function createBugTickets({ getJiraClient }) {
     const pending = [];
     for (const key of keys) {
       const entry = !refresh && cache.get(key);
-      if (entry && entry.expiresAt > Date.now() && (!includeDetails || !entry.eligible || entry.details)) decisions.set(key, entry);
+      if (entry && entry.expiresAt > Date.now() && (!includeDetails || entry.details)) decisions.set(key, entry);
       else pending.push(key);
     }
     const current = ++generation;
@@ -234,8 +240,20 @@ function createBugTickets({ getJiraClient }) {
       return rows.map(row => unavailable(row));
     }
   }
-  bugTickets.lookupPriorityIssues = (keys, refresh) => lookupKeys(keys, { refresh, includeDetails: true });
+  bugTickets.lookupPriorityIssues = (keys, refresh) => {
+    if (refresh || !keys.length) return lookupKeys(keys, { refresh, includeDetails: true });
+    let client;
+    try { client = getJiraClient(); }
+    catch { return lookupKeys(keys, { includeDetails: true }); }
+    if (!pendingPriority.has(client)) pendingPriority.set(client, new Map());
+    const pending = pendingPriority.get(client);
+    const scope = JSON.stringify([...new Set(keys)].sort());
+    if (!pending.has(scope)) {
+      pending.set(scope, lookupKeys(keys, { includeDetails: true }).finally(() => pending.delete(scope)));
+    }
+    return pending.get(scope);
+  };
   return bugTickets;
 }
 
-module.exports = { createBugTickets, bugSearchUrl, jiraGroupLinks };
+module.exports = { createBugTickets, bugSearchUrl, jiraGroupLinks, isInternalJiraIssue };

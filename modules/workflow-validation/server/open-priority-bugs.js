@@ -1,6 +1,6 @@
 const { BUGS_INDEX, RUNS_INDEX, readAll } = require('./opensearch');
 const { jiraBreakdown } = require('./jira-breakdown');
-const { jiraGroupLinks } = require('./bug-tickets');
+const { jiraGroupLinks, isInternalJiraIssue } = require('./bug-tickets');
 
 // Jira-confirmed aliases for historical findings after the RHAI migration.
 const MIGRATED_KEYS = new Map([
@@ -20,6 +20,11 @@ const jiraKey = value => {
   const key = text(value).toUpperCase();
   return /^[A-Z][A-Z0-9_]*-\d+$/.test(key) ? MIGRATED_KEYS.get(key) ?? key : null;
 };
+
+async function readInternalJiraKeys(keys, lookup) {
+  const { decisions } = await lookup([...new Set(keys.map(jiraKey).filter(Boolean))].sort());
+  return keys.filter(key => isInternalJiraIssue(decisions.get(jiraKey(key))));
+}
 
 function issueUrl(host, key) {
   try {
@@ -49,7 +54,7 @@ async function readScopedWorkflows(search, executionQuery, findings, isClosed) {
 
 /** Select currently open, high-priority bugs linked to executions in the current view. */
 async function readOpenPriorityBugs(search, {
-  findingQuery, executionQuery, lookup, refresh, isClosed, issueKeys, occurrenceKeys, jiraHost
+  findingQuery, executionQuery, lookup, refresh, isClosed, issueKeys, occurrenceKeys, jiraHost, includeInternal
 }) {
   const findings = await readAll(search, BUGS_INDEX, {
     query: findingQuery, sort: [{ timestamp: 'desc' }, { root_cause_id: 'asc' }],
@@ -83,7 +88,7 @@ async function readOpenPriorityBugs(search, {
   for (const [recordedKey, workflows] of workflowsByKey) {
     const decision = decisions.get(recordedKey);
     if (!decision) { incomplete = true; continue; }
-    if (!decision.eligible) continue;
+    if (includeInternal === undefined ? !decision.eligible : !includeInternal && isInternalJiraIssue(decision)) continue;
     const issue = decision.details;
     const type = text(issue?.type).toLowerCase();
     if (!type) { incomplete = true; continue; }
@@ -115,11 +120,12 @@ async function readOpenPriorityBugs(search, {
     critical: unavailable ? null : criticals.length, incomplete, issues };
   if (!breakdownKeys) return result;
 
-  const breakdown = jiraBreakdown(breakdownKeys, decisions, linkHost);
+  const breakdown = jiraBreakdown(breakdownKeys, decisions, linkHost, includeInternal);
   if (occurrenceKeys) {
-    const currentKeys = Object.fromEntries(Object.entries(occurrenceKeys).map(([group, keys]) => [group, keys.map(raw => {
+    const currentKeys = Object.fromEntries(Object.entries(occurrenceKeys).map(([group, keys]) => [group, keys.flatMap(raw => {
       const recorded = jiraKey(raw);
-      return decisions.get(recorded)?.jiraKey || recorded;
+      const decision = decisions.get(recorded);
+      return includeInternal === false && isInternalJiraIssue(decision) ? [] : [decision?.jiraKey || recorded];
     })]));
     breakdown.occurrenceLinks = jiraGroupLinks(linkHost, currentKeys);
   }
@@ -128,4 +134,4 @@ async function readOpenPriorityBugs(search, {
   }) };
 }
 
-module.exports = { readOpenPriorityBugs };
+module.exports = { readOpenPriorityBugs, readInternalJiraKeys };

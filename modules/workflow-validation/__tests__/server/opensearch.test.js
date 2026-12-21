@@ -563,6 +563,29 @@ describe('workflow-validation live schema routes', () => {
     expect(requests[4].bool.filter).toContainEqual({ bool: { filter: [versionFilter] } })
   })
 
+  it('excludes confirmed internal Jira keys before counting or paging findings', async () => {
+    const keys = ['RHAI-1', 'RHAI-2', 'RHAI-3']
+    vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+      const { aggs, query } = JSON.parse(options.body)
+      if (url.endsWith('/rest/api/3/search/jql')) return jsonResponse({ isLast: true, issues: [
+        { key: keys[0], fields: { labels: [], components: [{ name: 'AI Testing + Workflow Validation' }] } },
+        { key: keys[1], fields: { labels: ['rca-scope-internal'], components: [] } },
+        { key: keys[2], fields: { labels: [], components: [{ name: 'Storage' }] } }
+      ] })
+      if (aggs.keys) return jsonResponse({ aggregations: { keys: { buckets: keys.map(key => ({ key: { key }, occurred: {
+        doc_count: 1, outcomes: { buckets: { opened: { doc_count: 1 }, existing: { doc_count: 0 }, outcomeUnknown: { doc_count: 0 } } }
+      } })) } } })
+      expect(query.bool.filter).toContainEqual({ bool: { must_not: [{ terms: { bug_key: keys.slice(0, 2) } }] } })
+      return jsonResponse({ hits: { total: { value: 1 }, hits: [{ _id: 'public', _source: { bug_key: keys[2] } }] },
+        aggregations: { total: { value: 1 }, distinct_jira: { value: 1 } } })
+    }))
+    const routes = register({ JIRA_EMAIL: 'demo@example.test', JIRA_TOKEN: 'synthetic-test-token' })
+    const response = makeResponse()
+    await routes['/bugs'].at(-1)({ query: { includeInternal: 'false', size: '1' } }, response)
+    expect(response.statusCode).toBe(200)
+    expect(response.body).toMatchObject({ total: 1, kpis: { total: 1, distinctJira: 1 }, bugs: [{ bug_key: keys[2] }] })
+  })
+
   it('compares execution results for each test across two exact test runs', async () => {
     const bugQueries = []
     vi.stubGlobal('fetch', vi.fn((url, options) => {

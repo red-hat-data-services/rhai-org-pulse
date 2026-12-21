@@ -75,6 +75,15 @@
             :class="[inputClass, 'w-full pl-8']" @input="scheduleSearch" @keyup.enter="emitChange" />
         </span>
       </label>
+      <details class="relative col-span-2 ml-auto">
+        <summary :class="[inputClass, 'cursor-pointer']">More filters</summary>
+        <div class="absolute right-0 z-30 mt-1 w-56 rounded-md border border-gray-200 bg-white p-3 shadow-lg dark:border-gray-700 dark:bg-gray-800">
+          <label class="flex cursor-pointer items-center gap-2 text-sm">
+            <input v-model="filters.includeInternal" type="checkbox" class="accent-primary-600" @change="emitChange">
+            Display internal bugs
+          </label>
+        </div>
+      </details>
     </fieldset>
     <p v-if="loading" role="status" class="mt-3 text-sm text-gray-500 dark:text-gray-400">Loading Jira filters…</p>
     <div v-else-if="loadError" role="alert" class="mt-3 text-sm text-amber-800 dark:text-amber-300">

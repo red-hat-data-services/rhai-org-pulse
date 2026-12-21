@@ -22,7 +22,7 @@ const { createJiraClient, JIRA_HOST } = require('../../../shared/server/jira');
 const { createBugTickets } = require('./bug-tickets');
 const { FBC_RUN_KEY, fbcRunKey, exactKeyword, normalizeImageTimestamp, readFbcFragment } = require('./fbc-image');
 const { taskAggregations, workflowVerdictAggregation, recoverSkipped, groupCounts, emptyExecutionCounts } = require('./run-summary');
-const { readOpenPriorityBugs } = require('./open-priority-bugs');
+const { readOpenPriorityBugs, readInternalJiraKeys } = require('./open-priority-bugs');
 const { readJiraIssueGroups, occurrenceFilters } = require('./jira-breakdown');
 const { markSuiteRuns, addCoverage, suiteRunDetail, readCiJobReferences } = require('./suite-runs');
 const { registerCatalog } = require('./catalog');
@@ -1419,6 +1419,7 @@ module.exports = function registerRoutes(router, context) {
    *       - { in: query, name: dateFrom, schema: { type: string } }
    *       - { in: query, name: dateTo, schema: { type: string } }
    *       - { in: query, name: fbc, schema: { type: string }, description: Match the exact FBC fragment reference. }
+   *       - { in: query, name: includeInternal, schema: { type: boolean }, description: Include or exclude Jira-confirmed internal issues. }
    *       - { in: query, name: includeBreakdown, schema: { type: boolean } }
    *       - { in: query, name: refresh, schema: { type: boolean, default: false }, description: Bypass the Jira metadata cache }
    *     responses:
@@ -1437,7 +1438,8 @@ module.exports = function registerRoutes(router, context) {
       findingQuery: q.fbc ? scopedFindings : visibleJiraIssues(bugFilters({ ...q, version: '', testSuite: '' })),
       executionQuery, issueKeys: groups?.keys, occurrenceKeys: groups?.occurrences, jiraHost,
       lookup: enrichBugTickets.lookupPriorityIssues,
-      refresh: q.refresh === 'true', isClosed
+      refresh: q.refresh === 'true', isClosed,
+      includeInternal: q.includeInternal === 'true' ? true : q.includeInternal === 'false' ? false : undefined
     });
     if (!isClosed()) res.json(summary);
   }));
@@ -1494,6 +1496,7 @@ module.exports = function registerRoutes(router, context) {
    *       - { in: query, name: dateFrom, schema: { type: string, format: date } }
    *       - { in: query, name: dateTo, schema: { type: string, format: date } }
    *       - { in: query, name: fbc, schema: { type: string }, description: Match the exact FBC fragment reference. }
+   *       - { in: query, name: includeInternal, schema: { type: boolean }, description: Set to false to exclude Jira-confirmed internal issues before counting and paging. }
    *       - { in: query, name: includeFbc, schema: { type: boolean }, description: Include fragment metadata on linked occurrences. }
    *       - { in: query, name: distinct, schema: { type: boolean, default: false }, description: Group by Jira key and return the latest matching occurrence per issue }
    *       - { in: query, name: cursor, schema: { type: string }, description: Opaque pagination cursor for the selected mode }
@@ -1513,7 +1516,14 @@ module.exports = function registerRoutes(router, context) {
     const q = req.query;
     const isClosed = () => Boolean(res.destroyed);
     const executionQuery = q.fbc ? await jiraExecutionQuery(q, isClosed) : undefined;
-    const query = visibleJiraIssues(await jiraIssueQuery(q, executionQuery));
+    let query = visibleJiraIssues(await jiraIssueQuery(q, executionQuery));
+    if (q.includeInternal === 'false') {
+      const { keys } = await readJiraIssueGroups(osSearch, query, isClosed);
+      if (isClosed()) return;
+      const hidden = await readInternalJiraKeys(keys, enrichBugTickets.lookupPriorityIssues);
+      if (isClosed()) return;
+      if (hidden.length) query = addFilter(query, { bool: { must_not: [{ terms: { bug_key: hidden } }] } });
+    }
     const occurred = { value_count: { field: 'root_cause_id' } };
     const body = {
       size: distinct ? 0 : size + 1,

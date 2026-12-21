@@ -332,7 +332,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     expect(new URL(popup.url()).searchParams.get('jql')).toBe(
       'key IN (RHOAIENG-90010, RHOAIENG-90100, RHOAIENG-90101, RHOAIENG-90102)' +
       ' AND (labels IS EMPTY OR labels NOT IN ("rca-scope-internal"))' +
-      ' AND (component IS EMPTY OR component NOT IN ("AI Testing + Workflow Validation"))')
+      ' AND (component IS EMPTY OR component NOT IN ("AI Testing + Workflow Validation")) ORDER BY created DESC')
     await popup.close()
     await page.getByRole('button', { name: 'Clear filters', exact: true }).click()
     await expect(page.getByRole('table').locator('tbody tr')).toHaveCount(9)
@@ -740,7 +740,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
   })
 
   test('opens a run-scoped Jira search separately and shows verified empty and unavailable states', async ({ page, context }) => {
-    const jql = 'key IN (RHOAIENG-1, RHOAIENG-2) AND (labels IS EMPTY OR labels NOT IN ("rca-scope-internal"))'
+    const jql = 'key IN (RHOAIENG-1, RHOAIENG-2) AND (labels IS EMPTY OR labels NOT IN ("rca-scope-internal")) ORDER BY created DESC'
     const jiraUrl = 'https://redhat.atlassian.net/issues/?jql=' + encodeURIComponent(jql)
     await context.route('https://redhat.atlassian.net/**', route => route.fulfill({ contentType: 'text/html', body: '<p>Jira search fixture</p>' }))
     await page.route('**/api/modules/workflow-validation/test-suites?**', route => route.fulfill({ json: recentPage([
@@ -2280,9 +2280,9 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     const digest = 'sha256:' + 'a'.repeat(58) + 'fed321'
     const tag = 'quay.io/example/catalog:example'
     const reference = tag + '@' + digest
-    const jiraUrl = 'https://jira.example.test/issues/?jql=key%20IN%20%28RHAI-101%29'
+    const jiraUrl = 'https://jira.example.test/issues/?jql=' + encodeURIComponent('key IN (RHAI-101) ORDER BY created DESC')
     const groupUrl = (number, scoped) => 'https://jira.example.test/issues/?jql='
-      + encodeURIComponent(`key IN (RHAI-${number + (scoped ? 200 : 100)})`)
+      + encodeURIComponent(`key IN (RHAI-${number + (scoped ? 200 : 100)}) ORDER BY created DESC`)
     const occurrenceGroups = ['total', 'opened', 'existing', 'outcomeUnknown']
     const issueGroups = ['total', 'open', 'closed', 'internal', 'statusUnknown', 'openBugs',
       'unassigned', 'assigned', 'assignmentUnknown']
@@ -2398,6 +2398,54 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(page.getByText(/4 occurrences, 1 new issue, 2 unique issues/)).toBeVisible()
     await page.getByRole('button', { name: 'fed321' }).click()
     await expect(page.getByRole('dialog', { name: 'FBC fragment' })).toContainText(reference)
+  })
+
+  test('displays internal Jira bugs only when requested in More filters', async ({ page }) => {
+    const categories = new Map([['RHAI-81', 'Storage'], ['RHAI-82', 'AI Testing + Workflow Validation']])
+    const isInternalEnabled = route => new URL(route.request().url()).searchParams.get('includeInternal') === 'true'
+    const requests = { issues: [], priority: [] }
+    await page.route('**/api/modules/workflow-validation/bugs?**', route => {
+      const includeInternal = isInternalEnabled(route)
+      requests.issues.push(new URL(route.request().url()).searchParams.get('includeInternal'))
+      const keys = includeInternal ? [...categories.keys()] : ['RHAI-81']
+      return route.fulfill({ json: { total: keys.length, kpis: { total: keys.length, opened: 0, distinctJira: keys.length },
+        bugs: keys.map(key => ({ id: key, bug_key: key, category: 'PRODUCT_BUG' })) } })
+    })
+    await page.route('**/api/modules/workflow-validation/bugs/open-priority?**', route => {
+      const includeInternal = isInternalEnabled(route)
+      requests.priority.push(new URL(route.request().url()).searchParams.get('includeInternal'))
+      const names = includeInternal ? [...categories.values()] : ['Storage']
+      const tickets = { total: names.length, open: names.length, closed: 0, internal: Number(includeInternal),
+        openBugs: { total: names.length, unassigned: names.length, assigned: 0 } }
+      return route.fulfill({ json: { total: 0, blocker: 0, critical: 0, issues: [],
+        breakdown: { incomplete: false, tickets, components: names.map(label => ({ label, count: 1 })) } } })
+    })
+    await page.goto('/#/workflow-validation/activity')
+    const filters = page.getByRole('group', { name: 'Jira filters' })
+    const menu = filters.getByText('More filters', { exact: true })
+    const internal = filters.getByRole('checkbox', { name: 'Display internal bugs' })
+    const internalBug = page.getByText('RHAI-82', { exact: true })
+    const internalComponent = page.getByRole('region', { name: 'By Jira component' })
+      .getByText('AI Testing + Workflow Validation', { exact: true })
+    await expect(page.getByText('RHAI-81', { exact: true })).toBeVisible()
+    await expect(internalBug).toHaveCount(0)
+    await menu.click()
+    await expect(internal).not.toBeChecked()
+    expect([requests.issues.at(-1), requests.priority.at(-1)]).toEqual(['false', 'false'])
+
+    await internal.check()
+    await expect(internalBug).toBeVisible()
+    await expect(internalComponent).toBeVisible()
+    await expect(page).toHaveURL(/includeInternal=true/)
+    expect([requests.issues.at(-1), requests.priority.at(-1)]).toEqual(['true', 'true'])
+    await page.reload()
+    await menu.click()
+    await expect(internal).toBeChecked()
+    await internal.uncheck()
+    await expect.poll(() => [requests.issues.at(-1), requests.priority.at(-1)]).toEqual(['false', 'false'])
+    await expect(internalBug).toHaveCount(0)
+    await expect(internalComponent).toHaveCount(0)
+    await expect(page).toHaveURL(/[?&]includeInternal=(?:&|$)/)
   })
 
   test('updates open priority bugs with the release and recovers independently of the activity list', async ({ page }, testInfo) => {

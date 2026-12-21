@@ -89,6 +89,7 @@ function filtersFromParams(params) {
     workflow: params.workflow || '',
     fbc: params.fbc || '',
     q: params.q || '',
+    includeInternal: params.includeInternal === 'true',
     datePreset: params.datePreset || '90',
     dateFrom: params.dateFrom || '',
     dateTo: params.dateTo || ''
@@ -124,8 +125,8 @@ const existingCount = computed(() => kpis.existing ?? byAction.value
   .filter((item) => ['EXISTING', 'MATCH'].includes(item.action))
   .reduce((total, item) => total + item.count, 0))
 
-function issueScope({ version, testSuite, invocationId, workflow, q, dateFrom, dateTo, fbc }) {
-  return { version, testSuite, invocationId, workflow, q, dateFrom, dateTo, fbc }
+function issueScope({ version, testSuite, invocationId, workflow, q, dateFrom, dateTo, fbc, includeInternal }) {
+  return { version, testSuite, invocationId, workflow, q, dateFrom, dateTo, fbc, includeInternal }
 }
 
 async function load() {
@@ -149,7 +150,7 @@ async function load() {
     byAction.value = data.byAction || []
     hasLoaded.value = true
     writingParams = true
-    try { syncQueryParams(nav, { ...applied, distinct: useDistinct ? '' : 'false' }) }
+    try { syncQueryParams(nav, { ...applied, includeInternal: applied.includeInternal ? 'true' : '', distinct: useDistinct ? '' : 'false' }) }
     finally { writingParams = false }
   } catch (err) {
     if (request.signal.aborted) return

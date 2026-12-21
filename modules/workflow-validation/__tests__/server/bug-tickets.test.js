@@ -58,7 +58,7 @@ describe('recent-run bug ticket links', () => {
     const [result] = await test.enrich([row], test)
     expect(result).toMatchObject({ ...row, bugTickets: { status: 'ready' } })
     expect(new URL(result.bugTickets.url).searchParams.get('jql')).toBe(
-      'key IN (RHOAIENG-1, RHOAIENG-2) AND (labels IS EMPTY OR labels NOT IN ("rca-scope-internal"))')
+      'key IN (RHOAIENG-1, RHOAIENG-2) AND (labels IS EMPTY OR labels NOT IN ("rca-scope-internal")) ORDER BY created DESC')
     expect(test.client.jiraRequest).toHaveBeenCalledTimes(1)
     expect(test.client.jiraRequest.mock.calls[0][1].body).toMatchObject({ fields: ['labels', 'components'], jql: 'key IN (RHOAIENG-1, RHOAIENG-2, RHOAIENG-3)' })
     expect(JSON.stringify(test.search.mock.calls)).not.toMatch(/category|opened|rhoai_version/)
