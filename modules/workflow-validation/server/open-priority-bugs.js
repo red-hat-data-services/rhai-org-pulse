@@ -21,9 +21,9 @@ const jiraKey = value => {
   return /^[A-Z][A-Z0-9_]*-\d+$/.test(key) ? MIGRATED_KEYS.get(key) ?? key : null;
 };
 
-async function readInternalJiraKeys(keys, lookup) {
+async function readJiraIssueDecisions(keys, lookup) {
   const { decisions } = await lookup([...new Set(keys.map(jiraKey).filter(Boolean))].sort());
-  return keys.filter(key => isInternalJiraIssue(decisions.get(jiraKey(key))));
+  return new Map(keys.map(key => [key, decisions.get(jiraKey(key))]));
 }
 
 function issueUrl(host, key) {
@@ -134,4 +134,4 @@ async function readOpenPriorityBugs(search, {
   }) };
 }
 
-module.exports = { readOpenPriorityBugs, readInternalJiraKeys };
+module.exports = { readOpenPriorityBugs, readJiraIssueDecisions };

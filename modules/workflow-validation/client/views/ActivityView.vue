@@ -39,9 +39,27 @@
               Show unique issues only
             </label>
           </div>
-          <div v-if="bugs.length" class="divide-y divide-gray-50 dark:divide-gray-700/40">
-            <BugRow v-for="b in bugs" :key="b.id" :bug="b" show-fbc @open-test="openTest" />
-          </div>
+          <table v-if="bugs.length" class="w-full table-fixed text-left">
+            <thead class="border-b border-gray-100 text-xs font-semibold text-gray-600 dark:border-gray-700/60 dark:text-gray-300">
+              <tr>
+                <th scope="col" class="px-4 py-2 sm:px-6">Issue details</th>
+                <th scope="col" aria-sort="descending" class="w-24 px-2 py-2 sm:w-32 sm:px-4">
+                  <span class="inline-flex items-center gap-1">Jira Created <ArrowDownIcon :size="12" aria-hidden="true" /></span>
+                </th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-50 dark:divide-gray-700/40">
+              <tr v-for="b in bugs" :key="b.id">
+                <td class="align-top">
+                  <BugRow :bug="b" show-fbc class="max-sm:px-3" @open-test="openTest" />
+                </td>
+                <td class="px-2 py-4 align-top text-xs tabular-nums text-gray-600 dark:text-gray-300 sm:px-4 sm:text-sm">
+                  <time v-if="b.jiraCreatedAt" :datetime="b.jiraCreatedAt" :title="b.jiraCreatedAt">{{ jiraDate.format(new Date(b.jiraCreatedAt)) }}</time>
+                  <span v-else aria-label="Jira creation date unavailable">—</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
           <p v-else-if="!loading" class="px-6 py-10 text-center text-sm text-gray-400 dark:text-gray-500">No Jira issues match the current filters</p>
 
           <div class="flex items-center justify-between px-4 py-2 border-t border-gray-100 dark:border-gray-700/60 text-sm">
@@ -64,7 +82,7 @@
 <script setup>
 import WorkflowCatalogLink from '../components/WorkflowCatalogLink.vue'
 import { computed, inject, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { ServerCrash as ServerCrashIcon } from 'lucide-vue-next'
+import { ArrowDown as ArrowDownIcon, ServerCrash as ServerCrashIcon } from 'lucide-vue-next'
 import JiraFilterBar from '../components/JiraFilterBar.vue'
 import JiraIssueCounts from '../components/JiraIssueCounts.vue'
 import JiraCountLink from '../components/JiraCountLink.vue'
@@ -76,6 +94,7 @@ import '../styles/mobile-menu.css'
 import { syncQueryParams, useWorkflowValidation } from '../composables/useWorkflowValidation'
 
 const { getBugs, getOpenPriorityBugs } = useWorkflowValidation()
+const jiraDate = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeZone: 'UTC' })
 const nav = inject('moduleNav')
 const initialParams = nav?.params?.value || {}
 function filtersFromParams(params) {
@@ -140,7 +159,7 @@ async function load() {
   unreachable.value = ''
   try {
     const data = await getBugs({
-      ...issueScope(applied), cursor: cursor.value, size: size.value, distinct: useDistinct, includeFbc: true
+      ...issueScope(applied), cursor: cursor.value, size: size.value, distinct: useDistinct, includeFbc: true, sortBy: 'jiraCreated'
     }, { signal: request.signal })
     if (request.signal.aborted) return
     bugs.value = data.bugs
@@ -154,6 +173,11 @@ async function load() {
     finally { writingParams = false }
   } catch (err) {
     if (request.signal.aborted) return
+    if (cursor.value && err.data?.code === 'STALE_CURSOR') {
+      cursor.value = ''
+      cursorHistory.value = []
+      return load()
+    }
     if (err.status === 503 || err.data?.code === 'OS_UNREACHABLE') {
       unreachable.value = err.data?.error || err.message
     } else {

@@ -9,7 +9,7 @@
         </p>
       </div>
       <div class="flex flex-wrap items-center gap-3">
-        <button type="button" :disabled="loading || searchPending" :class="buttonClass" @click="requestRuns(applied, true)">Refresh</button>
+        <button type="button" :disabled="loading" :class="buttonClass" @click="requestRuns(applied, true)">Refresh</button>
       </div>
     </div>
     <form aria-label="Run filters" class="mb-5 rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800" @submit.prevent="applyFilters">
@@ -19,7 +19,7 @@
           all-label="All suites"
           :format-label="value => suiteFilterLabel(value, draft)" @update:model-value="applyFilters" />
         <label class="text-sm text-gray-700 dark:text-gray-200">Run ID
-          <input v-model="draft.runQuery" aria-label="Run ID" type="search" maxlength="256" placeholder="Search any run ID" :class="inputClass" @input="scheduleSearch">
+          <input v-model="runSearch" aria-label="Run ID" type="search" maxlength="256" placeholder="Search any run ID" :class="inputClass" @keydown.enter="applyRunSearch">
         </label>
         <label class="text-sm text-gray-700 dark:text-gray-200">Date Range
           <select v-model="draft.datePreset" aria-label="Date Range" :class="inputClass" @change="applyDatePreset">
@@ -65,15 +65,15 @@
         </li>
       </ul>
     </form>
-    <WorkflowLoadingResults label="Loading recent runs…" :loading="loading || searchPending" :placeholder="!hasLoaded">
+    <WorkflowLoadingResults label="Loading recent runs…" :loading="loading" :placeholder="!hasLoaded">
       <div v-if="error || restoreError" role="alert" class="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-5 dark:border-amber-800 dark:bg-amber-900/20">
         <p class="text-sm text-gray-800 dark:text-gray-200">{{ restoreError || error }}</p>
         <p v-if="hasLoaded" class="mt-1 text-sm text-gray-600 dark:text-gray-300">The previous results are still shown.</p>
-        <button v-if="!restoreError" type="button" :disabled="loading || searchPending" class="mt-2 text-sm font-semibold text-primary-700 dark:text-primary-300" @click="retryRuns">{{ restartRequired ? 'Return to first page' : 'Retry' }}</button>
+        <button v-if="!restoreError" type="button" :disabled="loading" class="mt-2 text-sm font-semibold text-primary-700 dark:text-primary-300" @click="retryRuns">{{ restartRequired ? 'Return to first page' : 'Retry' }}</button>
       </div>
       <p v-if="bugFilterIncomplete" role="status" class="mb-4 text-sm text-amber-700 dark:text-amber-300">Some bug counts are unavailable. This filter shows only verified matches.</p>
       <VersionSummaryPanel v-if="hasLoaded" class="mb-5" :summary="summary"
-        :show-bug-search="!loading && !searchPending && !error && !restoreError && !invalidDateRange" />
+        :show-bug-search="!loading && !error && !restoreError && !invalidDateRange" />
       <div v-if="hasLoaded" class="overflow-hidden rounded-xl border border-gray-100 bg-white dark:border-gray-700 dark:bg-gray-800">
         <div ref="tableScroll" role="region" aria-label="Recent runs table" tabindex="0" @focusin="revealFocusedRow($event.target)"
           class="table-scroll relative overflow-auto focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-500">
@@ -157,7 +157,7 @@
         </div>
         <nav aria-label="Recent run pages" class="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
           <p aria-live="polite" class="text-sm text-gray-600 dark:text-gray-300">Showing {{ page.start }}–{{ page.end }} of {{ page.total }} runs</p>
-          <div class="flex gap-3"><button type="button" aria-label="Previous page" :disabled="loading || searchPending || page.previousCursor === null" :class="buttonClass" @click="loadPage(page.previousCursor)">Previous</button><button type="button" aria-label="Next page" :disabled="loading || searchPending || page.nextCursor === null" :class="buttonClass" @click="loadPage(page.nextCursor)">Next</button></div>
+          <div class="flex gap-3"><button type="button" aria-label="Previous page" :disabled="loading || page.previousCursor === null" :class="buttonClass" @click="loadPage(page.previousCursor)">Previous</button><button type="button" aria-label="Next page" :disabled="loading || page.nextCursor === null" :class="buttonClass" @click="loadPage(page.nextCursor)">Next</button></div>
         </nav>
         <p class="border-t border-gray-100 px-5 py-3 text-xs text-gray-500 dark:border-gray-700 dark:text-gray-400">— means a count is unavailable. For a suite run, Workflows shows planned workflows with a recorded result / planned workflows. Passed, Failed, and Skipped count tasks.</p>
       </div>
@@ -264,9 +264,11 @@ function fromUrl() {
   return query
 }
 const applied = ref(fromUrl()), draft = reactive({ ...applied.value })
+const runSearch = ref(draft.runQuery)
+watch(() => draft.runQuery, value => { runSearch.value = value })
 const invalidDateRange = computed(() => draft.dateFrom && draft.dateTo && draft.dateFrom > draft.dateTo)
 const runs = ref([]), options = ref({ versions: [], suites: [] }), page = ref({ total: 0, start: 0, end: 0, nextCursor: null, previousCursor: null })
-const loading = ref(false), searchPending = ref(false), hasLoaded = ref(false), error = ref(''), restartRequired = ref(false), lastAttempt = ref({ ...applied.value })
+const loading = ref(false), hasLoaded = ref(false), error = ref(''), restartRequired = ref(false), lastAttempt = ref({ ...applied.value })
 function suiteFilterLabel(value, { externalOnly, suites }) {
   const name = formatSuiteName(value)
   const aliases = externalSuiteValues.release_gate
@@ -329,9 +331,7 @@ function countTitle(run, column) {
   return `No result recorded for ${run.workflowsMissing.map(workflow => workflow.title || workflow.workflowId).join(', ')}`
 }
 const canOpen = run => Boolean(run.suite && run.invocationId)
-let active = true, sequence = 0, controller, searchTimer
-/** Cancel a queued Run ID filter before another action takes over. */
-function cancelSearch() { clearTimeout(searchTimer); searchPending.value = false }
+let active = true, sequence = 0, controller
 /** Open the exact suite and invocation while allowing users to select row text. */
 function openRun(run, event) {
   if (!canOpen(run) || (event?.type === 'click' && window.getSelection()?.toString())) return
@@ -368,7 +368,6 @@ function displayPage(data) {
 
 /** Load a validated page, ignore stale responses, and commit matching URL and cursor state. */
 async function requestRuns(query, refresh = false, paginate = false) {
-  cancelSearch()
   const current = ++sequence
   controller?.abort()
   if (!paginate) pageCache.reset()
@@ -404,7 +403,7 @@ async function requestRuns(query, refresh = false, paginate = false) {
 async function prefetchPages() {
   const current = sequence
   const handled = await pageCache.prefetch(apiQuery(applied.value))
-  if (handled !== undefined && active && !loading.value && !searchPending.value && (handled || current !== sequence)) void prefetchPages()
+  if (handled !== undefined && active && !loading.value && (handled || current !== sequence)) void prefetchPages()
 }
 /** Retry a failed request, returning changed version results to page one. */
 function retryRuns() {
@@ -419,7 +418,7 @@ function setExternalOnly(externalOnly) {
 }
 /** Apply canonical filters from page one after a user changes the selection. */
 function applyFilters() {
-  cancelSearch(); restoreError.value = ''
+  restoreError.value = ''
   if (draft.externalOnly) draft.suites = selectedExternalSuites(draft.suites)
   return requestRuns({ ...draft, versions: normalizeVersions(draft.versions), cursor: '' })
 }
@@ -457,15 +456,23 @@ function setSort(column) {
   draft.sortField = column.field
   applyFilters()
 }
-/** Cancel outdated work and debounce the next Run ID request. */
-function scheduleSearch() { cancelSearch(); sequence += 1; controller?.abort(); pageCache.reset(); loading.value = false; error.value = ''; searchPending.value = true; searchTimer = setTimeout(applyFilters, 300) }
+function applyRunSearch(event) {
+  if (event.isComposing) return
+  event.preventDefault()
+  draft.runQuery = runSearch.value.trim()
+  applyFilters()
+}
 /** Restore the newest-first first page within the selected suite visibility. */
-function clearFilters() { Object.assign(draft, { ...unfiltered(), externalOnly: draft.externalOnly }); applyFilters() }
+function clearFilters() {
+  runSearch.value = ''
+  Object.assign(draft, { ...unfiltered(), externalOnly: draft.externalOnly })
+  applyFilters()
+}
 /** Load a neighboring page with the exact filter scope that produced its cursor. */
 function loadPage(cursor) { requestRuns({ ...applied.value, cursor: cursor || '' }, false, true) }
 watch(() => nav?.params?.value, () => { const query = fromUrl(); if (JSON.stringify(query) === JSON.stringify(applied.value)) return; Object.assign(draft, query); requestRuns(query) }, { deep: true })
 onMounted(() => requestRuns(applied.value))
-onBeforeUnmount(() => { active = false; sequence += 1; cancelSearch(); controller?.abort(); pageCache.reset() })
+onBeforeUnmount(() => { active = false; sequence += 1; controller?.abort(); pageCache.reset() })
 </script>
 
 <style scoped>

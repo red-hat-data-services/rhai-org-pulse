@@ -6,6 +6,7 @@
  * shape query bodies and project the response for the UI.
  */
 
+const { createHash } = require('node:crypto');
 const {
   RUNS_INDEX,
   TASKS_INDEX,
@@ -19,10 +20,10 @@ const {
 } = require('./opensearch');
 const { getEffectiveSettings, getSavedSettings, saveSettings } = require('./config');
 const { createJiraClient, JIRA_HOST } = require('../../../shared/server/jira');
-const { createBugTickets } = require('./bug-tickets');
+const { createBugTickets, isInternalJiraIssue } = require('./bug-tickets');
 const { FBC_RUN_KEY, fbcRunKey, exactKeyword, normalizeImageTimestamp, readFbcFragment } = require('./fbc-image');
 const { taskAggregations, workflowVerdictAggregation, recoverSkipped, groupCounts, emptyExecutionCounts } = require('./run-summary');
-const { readOpenPriorityBugs, readInternalJiraKeys } = require('./open-priority-bugs');
+const { readOpenPriorityBugs, readJiraIssueDecisions } = require('./open-priority-bugs');
 const { readJiraIssueGroups, occurrenceFilters } = require('./jira-breakdown');
 const { markSuiteRuns, addCoverage, suiteRunDetail, readCiJobReferences } = require('./suite-runs');
 const { registerCatalog } = require('./catalog');
@@ -78,6 +79,31 @@ function paginationSize(value, fallback) {
 }
 
 const encodeCursor = (sort) => sort ? Buffer.from(JSON.stringify(sort)).toString('base64url') : null;
+
+/** Reuse the verified Jira dates for a stable OpenSearch sort before paging. */
+function jiraCreatedOrder({ keys, decisions, query, distinct, size, cursor }) {
+  const dates = Object.fromEntries(keys.flatMap(key => {
+    const created = decisions.get(key)?.details?.created;
+    const time = typeof created === 'string' ? Date.parse(created) : NaN;
+    return Number.isFinite(time) ? [[key, time]] : [];
+  }));
+  const snapshot = createHash('sha256').update(JSON.stringify([query, distinct, size, keys, dates])).digest('hex');
+  if (cursor) {
+    if (cursor.length !== (distinct ? 3 : 4) || typeof cursor[0] !== 'string' || !Number.isSafeInteger(cursor[1])
+      || (distinct && typeof cursor[2] !== 'string')) {
+      throw Object.assign(new Error('Invalid Jira creation date cursor'), { code: 'BAD_REQUEST' });
+    }
+    if (cursor[0] !== snapshot) {
+      throw Object.assign(new Error('Jira results changed. Reload the first page.'), { code: 'STALE_CURSOR' });
+    }
+  }
+  const script = {
+    lang: 'painless',
+    source: "return doc['bug_key'].size() == 0 ? params.missing : params.dates.getOrDefault(doc['bug_key'].value, params.missing);",
+    params: { dates, missing: Number.MIN_SAFE_INTEGER }
+  };
+  return { dates, script, snapshot };
+}
 
 function addFilter(query, clause) {
   if (!clause) return query;
@@ -1499,16 +1525,18 @@ module.exports = function registerRoutes(router, context) {
    *       - { in: query, name: includeInternal, schema: { type: boolean }, description: Set to false to exclude Jira-confirmed internal issues before counting and paging. }
    *       - { in: query, name: includeFbc, schema: { type: boolean }, description: Include fragment metadata on linked occurrences. }
    *       - { in: query, name: distinct, schema: { type: boolean, default: false }, description: Group by Jira key and return the latest matching occurrence per issue }
+   *       - { in: query, name: sortBy, schema: { type: string, enum: [jiraCreated] }, description: Order by Jira creation date newest first and put unavailable dates last. }
    *       - { in: query, name: cursor, schema: { type: string }, description: Opaque pagination cursor for the selected mode }
    *       - { in: query, name: size, schema: { type: integer, default: 50 } }
    *     responses:
-   *       200: { description: Jira issues or occurrences with filing and existing-match totals and the linked execution version when available. }
+   *       200: { description: Jira issues or occurrences with filing and existing-match totals. The jiraCreated sort includes the Jira creation date on each row. }
    */
   router.get('/bugs', requireAuth, safe(async function (req, res) {
     const size = paginationSize(req.query.size, 50);
     const distinct = req.query.distinct === 'true';
     const cursor = decodeCursor(req.query.cursor);
-    if (distinct && cursor && (cursor.length !== 1 || typeof cursor[0] !== 'string')) {
+    const byCreated = req.query.sortBy === 'jiraCreated';
+    if (!byCreated && distinct && cursor && (cursor.length !== 1 || typeof cursor[0] !== 'string')) {
       const err = new Error('Invalid pagination cursor');
       err.code = 'BAD_REQUEST';
       throw err;
@@ -1517,12 +1545,22 @@ module.exports = function registerRoutes(router, context) {
     const isClosed = () => Boolean(res.destroyed);
     const executionQuery = q.fbc ? await jiraExecutionQuery(q, isClosed) : undefined;
     let query = visibleJiraIssues(await jiraIssueQuery(q, executionQuery));
-    if (q.includeInternal === 'false') {
+    let createdOrder;
+    if (byCreated || q.includeInternal === 'false') {
       const { keys } = await readJiraIssueGroups(osSearch, query, isClosed);
       if (isClosed()) return;
-      const hidden = await readInternalJiraKeys(keys, enrichBugTickets.lookupPriorityIssues);
+      const decisions = await readJiraIssueDecisions(keys, enrichBugTickets.lookupPriorityIssues);
       if (isClosed()) return;
-      if (hidden.length) query = addFilter(query, { bool: { must_not: [{ terms: { bug_key: hidden } }] } });
+      const hidden = q.includeInternal === 'false' ? new Set(keys.filter(key => isInternalJiraIssue(decisions.get(key)))) : new Set();
+      if (hidden.size) query = addFilter(query, { bool: { must_not: [{ terms: { bug_key: [...hidden] } }] } });
+      if (byCreated) createdOrder = jiraCreatedOrder({ keys: keys.filter(key => !hidden.has(key)), decisions, query, distinct, size, cursor });
+    }
+    const after = createdOrder ? cursor?.slice(1) : cursor;
+    const sort = [{ timestamp: 'desc' }, { root_cause_id: 'asc' }];
+    const sources = [{ jiraKey: { terms: { field: 'bug_key' } } }];
+    if (createdOrder) {
+      sort.unshift({ _script: { type: 'number', script: createdOrder.script, order: 'desc' } });
+      sources.unshift({ jiraCreated: { terms: { script: createdOrder.script, value_type: 'long', order: 'desc' } } });
     }
     const occurred = { value_count: { field: 'root_cause_id' } };
     const body = {
@@ -1530,8 +1568,8 @@ module.exports = function registerRoutes(router, context) {
       track_total_hits: true,
       query,
       ...(!distinct ? {
-        sort: [{ timestamp: 'desc' }, { root_cause_id: 'asc' }],
-        ...(cursor ? { search_after: cursor } : {})
+        sort,
+        ...(after ? { search_after: after } : {})
       } : {}),
       aggs: {
         total: occurred,
@@ -1542,9 +1580,9 @@ module.exports = function registerRoutes(router, context) {
         by_action: { terms: { field: 'action', size: 20 } },
         ...(distinct ? { issues: {
           composite: {
-            size,
-            sources: [{ jiraKey: { terms: { field: 'bug_key' } } }],
-            ...(cursor ? { after: { jiraKey: cursor[0] } } : {})
+            size: createdOrder ? size + 1 : size,
+            sources,
+            ...(after ? { after: createdOrder ? { jiraCreated: after[0], jiraKey: after[1] } : { jiraKey: after[0] } } : {})
           },
           aggs: { latest: { top_hits: {
             size: 1,
@@ -1554,14 +1592,21 @@ module.exports = function registerRoutes(router, context) {
       }
     };
     const r = await osSearch(BUGS_INDEX, body);
+    if (createdOrder && (r.timed_out || r._shards?.failed)) throw new Error('Incomplete Jira results');
     const a = r.aggregations || {};
+    const buckets = bucketList(a.issues);
+    const pageBuckets = createdOrder ? buckets.slice(0, size) : buckets;
     const hits = distinct
-      ? bucketList(a.issues).map((bucket) => ({
+      ? pageBuckets.map((bucket) => ({
         ...bucket.latest?.hits?.hits?.[0],
         occurrenceCount: bucket.doc_count
       })).filter((hit) => hit._id)
       : (r.hits?.hits || []);
     const pageHits = distinct ? hits : hits.slice(0, size);
+    const nextKey = createdOrder ? (buckets.length > size ? pageBuckets.at(-1)?.key : null) : a.issues?.after_key;
+    const nextSort = distinct
+      ? (nextKey ? (createdOrder ? [nextKey.jiraCreated, nextKey.jiraKey] : [nextKey.jiraKey]) : null)
+      : (hits.length > size ? pageHits.at(-1)?.sort : null);
     const occurrenceRunIds = [...new Set(pageHits.map((hit) => hit._source?.run_id).filter(Boolean))];
     // Naming mismatch: RCA run_id is looked up as execution invocation_id.
     // Execution run_id is obsolete legacy ETL data and is never this join key.
@@ -1590,9 +1635,7 @@ module.exports = function registerRoutes(router, context) {
     res.json({
       total: distinct ? (a.distinct_jira?.value || 0) : (r.hits?.total?.value || 0),
       size,
-      nextCursor: distinct
-        ? encodeCursor(a.issues?.after_key ? [a.issues.after_key.jiraKey] : null)
-        : (hits.length > size ? encodeCursor(pageHits.at(-1)?.sort) : null),
+      nextCursor: encodeCursor(nextSort && createdOrder ? [createdOrder.snapshot, ...nextSort] : nextSort),
       kpis: {
         total: a.total?.value || 0,
         opened: a.opened?.count?.value ?? a.opened?.doc_count ?? 0,
@@ -1607,7 +1650,9 @@ module.exports = function registerRoutes(router, context) {
         const execution = candidateWorkflows
           .map((workflow) => executionByOccurrence.get(`${bug.run_id || ''}\u0000${workflow}`))
           .find(Boolean);
+        const jiraCreated = createdOrder?.dates[bug.bug_key];
         return { id: h._id, ...bug, ...(distinct ? { occurrenceCount: h.occurrenceCount } : {}),
+          ...(createdOrder ? { jiraCreatedAt: Number.isFinite(jiraCreated) ? new Date(jiraCreated).toISOString() : null } : {}),
           ...(execution?.execution_id ? execution : {}) };
       })
     });

@@ -395,6 +395,71 @@ describe('workflow-validation live schema routes', () => {
     expect(second.body.nextCursor).toBeNull()
   })
 
+  it.each(['true', 'false'])('pages Jira creation dates newest first with distinct=%s', async (distinct) => {
+    const recent = '2026-12-20T14:00:00.000Z'
+    const older = '2026-12-03T09:00:00.000Z'
+    const keys = ['RHAI-1', 'RHAI-2', 'RHAI-3']
+    const fixture = [
+      { key: keys[1], time: Date.parse(recent), timestamp: Date.parse('2026-12-20T17:00:00Z') },
+      { key: keys[0], time: Date.parse(older), timestamp: Date.parse('2026-12-21T17:00:00Z') },
+      { key: keys[2], time: Number.MIN_SAFE_INTEGER, timestamp: Date.parse('2026-12-21T18:00:00Z') }
+    ]
+    const requests = []
+    vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+      const body = JSON.parse(options.body)
+      if (url.endsWith('/rest/api/3/search/jql')) {
+        return jsonResponse({ isLast: true, issues: keys.map((key, index) => ({
+          key, fields: { labels: [], components: [], created: [older, recent, null][index] }
+        })) })
+      }
+      if (body.aggs.keys) {
+        return jsonResponse({ aggregations: { keys: { buckets: keys.map(key => ({ key: { key }, occurred: {
+          doc_count: 1, outcomes: { buckets: { opened: { doc_count: 1 }, existing: { doc_count: 0 }, outcomeUnknown: { doc_count: 0 } } }
+        } })) } } })
+      }
+      requests.push(body)
+      const composite = body.aggs.issues?.composite
+      const after = composite?.after?.jiraCreated ?? body.search_after?.[0]
+      const first = after === undefined ? 0 : fixture.findIndex(row => row.time === after) + 1
+      const rows = fixture.slice(first, first + 2)
+      const hit = row => ({ _id: row.key, _source: { bug_key: row.key, timestamp: new Date(row.timestamp).toISOString() },
+        sort: [row.time, row.timestamp, row.key] })
+      return jsonResponse({ hits: { total: { value: 3 }, hits: composite ? [] : rows.map(hit) }, aggregations: {
+        distinct_jira: { value: 3 },
+        ...(composite ? { issues: { buckets: rows.map(row => ({
+          key: { jiraKey: row.key, jiraCreated: row.time }, doc_count: 1, latest: { hits: { hits: [hit(row)] } }
+        })) } } : {})
+      } })
+    }))
+    const route = register({ JIRA_EMAIL: 'demo@example.test', JIRA_TOKEN: 'synthetic-test-token' })['/bugs'].at(-1)
+    const dates = { [keys[0]]: Date.parse(older), [keys[1]]: Date.parse(recent) }
+    const query = { distinct, size: '1', sortBy: 'jiraCreated' }
+    const first = makeResponse()
+    await route({ query }, first)
+    expect(first.body.bugs).toMatchObject([{ bug_key: keys[1], jiraCreatedAt: recent }])
+    if (distinct === 'true') {
+      expect(requests[0].aggs.issues.composite.sources[0]).toMatchObject({ jiraCreated: { terms: {
+        order: 'desc', script: { params: { dates, missing: Number.MIN_SAFE_INTEGER } }
+      } } })
+    } else {
+      expect(requests[0].sort[0]).toMatchObject({ _script: {
+        order: 'desc', script: { params: { dates, missing: Number.MIN_SAFE_INTEGER } }
+      } })
+    }
+
+    const second = makeResponse()
+    await route({ query: { ...query, cursor: first.body.nextCursor } }, second)
+    expect(second.body.bugs).toMatchObject([{ bug_key: keys[0], jiraCreatedAt: older }])
+    const third = makeResponse()
+    await route({ query: { ...query, cursor: second.body.nextCursor } }, third)
+    expect(third.body.bugs).toMatchObject([{ bug_key: keys[2], jiraCreatedAt: null }])
+    expect(third.body.nextCursor).toBeNull()
+    const stale = makeResponse()
+    await route({ query: { ...query, size: '2', cursor: first.body.nextCursor } }, stale)
+    expect(stale.statusCode).toBe(409)
+    expect(stale.body.code).toBe('STALE_CURSOR')
+  })
+
   it('keeps an unmatched test suite empty after applying issue visibility', async () => {
     let rootCauseQuery
     vi.stubGlobal('fetch', vi.fn((url, options) => {

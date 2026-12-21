@@ -656,6 +656,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await selectRecentSuites(page, ['Aramco'])
     await expect(table.locator('tbody tr')).toHaveCount(2)
     await page.getByRole('searchbox', { name: 'Run ID', exact: true }).fill('sample-aramco-002')
+    await page.getByRole('searchbox', { name: 'Run ID', exact: true }).press('Enter')
     await expect(table.locator('tbody tr')).toHaveCount(1)
     await expect(table.locator('tbody tr')).toHaveAttribute('aria-label', 'Open run sample-aramco-002')
     await expect(page.getByTestId('summary-suiteRuns').locator('dd').first()).toHaveText('1')
@@ -1223,7 +1224,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(page.getByRole('table').locator('tbody tr')).toHaveCount(20)
   })
 
-  test('automatically searches Run ID and recorded dates without an apply button', async ({ page }) => {
+  test('searches Run ID on Enter and applies recorded dates immediately', async ({ page }) => {
     await mockRecentPages(page)
     await page.goto('/#/workflow-validation/recent-runs?recentSuite=')
     const pages = page.getByRole('navigation', { name: 'Recent run pages' })
@@ -1231,6 +1232,8 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await pages.getByRole('button', { name: 'Next page' }).click()
     await expect(pages).toContainText('Showing 21–40')
     await page.getByRole('searchbox', { name: 'Run ID' }).fill('run-00')
+    await expect(pages).toContainText('Showing 21–40')
+    await page.getByRole('searchbox', { name: 'Run ID' }).press('Enter')
     await expect(pages).toContainText('Showing 1–1 of 1 runs')
     await expect(page.getByRole('table')).toContainText('run-00')
     await page.getByRole('button', { name: 'Clear filters' }).click()
@@ -2380,18 +2383,27 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(page.getByRole('link', { name: 'View open blocker bugs in Jira (0)' }))
       .toHaveAttribute('href', groupUrl(22, true))
     const search = page.getByLabel('Search Jira keys, tests, components, or issue details…', { exact: true })
+    await page.clock.install()
     const searchRequests = value => Promise.all(['bugs', 'bugs/open-priority'].map(endpoint => page.waitForRequest(request => {
       const { pathname, searchParams } = new URL(request.url())
       return pathname.endsWith('/workflow-validation/' + endpoint) && searchParams.get('q') === value
     })))
     const typed = searchRequests('aramco')
     await search.pressSequentially('aramco')
+    await page.clock.runFor(400)
+    await expect(page).not.toHaveURL(/q=aramco/)
+    await search.press('Enter')
     await typed
+    await expect(page).toHaveURL(/q=aramco/)
     const deleted = searchRequests('aramc')
     await search.press('Backspace')
+    await page.clock.runFor(400)
+    await expect(page).toHaveURL(/q=aramco/)
+    await search.press('Enter')
     await deleted
     const cleared = searchRequests(null)
     await search.clear()
+    await search.press('Enter')
     await cleared
     await expect(search).toBeFocused()
     await page.getByRole('button', { name: 'How Jira counts are calculated' }).click()
@@ -2694,6 +2706,49 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(page.getByText('Occurrence older')).toBeVisible()
   })
 
+  test('applies Test Results search only on Enter even when another filter changes', async ({ page }) => {
+    const requests = []
+    await page.route('**/api/modules/workflow-validation/runs?**', route => {
+      requests.push(new URL(route.request().url()).searchParams)
+      return route.fulfill({ json: { runs: [], total: 0, nextCursor: null } })
+    })
+    await page.goto('/#/workflow-validation/runs')
+    const search = page.getByRole('textbox', { name: 'Search test names…' })
+    await expect.poll(() => requests.length).toBe(1)
+    await search.fill('guardrails')
+    await page.getByRole('combobox', { name: 'Verdict', exact: true }).selectOption('PASS')
+    await expect.poll(() => requests.at(-1).get('verdict')).toBe('PASS')
+    expect(requests.every(request => !request.has('q'))).toBe(true)
+    await expect(search).toHaveValue('guardrails')
+    await search.press('Enter')
+    await expect.poll(() => requests.at(-1).get('q')).toBe('guardrails')
+  })
+
+  test('shows Jira creation dates across issue pages', async ({ page }) => {
+    const order = []
+    await page.route('**/api/modules/workflow-validation/bugs?**', route => {
+      const params = new URL(route.request().url()).searchParams
+      order.push(params.get('sortBy'))
+      const secondPage = params.has('cursor')
+      const bug = (key, jiraCreatedAt) => ({ id: key, bug_key: key, category: 'PRODUCT_BUG', jiraCreatedAt })
+      return route.fulfill({ json: {
+        total: 3, kpis: { total: 3, opened: 0, distinctJira: 3 },
+        nextCursor: secondPage ? null : 'older-dates',
+        bugs: secondPage ? [bug('RHAI-2', '2026-12-02T14:00:00.000Z'), bug('RHAI-3', null)]
+          : [bug('RHAI-1', '2026-12-19T17:00:00.000Z')]
+      } })
+    })
+    await page.goto('/#/workflow-validation/activity')
+    await expect(page.getByRole('columnheader', { name: 'Jira Created' })).toHaveAttribute('aria-sort', 'descending')
+    await expect(page.getByRole('row', { name: /RHAI-1/ }).locator('time')).toHaveText('19 Dec 2026')
+    await page.getByRole('button', { name: 'Next', exact: true }).click()
+    await expect(page.getByRole('row', { name: /RHAI-2/ }).locator('time')).toHaveText('2 Dec 2026')
+    await expect(page.getByRole('row', { name: /RHAI-3/ }).getByLabel('Jira creation date unavailable')).toBeVisible()
+    await page.getByRole('button', { name: 'Prev', exact: true }).click()
+    await expect(page.getByRole('row', { name: /RHAI-1/ })).toBeVisible()
+    expect(order).toEqual(['jiraCreated', 'jiraCreated', 'jiraCreated'])
+  })
+
   test('is visible in navigation and all primary views render', async ({ page }) => {
     await page.goto('/')
     const moduleButton = page.locator('aside nav button').filter({ hasText: 'Workflow Validation' }).first()
@@ -2921,6 +2976,7 @@ test('catalog loads results below the filters and preserves the branch and verdi
 })
 
 test('catalog search keeps focus while branch options and results load @workflow-validation', async ({ page }) => {
+  await page.clock.install()
   const branches = Promise.withResolvers()
   const partialResults = Promise.withResolvers()
   const fullResults = Promise.withResolvers()
@@ -2949,6 +3005,9 @@ test('catalog search keeps focus while branch options and results load @workflow
     await page.goto('/#/workflow-validation/catalog')
     await expect(progress).toBeVisible()
     await search.pressSequentially('ara')
+    await page.clock.runFor(400)
+    await expect(page).not.toHaveURL(/search=ara/)
+    await search.press('Enter')
     await expect(page).toHaveURL(/[?&]search=ara(?:&|$)/)
     await expect(search).toBeFocused()
 
@@ -2962,6 +3021,9 @@ test('catalog search keeps focus while branch options and results load @workflow
     await expect(search).toBeFocused()
     await search.pressSequentially('mco')
     await expect(search).toHaveValue('aramco')
+    await page.clock.runFor(400)
+    await expect(page).toHaveURL(/[?&]search=ara(?:&|$)/)
+    await search.press('Enter')
     await expect(page).toHaveURL(/[?&]search=aramco(?:&|$)/)
     await expect(search).toBeFocused()
 
@@ -3057,6 +3119,7 @@ test('catalog defaults to external suites and finds a failure older than the lat
   await expect(storage).toContainText('Test suites: Aramco, Release Gate')
   await expect(page.getByRole('link', { name: 'Release workflow' })).toHaveCount(0)
   await search.fill('guardrails')
+  await search.press('Enter')
   await expect(page.getByRole('row').filter({ hasText: 'MaaS guardrails' })).toContainText('No recorded run')
   await expect(storage).toHaveCount(0)
   await page.getByRole('link', { name: 'MaaS guardrails' }).click()
@@ -3075,6 +3138,7 @@ test('catalog defaults to external suites and finds a failure older than the lat
   await expect(search).toHaveValue('guardrails')
 
   await search.fill('')
+  await search.press('Enter')
   await page.getByRole('button', { name: /1 Failed or errored in run history/ }).click()
   await expect(storage.getByText('PASS', { exact: true })).toBeVisible()
   await expect(page.getByRole('link', { name: 'MaaS guardrails' })).toHaveCount(0)

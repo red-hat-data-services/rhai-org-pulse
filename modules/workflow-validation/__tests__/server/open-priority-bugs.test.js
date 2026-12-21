@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
-const { createBugTickets } = require('../../server/bug-tickets')
-const { readInternalJiraKeys, readOpenPriorityBugs } = require('../../server/open-priority-bugs')
+const { createBugTickets, isInternalJiraIssue } = require('../../server/bug-tickets')
+const { readJiraIssueDecisions, readOpenPriorityBugs } = require('../../server/open-priority-bugs')
 const { readJiraIssueGroups } = require('../../server/jira-breakdown')
 const { BUGS_INDEX, RUNS_INDEX } = require('../../server/opensearch')
 
@@ -168,7 +168,8 @@ describe('Open Blocker and Critical bugs', () => {
       ] }]
     })
     const occurrences = { total: keys }
-    const [hidden, visible] = await Promise.all([readInternalJiraKeys(keys, lookup), get(keys, occurrences, false)])
+    const [decisions, visible] = await Promise.all([readJiraIssueDecisions(keys, lookup), get(keys, occurrences, false)])
+    const hidden = keys.filter(key => isInternalJiraIssue(decisions.get(key)))
     expect(hidden).toEqual(['RHOAIENG-100723', 'RHAI-2'])
     expect(visible).toMatchObject({ total: 1, issues: [{ key: 'RHAI-3' }], breakdown: {
       tickets: { total: 1, open: 1, internal: 0 }, components: [{ label: 'Storage', count: 1 }]

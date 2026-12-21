@@ -16,7 +16,7 @@
         :title="issueOutcome.detail"
       >{{ issueOutcome.label }}</span>
 
-      <p class="flex-1 min-w-[200px] text-sm text-gray-700 dark:text-gray-300">{{ bug.error_summary || '—' }}</p>
+      <p class="flex-1 min-w-0 break-words text-sm text-gray-700 dark:text-gray-300 sm:min-w-[200px]">{{ bug.error_summary || '—' }}</p>
     </div>
     <div class="flex flex-wrap gap-x-4 gap-y-1 mt-2 text-xs text-gray-500 dark:text-gray-400">
       <span v-if="bug.category">Finding category: {{ String(bug.category).replaceAll('_', ' ') }}</span>

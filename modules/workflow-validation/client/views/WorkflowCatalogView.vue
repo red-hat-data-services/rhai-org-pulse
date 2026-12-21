@@ -22,7 +22,6 @@ const search = ref('')
 const branchController = new AbortController()
 let branchesPending
 let request
-let searchTimer
 const cards = [
   ['defined', 'Workflows defined', ''],
   ['recorded', 'With a recorded run', 'recorded'],
@@ -65,10 +64,10 @@ function changeSort({ field, firstDirection }) {
   update({ sort: field, direction })
 }
 
-function updateSearch(value) {
-  search.value = value
-  clearTimeout(searchTimer)
-  searchTimer = setTimeout(() => update({ search: value }), 250)
+function applySearch(event) {
+  if (event.isComposing) return
+  event.preventDefault()
+  update({ search: search.value.trim() })
 }
 
 async function load(filters) {
@@ -110,7 +109,6 @@ watch(params, (next, previous) => {
 onBeforeUnmount(() => {
   branchController.abort()
   request?.abort()
-  clearTimeout(searchTimer)
 })
 
 const currentBranch = computed(() => params.value.branch || result.value?.head?.branch
@@ -195,7 +193,7 @@ const executionHref = (row, execution = row.latest) => catalogHref('run-detail',
       </label>
       <label class="grid flex-1 gap-1 text-sm font-medium">
         Search workflows
-        <input type="search" :class="catalogControl" :value="search" placeholder="Title, summary, ID, or tag" @input="updateSearch($event.target.value)">
+        <input v-model="search" type="search" :class="catalogControl" placeholder="Title, summary, ID, or tag" @keydown.enter="applySearch">
       </label>
       <details class="relative ml-auto">
         <summary :class="[catalogControl, 'cursor-pointer']">More filters</summary>

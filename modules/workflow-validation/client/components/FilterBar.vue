@@ -115,12 +115,12 @@
         <div class="relative">
           <SearchIcon :size="15" class="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
           <input
-          v-model="filters.q"
+          v-model="search"
           type="text"
           :aria-label="searchPlaceholder"
           :placeholder="searchPlaceholder"
           :class="[inputClass, 'pl-8 w-full']"
-          @keyup.enter="emitChange"
+          @keydown.enter="applySearch"
           />
         </div>
       </div>
@@ -137,7 +137,7 @@
 </template>
 
 <script setup>
-import { computed, inject, onMounted, ref } from 'vue'
+import { computed, inject, onMounted, ref, watch } from 'vue'
 import { Search as SearchIcon } from 'lucide-vue-next'
 import { defaultDateRange, filters, formatDate, formatSuiteName, highestNumberedVersion, resetFilters, useWorkflowValidation } from '../composables/useWorkflowValidation'
 
@@ -161,6 +161,8 @@ const suiteExecutions = ref([])
 const loadingSuiteExecutions = ref(false)
 const generalVersion = ref('')
 const generalWorkflows = ref([])
+const search = ref(filters.q)
+watch(() => filters.q, value => { search.value = value })
 
 const hasActive = computed(() =>
   filters.version || (showTest && filters.workflow) || (showTestSuite && filters.testSuite) || (showVerdict && filters.verdict) || (showSearch && filters.q) || filters.dateFrom || filters.dateTo
@@ -240,6 +242,13 @@ function emitChange() {
   emit('change')
 }
 
+function applySearch(event) {
+  if (event.isComposing) return
+  event.preventDefault()
+  filters.q = search.value.trim()
+  emitChange()
+}
+
 function emitSuiteExecution() {
   const execution = suiteExecutions.value.find((row) => row.invocationId === filters.invocationId) || null
   emit('suite-execution', execution)
@@ -313,6 +322,7 @@ function detectDatePreset() {
 
 function clear() {
   resetFilters()
+  search.value = ''
   filters.datePreset = '90'
   emit('change')
 }

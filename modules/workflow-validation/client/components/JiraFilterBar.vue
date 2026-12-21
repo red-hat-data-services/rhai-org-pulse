@@ -71,8 +71,8 @@
       <label :class="labelClass" class="col-span-2 flex-1 sm:min-w-[15rem]">Search
         <span class="relative">
           <SearchIcon :size="15" class="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
-          <input v-model="filters.q" type="text" aria-label="Search Jira keys, tests, components, or issue details…" placeholder="Search issues"
-            :class="[inputClass, 'w-full pl-8']" @input="scheduleSearch" @keyup.enter="emitChange" />
+          <input v-model="search" type="text" aria-label="Search Jira keys, tests, components, or issue details…" placeholder="Search issues"
+            :class="[inputClass, 'w-full pl-8']" @keydown.enter="applySearch" />
         </span>
       </label>
       <details class="relative col-span-2 ml-auto">
@@ -105,6 +105,7 @@ import { fbcFragmentLabel } from '../utils/fbc-reference'
 import { compareVersions } from '../../lib/versions'
 
 const filters = defineModel('filters', { type: Object, required: true })
+const search = ref(filters.value.q)
 const emit = defineEmits(['change'])
 const ready = defineModel('ready', { type: Boolean, default: false })
 const loading = defineModel('loading', { type: Boolean, default: true })
@@ -118,7 +119,6 @@ const fragmentReferences = ref([])
 const fragmentsError = ref(false)
 let fragmentsRequest
 let selectionRequest = 0
-let searchTimer
 const inputClass = 'min-w-0 max-w-full text-sm font-normal rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100 px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-red-500/40'
 const labelClass = 'flex min-w-0 max-w-full flex-col gap-1 text-xs font-semibold text-gray-500 dark:text-gray-400'
 
@@ -128,14 +128,14 @@ function fragmentOptionLabel(reference) {
 }
 
 function emitChange() {
-  clearTimeout(searchTimer)
   if (ready.value) emit('change')
 }
 
-function scheduleSearch(event) {
+function applySearch(event) {
   if (event.isComposing) return
-  clearTimeout(searchTimer)
-  searchTimer = setTimeout(emitChange, 300)
+  event.preventDefault()
+  filters.value.q = search.value.trim()
+  emitChange()
 }
 
 function setWorkflows(rows) {
@@ -174,7 +174,6 @@ async function loadSelection({ reuseRuns = false } = {}) {
     filters.value.invocationId = invocationId
     setWorkflows(tests)
     ready.value = true
-    clearTimeout(searchTimer)
     emit('change')
   } catch (error) {
     if (request !== selectionRequest) return
@@ -306,5 +305,5 @@ async function loadFragments() {
 }
 
 onMounted(() => { initialize(); loadFragments() })
-onBeforeUnmount(() => { selectionRequest += 1; clearTimeout(searchTimer); fragmentsRequest?.abort() })
+onBeforeUnmount(() => { selectionRequest += 1; fragmentsRequest?.abort() })
 </script>
