@@ -18,8 +18,8 @@
     ],
     "hiddenRoutes": {
       "disconnected-repo-detail": "component-maturity",
-      "e2e-run-detail": "odh-e2e-health",
       "component-build-release-check-detail": "component-build-release-check",
+      "e2e-run-detail": "odh-e2e-health",
       "test-execution-detail": "test-execution"
     },
     "settingsComponent": "./client/components/PromotionGatesSettings.vue"
