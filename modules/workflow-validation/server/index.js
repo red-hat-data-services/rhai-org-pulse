@@ -530,12 +530,18 @@ module.exports = function registerRoutes(router, context) {
     return query;
   }
 
+  function jiraRunFilters(q) {
+    if (q.version !== '3.6' && q.version !== '3.6.0') return runFilters(q);
+    return addFilter(runFilters({ ...q, version: '' }), { terms: { rhoai_version: ['3.6', '3.6.0'] } });
+  }
+
   async function jiraIssueQuery(q, executionQuery) {
     if (!q.version && !q.fbc) return rootCauseQuery(q);
     // The Jira dropdown lists execution versions. Match each finding by the
     // linked invocation and workflow, since a finding can store a shorter version.
     const runsByWorkflow = new Map();
-    for (const { invocation_id, workflow } of await executionLinks({ ...q, q: '' }, executionQuery)) {
+    const runScope = { ...q, q: '' };
+    for (const { invocation_id, workflow } of await executionLinks(runScope, executionQuery ?? jiraRunFilters(runScope))) {
       if (!invocation_id || !workflow) continue;
       if (!runsByWorkflow.has(workflow)) runsByWorkflow.set(workflow, new Set());
       runsByWorkflow.get(workflow).add(invocation_id);
@@ -558,7 +564,7 @@ module.exports = function registerRoutes(router, context) {
   }
 
   async function jiraExecutionQuery(q, isClosed) {
-    const query = runFilters({ ...q, q: '' });
+    const query = jiraRunFilters({ ...q, q: '' });
     if (!q.fbc) return query;
     if (typeof q.fbc !== 'string' || q.fbc.length > 512) {
       throw Object.assign(new Error('Invalid FBC fragment filter'), { code: 'BAD_REQUEST' });
@@ -1405,7 +1411,7 @@ module.exports = function registerRoutes(router, context) {
    *     summary: Open Blocker and Critical Jira bugs and optional status, assignment, and chart totals for the selected scope
    *     tags: [Workflow Validation]
    *     parameters:
-   *       - { in: query, name: version, schema: { type: string }, description: Match the version on linked workflow executions. }
+   *       - { in: query, name: version, schema: { type: string }, description: Match the version on linked workflow executions. Both 3.6 and 3.6.0 match the same release. }
    *       - { in: query, name: testSuite, schema: { type: string } }
    *       - { in: query, name: invocationId, schema: { type: string } }
    *       - { in: query, name: workflow, schema: { type: string } }
@@ -1478,7 +1484,7 @@ module.exports = function registerRoutes(router, context) {
    *     summary: Paginated Jira-linked issue list, excluding environment, credential, precondition, and automation findings
    *     tags: [Workflow Validation]
    *     parameters:
-   *       - { in: query, name: version, schema: { type: string }, description: Match the version on linked workflow executions. }
+   *       - { in: query, name: version, schema: { type: string }, description: Match the version on linked workflow executions. Both 3.6 and 3.6.0 match the same release. }
    *       - { in: query, name: testSuite, schema: { type: string } }
    *       - { in: query, name: invocationId, schema: { type: string } }
    *       - { in: query, name: category, schema: { type: string } }
@@ -1551,7 +1557,7 @@ module.exports = function registerRoutes(router, context) {
     // Execution run_id is obsolete legacy ETL data and is never this join key.
     const linkedExecutions = occurrenceRunIds.length ? await searchAll(RUNS_INDEX, {
       query: executionQuery || q.version || q.testSuite
-        ? addFilter(executionQuery || runFilters({ version: q.version, testSuite: q.testSuite }), { terms: { invocation_id: occurrenceRunIds } })
+        ? addFilter(executionQuery || jiraRunFilters({ version: q.version, testSuite: q.testSuite }), { terms: { invocation_id: occurrenceRunIds } })
         : { terms: { invocation_id: occurrenceRunIds } },
       sort: [{ timestamp: 'desc' }, { execution_id: 'asc' }],
       _source: ['execution_id', 'invocation_id', 'workflow', 'rhoai_version', 'telemetry_suite']

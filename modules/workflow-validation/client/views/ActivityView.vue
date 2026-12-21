@@ -1,7 +1,7 @@
 <template>
   <div data-wv-mobile-menu>
-    <div class="mb-4">
-      <div class="flex flex-wrap items-center gap-3"><h2 class="text-2xl font-bold text-gray-900 dark:text-gray-100">Jira</h2><WorkflowCatalogLink /></div>
+    <div class="mb-3">
+      <div class="flex flex-wrap items-center gap-3"><h2 class="text-xl font-bold text-gray-900 dark:text-gray-100">Jira</h2><WorkflowCatalogLink /></div>
       <p class="text-sm text-gray-500 dark:text-gray-400 mt-0.5">
         Jira issues opened or encountered during workflow validation.
       </p>
@@ -25,7 +25,7 @@
 
         <!-- Activity feed -->
         <div class="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-100 dark:border-gray-700/60 overflow-hidden">
-          <div class="px-6 py-4 border-b border-gray-100 dark:border-gray-700/60 flex flex-wrap items-center justify-between gap-3">
+          <div class="px-4 py-3 border-b border-gray-100 dark:border-gray-700/60 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ distinct ? 'Jira Issues' : 'Jira Issue Occurrences' }}</h3>
               <span v-if="!loading" class="text-xs text-gray-500 dark:text-gray-400">
@@ -44,7 +44,7 @@
           </div>
           <p v-else-if="!loading" class="px-6 py-10 text-center text-sm text-gray-400 dark:text-gray-500">No Jira issues match the current filters</p>
 
-          <div class="flex items-center justify-between px-6 py-3 border-t border-gray-100 dark:border-gray-700/60 text-sm">
+          <div class="flex items-center justify-between px-4 py-2 border-t border-gray-100 dark:border-gray-700/60 text-sm">
             <span class="text-gray-500 dark:text-gray-400">
               <template v-if="!loading">Showing {{ bugs.length }} of {{ total }}</template>
             </span>

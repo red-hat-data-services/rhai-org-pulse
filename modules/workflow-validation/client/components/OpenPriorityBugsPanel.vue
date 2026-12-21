@@ -1,6 +1,6 @@
 <template>
   <section aria-labelledby="open-priority-bugs-heading" class="mb-4 min-w-0 rounded-xl border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800">
-    <div class="px-4 py-3 sm:px-5">
+    <div class="px-3 py-2 sm:px-4">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h3 id="open-priority-bugs-heading" class="font-semibold text-gray-900 dark:text-gray-100">Open Blocker and Critical bugs</h3>
         <button type="button" class="rounded border border-gray-200 px-2.5 py-1 text-sm dark:border-gray-600"
@@ -9,7 +9,7 @@
       <p v-if="loading" role="status" class="mt-1.5 text-sm text-gray-600 dark:text-gray-300">Loading high-priority Jira bugs…</p>
       <template v-else-if="hasCount">
         <div class="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-0.5" aria-live="polite">
-          <p class="text-3xl font-bold leading-tight tracking-tight tabular-nums" :class="summary.total > 0 ? 'text-red-800 dark:text-red-300' : 'text-gray-900 dark:text-gray-100'">
+          <p class="text-2xl font-bold leading-tight tracking-tight tabular-nums" :class="summary.total > 0 ? 'text-red-800 dark:text-red-300' : 'text-gray-900 dark:text-gray-100'">
             <JiraCountLink :value="summary.total" :url="summary.links?.total" label="open blocker and critical bugs" />
             <span v-if="summary.incomplete" class="text-sm font-medium">&nbsp;verified</span>
           </p>

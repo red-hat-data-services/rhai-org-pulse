@@ -1,6 +1,6 @@
 <template>
-  <div class="mb-6">
-    <div class="relative mb-2 ml-auto w-fit" @keydown.esc.stop="showHelp = false">
+  <div class="mb-4">
+    <div class="relative mb-1 ml-auto w-fit" @keydown.esc.stop="showHelp = false">
       <button type="button" aria-label="How Jira counts are calculated" :aria-controls="helpId" :aria-expanded="showHelp"
         class="block cursor-pointer rounded-full p-1 text-gray-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 dark:text-gray-400"
         @click="showHelp = !showHelp">
@@ -16,7 +16,7 @@
       </div>
     </div>
 
-    <div role="group" aria-label="Jira issue counts" class="grid gap-4 xl:grid-cols-2">
+    <div role="group" aria-label="Jira issue counts" class="grid gap-3 lg:grid-cols-2">
       <section :aria-labelledby="`${helpId}-occurrences`" :class="cardClass">
         <div class="self-center">
           <p :class="totalClass">
@@ -96,8 +96,8 @@ const props = defineProps({
   statusLoading: { type: Boolean, default: false }
 })
 
-const cardClass = 'grid gap-4 rounded-xl border border-gray-100 bg-white p-5 shadow-sm sm:grid-cols-[minmax(8rem,0.8fr)_minmax(0,1.2fr)] sm:gap-5 dark:border-gray-700/60 dark:bg-gray-800'
-const totalClass = 'text-4xl font-bold leading-none tracking-tight tabular-nums text-gray-900 dark:text-gray-100'
+const cardClass = 'grid gap-3 rounded-xl border border-gray-100 bg-white p-4 shadow-sm sm:grid-cols-[minmax(7rem,0.8fr)_minmax(0,1.2fr)] dark:border-gray-700/60 dark:bg-gray-800'
+const totalClass = 'text-3xl font-bold leading-none tracking-tight tabular-nums text-gray-900 dark:text-gray-100'
 const headingClass = 'mt-2 text-sm font-semibold text-gray-600 dark:text-gray-300'
 const rowClass = 'flex items-baseline justify-between gap-3 text-gray-700 dark:text-gray-200'
 const valueClass = 'shrink-0 text-right font-semibold tabular-nums text-gray-900 dark:text-gray-100'

@@ -2166,7 +2166,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(first.locator('../..').getByText('Version 3.7.0-ea.1', { exact: true })).toBeVisible()
     const priority = page.waitForRequest(request => request.url().includes('/bugs/open-priority?')
       && new URL(request.url()).searchParams.get('version') === '3.6.0')
-    await page.goto('/#/workflow-validation/activity?jiraScope=all&version=3.6.0&distinct=false')
+    await page.goto('/#/workflow-validation/activity?jiraScope=all&version=3.6&distinct=false')
     await priority
     await expect(page.getByRole('combobox', { name: 'RHOAI Version' })).toHaveValue('3.6.0')
     await expect(page.getByRole('checkbox', { name: 'Show unique issues only' })).not.toBeChecked()
@@ -2258,8 +2258,8 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     }).toBe(true)
 
     await page.getByLabel('View By').selectOption('release')
-    await expect(page.getByLabel('RHOAI Version')).toHaveValue('3.6')
-    await expect.poll(() => bugRequests.at(-1)).toContain('version=3.6')
+    await expect(page.getByLabel('RHOAI Version')).toHaveValue('3.6.0')
+    await expect.poll(() => bugRequests.at(-1)).toContain('version=3.6.0')
 
     await page.getByLabel('View By').selectOption('date')
     await expect(page.getByLabel('Date Range')).toHaveValue('90')
@@ -2288,7 +2288,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
       'unassigned', 'assigned', 'assignmentUnknown']
     const bucket = label => ({ label, count: 1, url: jiraUrl })
     await page.route('**/api/modules/workflow-validation/filters', route => route.fulfill({ json: {
-      versions: ['3.4', '3.6.0-ea.1', '3.6.0', '3.6.0-ea.2', '3.7.0-ea.1'].map(value => ({ value })),
+      versions: ['3.4', '3.6.0-ea.1', '3.6', '3.6.0', '3.6.0-ea.2', '3.7.0-ea.1'].map(value => ({ value })),
       workflows: [], testSuites: []
     } }))
     await page.route('**/api/modules/workflow-validation/bugs/fbc-fragments', route =>
@@ -2379,6 +2379,21 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     }
     await expect(page.getByRole('link', { name: 'View open blocker bugs in Jira (0)' }))
       .toHaveAttribute('href', groupUrl(22, true))
+    const search = page.getByLabel('Search Jira keys, tests, components, or issue details…', { exact: true })
+    const searchRequests = value => Promise.all(['bugs', 'bugs/open-priority'].map(endpoint => page.waitForRequest(request => {
+      const { pathname, searchParams } = new URL(request.url())
+      return pathname.endsWith('/workflow-validation/' + endpoint) && searchParams.get('q') === value
+    })))
+    const typed = searchRequests('aramco')
+    await search.pressSequentially('aramco')
+    await typed
+    const deleted = searchRequests('aramc')
+    await search.press('Backspace')
+    await deleted
+    const cleared = searchRequests(null)
+    await search.clear()
+    await cleared
+    await expect(search).toBeFocused()
     await page.getByRole('button', { name: 'How Jira counts are calculated' }).click()
     await expect(page.getByText(/4 occurrences, 1 new issue, 2 unique issues/)).toBeVisible()
     await page.getByRole('button', { name: 'fed321' }).click()
@@ -2392,7 +2407,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
       createdAt: '2026-11-23T10:00:00Z', url: 'https://jira.example.test/browse/EXAMPLE-101' }
     let state = 'ready'
     await page.route('**/api/modules/workflow-validation/bugs?**', route => {
-      const scoped = new URL(route.request().url()).searchParams.get('version') === '3.6'
+      const scoped = new URL(route.request().url()).searchParams.get('version') === '3.6.0'
       const total = scoped ? 1 : 0
       return route.fulfill({ json: { total, size: 50, nextCursor: null, kpis: { total, opened: total, distinctJira: total },
         byAction: [], byCategory: [], bugs: scoped ? [{ id: 'example-101', bug_key: issue.key, jira_url: issue.url,
@@ -2402,7 +2417,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await page.route('**/api/modules/workflow-validation/bugs/open-priority?**', route => {
       const params = new URL(route.request().url()).searchParams
       if (state === 'failed') return route.fulfill({ status: 502, json: { error: 'OpenSearch unavailable' } })
-      const scoped = params.get('version') === '3.6'
+      const scoped = params.get('version') === '3.6.0'
       const issues = scoped ? [issue] : []
       return route.fulfill({ json: { total: issues.length, blocker: issues.length, critical: 0,
         incomplete: state === 'partial', issues } })
@@ -2422,7 +2437,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(panel.getByRole('link', { name: /EXAMPLE-101/ })).toHaveCount(0)
 
     state = 'partial'
-    await page.getByLabel('RHOAI Version').selectOption('3.6')
+    await page.getByLabel('RHOAI Version').selectOption('3.6.0')
     await expect(panel.getByText('1 verified')).toBeVisible()
     state = 'failed'
     await panel.getByRole('button', { name: /Refresh high-priority Jira bugs/ }).click()

@@ -3,15 +3,15 @@
     <p v-if="breakdown.incomplete" class="mb-3 text-sm text-amber-800 dark:text-amber-300">
       Some Jira details are unavailable. The charts show verified results.
     </p>
-    <div class="mb-6 grid items-start gap-4 lg:grid-cols-3">
+    <div class="mb-4 grid items-start gap-3 lg:grid-cols-3">
       <section v-for="chart in charts" :key="chart.group" :aria-labelledby="`${legendId}-${chart.group}-heading`"
-        class="min-w-0 rounded-xl border border-gray-100 bg-white p-4 shadow-sm dark:border-gray-700/60 dark:bg-gray-800">
+        class="min-w-0 rounded-xl border border-gray-100 bg-white p-3 shadow-sm dark:border-gray-700/60 dark:bg-gray-800">
         <h3 :id="`${legendId}-${chart.group}-heading`" class="font-semibold text-gray-900 dark:text-gray-100">{{ chart.label }}</h3>
         <template v-if="chart.slices.length">
-          <div class="relative mx-auto h-36 max-w-64">
+          <div class="relative mx-auto h-28 max-w-64">
             <Pie :data="chart.data" :options="chart.options" aria-hidden="true" />
           </div>
-          <ul :id="`${legendId}-${chart.group}`" class="mt-3 text-sm">
+          <ul :id="`${legendId}-${chart.group}`" class="mt-2 text-sm">
             <li v-for="(slice, index) in (expanded[chart.group] ? chart.slices : chart.slices.slice(0, legendLimit))"
               :key="slice.label">
               <component :is="slice.url ? 'a' : 'span'" :href="slice.url || undefined"

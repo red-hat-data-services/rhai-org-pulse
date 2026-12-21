@@ -526,9 +526,13 @@ describe('workflow-validation live schema routes', () => {
     await routes['/bugs'].at(-1)({ query: { verdict: 'FAIL' } }, makeResponse())
   })
 
-  it('filters Jira by the linked execution version when findings store a shorter version', async () => {
-    const query = { version: '3.7.0-ea.1' }
-    const execution = { invocation_id: 'ea-run', workflow: 'workflow-a', execution_id: 'ea-execution', rhoai_version: query.version }
+  it.each([
+    ['3.7.0-ea.1', '3.7.0-ea.1', { term: { rhoai_version: '3.7.0-ea.1' } }],
+    ['3.6.0', '3.6', { terms: { rhoai_version: ['3.6', '3.6.0'] } }],
+    ['3.6', '3.6.0', { terms: { rhoai_version: ['3.6', '3.6.0'] } }]
+  ])('filters Jira by linked execution versions for %s', async (version, executionVersion, versionFilter) => {
+    const query = { version }
+    const execution = { invocation_id: 'ea-run', workflow: 'workflow-a', execution_id: 'ea-execution', rhoai_version: executionVersion }
     const finding = { source: 'jira', run_id: 'ea-run', workflow: 'different-title', impacted_workflows: ['workflow-a'],
       rhoai_version: '3.7', bug_key: 'RHAI-1' }
     const requests = []
@@ -542,21 +546,21 @@ describe('workflow-validation live schema routes', () => {
     const issues = makeResponse()
     await routes['/bugs'].at(-1)({ query }, issues)
 
-    expect(requests[0].bool.filter).toContainEqual({ term: { rhoai_version: query.version } })
+    expect(requests[0].bool.filter).toContainEqual(versionFilter)
     expect(JSON.stringify(requests[1])).not.toContain('rhoai_version')
     expect(requests[1].bool.filter).toContainEqual({ bool: { should: [{ bool: {
       filter: [{ terms: { run_id: ['ea-run'] } }],
       should: [{ term: { workflow: 'workflow-a' } }, { term: { impacted_workflows: 'workflow-a' } }],
       minimum_should_match: 1
     } }], minimum_should_match: 1 } })
-    expect(requests[2].bool.filter).toContainEqual({ term: { rhoai_version: query.version } })
+    expect(requests[2].bool.filter).toContainEqual(versionFilter)
     expect(issues.body.bugs).toMatchObject([{ source: 'jira', bug_key: 'RHAI-1', rhoai_version: '3.7', execution_id: 'ea-execution',
-      execution_rhoai_version: query.version }])
+      execution_rhoai_version: executionVersion }])
 
     await routes['/bugs/open-priority'].at(-1)({ query }, makeResponse())
     expect(JSON.stringify(requests[3])).not.toContain('rhoai_version')
     expect(requests[3].bool.filter).not.toContainEqual({ bool: { must_not: [{ term: { source: 'jira' } }] } })
-    expect(requests[4].bool.filter).toContainEqual({ bool: { filter: [{ term: { rhoai_version: query.version } }] } })
+    expect(requests[4].bool.filter).toContainEqual({ bool: { filter: [versionFilter] } })
   })
 
   it('compares execution results for each test across two exact test runs', async () => {
