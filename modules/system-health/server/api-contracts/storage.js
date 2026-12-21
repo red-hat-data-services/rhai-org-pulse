@@ -37,7 +37,10 @@ function repoKeyFromSlug(slug) {
 }
 
 function isValidRepoKey(repoKey) {
-  return /^[a-zA-Z0-9._-]+--[a-zA-Z0-9._-]+$/.test(String(repoKey || ''));
+  if (typeof repoKey !== 'string') return false;
+  // Check the delimiter separately: hyphens are also valid inside a name.
+  const separator = repoKey.indexOf('--');
+  return separator > 0 && separator + 2 < repoKey.length && !/[^a-zA-Z0-9._-]/.test(repoKey);
 }
 
 function slugFromRepoKey(repoKey) {

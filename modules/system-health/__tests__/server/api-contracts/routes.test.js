@@ -122,12 +122,16 @@ describe('api-contracts routes', () => {
     expect(res._json.id).toBe('opendatahub-io--eval-hub')
   })
 
-  it('rejects invalid and unknown repo keys', async () => {
-    const invalid = await invoke(router, 'get', '/repos/:repoKey', { params: { repoKey: 'not-a-key' } })
-    expect(invalid._status).toBe(400)
+  it.each(['not-a-key', '--repo', 'owner--', 'owner--repo/extra', 'owner--repo\n'])(
+    'rejects a malformed repo key (%j)', async (repoKey) => {
+      const invalid = await invoke(router, 'get', '/repos/:repoKey', { params: { repoKey } })
+      expect(invalid._status).toBe(400)
+    }
+  )
 
+  it('accepts dashes, dots, and underscores in well-formed repo keys', async () => {
     const missing = await invoke(router, 'get', '/repos/:repoKey', {
-      params: { repoKey: 'opendatahub-io--missing' }
+      params: { repoKey: 'opendatahub-io--example--repo_v1.0' }
     })
     expect(missing._status).toBe(404)
   })
