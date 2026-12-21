@@ -3463,6 +3463,12 @@ Each entry has: `dimension` (name), `score` (0-10), `status` (human-readable sum
 
 ---
 
+## System Health — L2 component build release checks (`data/system-health/component-build-release-check/reports.json`)
+
+Component build release check results and recent run history. See the [L2 component build release checks data format and API](../modules/system-health/docs/component-build-release-check.md).
+
+---
+
 ## System Health — Test Execution Dashboard (`data/system-health/test-execution/`)
 
 Aggregated RHOAI test execution statistics shown on the "Test Execution Dashboard (Beta)" view. This is a **display-layer** feature (HC3): an external pipeline (`test-reports-opensearch`) queries Jenkins/OpenSearch, pre-computes the dashboard payloads, and pushes them via the bulk API. The app only stores and serves the JSON — it performs no aggregation.
