@@ -10,6 +10,7 @@
     "entry": "./client/index.js",
     "navItems": [
       { "id": "quality-analysis", "label": "Quality analysis", "icon": "clipboard-list", "default": true },
+      { "id": "api-contracts", "label": "API contracts", "icon": "FileText" },
       { "id": "component-maturity", "label": "Component maturity", "icon": "layers" },
       { "id": "odh-e2e-health", "label": "opendatahub-operator E2E health", "icon": "activity" },
       { "id": "test-execution", "label": "Test Execution", "icon": "bar-chart-2" },
@@ -18,7 +19,8 @@
     "hiddenRoutes": {
       "disconnected-repo-detail": "component-maturity",
       "e2e-run-detail": "odh-e2e-health",
-      "test-execution-detail": "test-execution"
+      "test-execution-detail": "test-execution",
+      "api-contract-detail": "api-contracts"
     },
     "settingsComponent": "./client/components/PromotionGatesSettings.vue"
   },
@@ -31,6 +33,7 @@
   "export": {
     "files": [
       { "path": "system-health/disconnected/reports.json", "notes": "Disconnected readiness reports with history for all tracked repos" },
+      { "path": "system-health/api-contracts/reports.json", "notes": "API-contract workflow runs, checks and report findings for every repository onboarded to red-hat-data-services/api-contract-tests" },
       { "path": "system-health/quality/reports.json", "notes": "Quality analysis reports with history for tracked repos" },
       { "path": "system-health/test-execution/heatmap.json", "notes": "Test execution heatmap: per-component daily pass/fail/skip totals with version|release breakdown, pushed by the external test-reports pipeline" },
       { "path": "system-health/test-execution/components.json", "notes": "Per-component daily series and quality-gate execution detail for the test execution dashboard" },
