@@ -185,6 +185,12 @@ describe('extractReportJson', () => {
     zip.addFile('summary.txt', Buffer.from('no report'))
     expect(extractReportJson(zip.toBuffer())).toBeNull()
   })
+
+  it('skips a normal report entry that exceeds the configured size budget', () => {
+    const buffer = reportZip({ status: 'compatible' })
+    expect(extractReportJson(buffer, 8)).toBeNull()
+    expect(extractReportJson(buffer, 64)).toEqual({ status: 'compatible' })
+  })
 })
 
 describe('fetchWorkflowSnapshot', () => {
@@ -316,6 +322,45 @@ describe('fetchAndStore', () => {
     const stored = storage.store[REPORTS_KEY]
     expect(stored.repos['opendatahub-io--model-registry'].stale).toBe(true)
     expect(stored.repos['opendatahub-io--model-registry'].status).toBe('pass')
+  })
+
+  it('reports a failed artifact read as partial, preserving that workflow and publishing a fresh sibling', async () => {
+    const openApi = discovery.repos[0].workflows[0]
+    const crd = workflow(2, 'CRD contract', '.github/workflows/crd-contract.yml')
+    const fixtureDiscovery = { ...discovery, repos: [{ ...discovery.repos[0], workflows: [openApi, crd] }] }
+    const storage = makeStorage({ [DISCOVERY_KEY]: fixtureDiscovery })
+    const contractReport = { id: 42, name: 'crd-contract-report', size_in_bytes: 500, expired: false }
+    const mock = makeOctokit({
+      runsByWorkflow: { 1: [run(10, '2026-12-17T12:00:00Z', 'completed', 'success')],
+        2: [run(20, '2026-12-17T13:00:00Z', 'completed', 'success')] },
+      downloads: { 42: reportZip({ crd_glob: 'config/*.yaml', status: 'compatible' }) }
+    })
+    mock.rest.actions.listJobsForWorkflowRun.mockImplementation(async ({ run_id }) => ({
+      data: { jobs: [run_id === 20 ? job('CRD contract', 'success') : job('API contract / check', run_id === 11 ? 'failure' : 'success')] }
+    }))
+    mock.rest.actions.listWorkflowRunArtifacts.mockImplementation(async ({ run_id }) => ({
+      data: { artifacts: run_id === 20 ? [contractReport] : [] }
+    }))
+    const options = { storage, octokit: mock, now: NOW, logger: { log: vi.fn() } }
+    await expect(fetchAndStore(options)).resolves.toMatchObject({ status: 'success', contractReports: 1 })
+
+    const listRuns = mock.rest.actions.listWorkflowRuns.getMockImplementation()
+    mock.rest.actions.listWorkflowRuns.mockImplementation(async (params) => params.workflow_id === 1
+      ? { data: { workflow_runs: [run(11, '2026-12-18T12:00:00Z', 'completed', 'failure')] } }
+      : listRuns(params))
+    mock.rest.actions.downloadArtifact.mockRejectedValueOnce(Object.assign(new Error('Service unavailable'), { status: 503 }))
+
+    const result = await fetchAndStore(options)
+    expect(result).toMatchObject({ status: 'partial', contractReports: 1, failingRepos: 1 })
+    expect(result.errors[0]).toContain('Could not read report crd-contract-report: GitHub HTTP 503')
+    const updated = storage.store[REPORTS_KEY].repos['opendatahub-io--model-registry']
+    expect(updated).toMatchObject({ status: 'fail', stale: true, reportCount: 1 })
+    const freshWorkflow = updated.workflows.find(({ id }) => id === openApi.id)
+    expect(freshWorkflow).toMatchObject({ status: 'fail', latestResult: { id: 11 } })
+    expect(freshWorkflow.stale).not.toBe(true)
+    expect(updated.workflows.find(({ id }) => id === crd.id)).toMatchObject({
+      status: 'pass', stale: true, reports: [{ contractId: 'config/*.yaml' }]
+    })
   })
 
   it('keeps the last complete inventory when some repos cannot be scanned, and retries discovery', async () => {

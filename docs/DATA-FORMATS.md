@@ -3486,6 +3486,11 @@ do not advance the successful-refresh clock, so the next platform tick can retry
 when the handler is due. Fetch receipts live in
 `system-health/api-contracts/last-fetch.json`.
 
+Report downloads are limited to 5 MiB per ZIP and 5 MiB per uncompressed
+`report.json` entry. If a workflow's report cannot be read, the refresh records
+a partial result and retains that workflow's cached data when available.
+Successfully fetched sibling workflows are still published.
+
 Discovery scans public, non-archived repositories in `opendatahub-io`. It
 shortlists contract workflows by name or path, then checks the workflow body for
 `api-contract-tests`, `odh-ct-bff-consumer`, or a repository-local
@@ -3603,7 +3608,7 @@ Status semantics:
 - `reportCount`, `breakingFindings`, `warningCount`, `validationFindings`
 - `latestRunAt`: Newest run (any status); `latestResultAt`: newest completed run
 - `error`: Fetch error for this repo while showing cached data, else `null`
-- `stale`: Present and `true` when the payload was preserved after a failed fetch
+- `stale`: `true` when at least one workflow uses data retained after a failed fetch
 - `workflows`: Array of workflow snapshots
 
 **Workflow snapshot fields:**

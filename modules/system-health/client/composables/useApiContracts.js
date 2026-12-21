@@ -6,6 +6,7 @@ const loading = ref(false)
 const error = ref(null)
 const refreshing = ref(false)
 const refreshResult = ref(null)
+let summaryRequestId = 0
 
 export function formatRelativeTime(dateStr) {
   if (!dateStr) return '—'
@@ -89,18 +90,21 @@ export function shortSha(sha) {
 
 export function useApiContracts() {
   async function loadSummary() {
+    const requestId = ++summaryRequestId
     loading.value = true
     error.value = null
     try {
       const data = await apiRequest('/modules/system-health/api-contracts/summary')
+      if (requestId !== summaryRequestId) return null
       summary.value = data
       return data
     } catch (err) {
+      if (requestId !== summaryRequestId) return null
       error.value = err.message || 'Failed to load API-contract data'
       summary.value = null
       return null
     } finally {
-      loading.value = false
+      if (requestId === summaryRequestId) loading.value = false
     }
   }
 

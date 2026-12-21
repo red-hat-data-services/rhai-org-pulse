@@ -27,17 +27,20 @@ const error = ref(null)
 
 const repoKey = computed(() => nav?.params?.value?.repo || null)
 
-watch(repoKey, async (key) => {
-  if (!key) return
-  loading.value = true
+watch(repoKey, async (key, _previous, onCleanup) => {
+  let active = true
+  onCleanup(() => { active = false })
+  detail.value = null
+  loading.value = Boolean(key)
   error.value = null
+  if (!key) return
   try {
-    detail.value = await loadRepoDetail(key)
+    const data = await loadRepoDetail(key)
+    if (active) detail.value = data
   } catch (err) {
-    error.value = err.message || 'Failed to load API-contract results'
-    detail.value = null
+    if (active) error.value = err.message || 'Failed to load API-contract results'
   } finally {
-    loading.value = false
+    if (active) loading.value = false
   }
 }, { immediate: true })
 

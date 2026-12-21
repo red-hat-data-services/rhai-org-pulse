@@ -426,6 +426,7 @@ function buildRepoPayload(entry) {
     latestRunAt: maxDate(workflows.map((workflow) => workflow.latestRun?.createdAt)),
     latestResultAt: maxDate(workflows.map((workflow) => workflow.latestResult?.createdAt)),
     error: entry.error || null,
+    stale: workflows.some((workflow) => workflow.stale === true),
     workflows
   };
 }

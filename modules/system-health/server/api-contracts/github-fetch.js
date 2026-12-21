@@ -18,6 +18,7 @@ const MAX_JOBS_PAGES = 3;
 const MAX_ARTIFACT_PAGES = 2;
 const MAX_REPORTS_PER_WORKFLOW = 12;
 const MAX_ARTIFACT_BYTES = 5 * 1024 * 1024;
+const MAX_REPORT_BYTES = 5 * 1024 * 1024;
 const REPORT_ARTIFACT_PREFIXES = [
   'contract-report-',
   'crd-contract-report',
@@ -216,15 +217,22 @@ function isReportArtifact(artifact) {
   return REPORT_ARTIFACT_PREFIXES.some((prefix) => name.startsWith(prefix));
 }
 
-function extractReportJson(buffer) {
+function extractReportJson(buffer, maxReportBytes = MAX_REPORT_BYTES) {
+  if (buffer.length > MAX_ARTIFACT_BYTES) return null;
   const zip = new AdmZip(buffer);
   for (const entry of zip.getEntries()) {
     if (entry.isDirectory) continue;
     const entryName = entry.entryName.replace(/\\/g, '/');
     if (!/(^|\/)report\.json$/.test(entryName)) continue;
+    // adm-zip caps DEFLATE output at the entry's declared size. Enforce our
+    // own bound on that size before inflating or parsing any report.
+    const size = entry.header.size;
+    if (!Number.isSafeInteger(size) || size <= 0 || size > maxReportBytes) continue;
     try {
-      const parsed = JSON.parse(entry.getData().toString('utf8'));
-      if (parsed && typeof parsed === 'object') return parsed;
+      const content = entry.getData();
+      if (content.length > maxReportBytes) continue;
+      const parsed = JSON.parse(content.toString('utf8'));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
     } catch {
       continue;
     }
@@ -233,15 +241,17 @@ function extractReportJson(buffer) {
 }
 
 async function downloadReport(octokit, owner, repo, artifact) {
-  if (artifact.expired) return null;
-  if (artifact.size_in_bytes && artifact.size_in_bytes > MAX_ARTIFACT_BYTES) return null;
+  if (artifact.size_in_bytes > MAX_ARTIFACT_BYTES) throw new Error('Report archive exceeds the size limit');
   const response = await octokit.rest.actions.downloadArtifact({
     owner,
     repo,
     artifact_id: artifact.id,
     archive_format: 'zip'
   });
-  return extractReportJson(Buffer.from(response.data));
+  if (response.data.byteLength > MAX_ARTIFACT_BYTES) throw new Error('Report archive exceeds the size limit');
+  const report = extractReportJson(Buffer.from(response.data));
+  if (!report) throw new Error('Report is missing, invalid or exceeds the size limit');
+  return report;
 }
 
 async function fetchWorkflowSnapshot({ octokit, repoSlug, workflow, signal }) {
@@ -282,13 +292,8 @@ async function fetchWorkflowSnapshot({ octokit, repoSlug, workflow, signal }) {
         if (summary) reports.push(summary);
       } catch (error) {
         signal?.throwIfAborted();
-        console.warn(
-          '[system-health/api-contracts] Could not read %s from %s run %s: %s',
-          artifact.name,
-          repoSlug,
-          latestResult.id,
-          error.message
-        );
+        const reason = Number.isInteger(error.status) ? `GitHub HTTP ${error.status}` : error.message;
+        throw new Error(`Could not read report ${artifact.name}: ${reason}`, { cause: error });
       }
     }
   }
@@ -334,16 +339,6 @@ async function fetchRepo({ octokit, repoEntry, previousRepo, signal }) {
   };
 }
 
-function preserveStaleRepo(payload, previousRepo, error) {
-  if (!previousRepo) return payload;
-  return {
-    ...previousRepo,
-    stale: true,
-    error,
-    latestRunAt: previousRepo.latestRunAt || null
-  };
-}
-
 async function fetchAndStore({ storage, token, org = DEFAULT_ORG, logger, octokit, now = Date.now(), signal }) {
   const log = logger || console;
   const startedAt = Date.now();
@@ -375,10 +370,7 @@ async function fetchAndStore({ storage, token, org = DEFAULT_ORG, logger, octoki
   });
   signal?.throwIfAborted();
 
-  const payloads = buildRepoPayloads(entries).map((payload) => {
-    if (!payload.error) return payload;
-    return preserveStaleRepo(payload, existing.repos?.[repoKeyFromSlug(payload.repo)], payload.error);
-  });
+  const payloads = buildRepoPayloads(entries);
 
   const repos = {};
   for (const payload of payloads) {

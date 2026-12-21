@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { mount } from '@vue/test-utils'
-import { ref } from 'vue'
+import { flushPromises, mount } from '@vue/test-utils'
+import { nextTick, ref } from 'vue'
 import fixture from '../fixtures/api-contracts.js'
 
 vi.mock('@shared/client/services/api', () => ({
@@ -12,6 +12,7 @@ import ApiContractDetailView from '../../client/views/ApiContractDetailView.vue'
 
 function mountView(repoKey = 'example-org--breaking-provider', payload = null) {
   const navigateTo = vi.fn()
+  const params = ref({ repo: repoKey })
   vi.mocked(apiRequest).mockResolvedValue(payload || {
     ...fixture.repos[repoKey],
     id: repoKey,
@@ -20,10 +21,11 @@ function mountView(repoKey = 'example-org--breaking-provider', payload = null) {
 
   return {
     navigateTo,
+    params,
     wrapper: mount(ApiContractDetailView, {
       global: {
         provide: {
-          moduleNav: { params: ref({ repo: repoKey }), navigateTo }
+          moduleNav: { params, navigateTo }
         }
       }
     })
@@ -71,6 +73,27 @@ describe('ApiContractDetailView', () => {
     const back = wrapper.findAll('button').find((button) => button.text().includes('Back to API contracts'))
     await back.trigger('click')
     expect(navigateTo).toHaveBeenCalledWith('api-contracts')
+  })
+
+  it.each(['success', 'error'])('ignores stale detail %s after navigating to a different repo', async (kind) => {
+    const deferred = Promise.withResolvers()
+    vi.mocked(apiRequest).mockReturnValueOnce(deferred.promise)
+    const { wrapper, params } = mountView()
+    const second = 'example-org--new-provider'
+    vi.mocked(apiRequest).mockResolvedValueOnce({ ...fixture.repos[second], id: second })
+    params.value = { repo: second }
+    await nextTick()
+    await flushPromises()
+    expect(wrapper.text()).toContain('example-org/new-provider')
+
+    if (kind === 'success') deferred.resolve(fixture.repos['example-org--breaking-provider'])
+    else deferred.reject(new Error('Old request failed'))
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('example-org/new-provider')
+    expect(wrapper.text()).not.toContain('breaking-provider')
+    expect(wrapper.text()).not.toContain('Old request failed')
+    wrapper.unmount()
   })
 
   it('renders an empty workflow state when no runs exist', async () => {

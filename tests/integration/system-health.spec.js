@@ -712,6 +712,16 @@ test.describe('System Health API Contracts @system-health', () => {
     expectNoBenignConsoleErrors(page);
   });
 
+  test('opens a passing repository from the table with the keyboard', async ({ page }) => {
+    await page.goto('/#/system-health/api-contracts');
+    const repo = page.getByRole('table').getByRole('button', { name: 'new-provider', exact: true });
+    await expect(repo).toBeVisible();
+    await repo.focus();
+    await expect(repo).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('heading', { name: 'example-org/new-provider' })).toBeVisible();
+  });
+
   test('should fetch the API-contract summary from the API', async ({ page }) => {
     const apiRequests = [];
     page.on('request', request => {

@@ -274,7 +274,7 @@ function openFailure(failure) {
               >
                 <td class="px-4 py-2.5">
                   <div class="flex items-center gap-2">
-                    <span class="text-gray-900 dark:text-gray-100 font-medium">{{ repo.name }}</span>
+                    <button type="button" class="text-left font-medium text-primary-700 hover:underline dark:text-primary-300" @click.stop="viewRepoDetail(repo.id)">{{ repo.name }}</button>
                     <span v-if="repo.stale" class="text-[10px] uppercase tracking-wide text-amber-600 dark:text-amber-400">cached</span>
                   </div>
                   <div class="text-xs text-gray-400 dark:text-gray-500">{{ repo.repo.split('/')[0] }}</div>
