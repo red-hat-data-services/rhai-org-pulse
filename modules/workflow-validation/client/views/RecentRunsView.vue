@@ -205,7 +205,7 @@ const countColumns = [
   { key: 'skipped', label: 'Skipped', tone: 'text-[color:var(--wv-skip)]' },
   { key: 'bugs', label: 'Bugs' }
 ]
-const columnWidths = [24.5, 8, 12, 12, 10, 8, 5, 5, 5, 5.5, 5]
+const columnWidths = [25.5, 8, 11.5, 11.5, 10, 8, 5, 5, 5, 5.5, 5]
 const fields = { runQuery: 'recentRun', datePreset: 'recentDatePreset', dateFrom: 'recentFrom', dateTo: 'recentTo', sortField: 'recentSortField', sortDir: 'recentSort', cursor: 'recentCursor', bugsOnly: 'recentBugsOnly', suiteRunsOnly: 'recentSuiteRunsOnly' }
 const toggleFields = ['bugsOnly', 'suiteRunsOnly']
 const legacyFilters = ['recentVersion', 'recentVersions', 'recentExternalOnly', ...Object.values(fields)]

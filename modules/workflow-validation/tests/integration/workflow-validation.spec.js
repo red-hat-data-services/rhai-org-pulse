@@ -1815,12 +1815,20 @@ test.describe('Workflow Validation module @workflow-validation', () => {
       await gitlabId.scrollIntoViewIfNeeded()
       await expect.poll(() => gitlabId.evaluate(element => {
         const labelAndId = element.parentElement
-        const lineHeight = parseFloat(getComputedStyle(labelAndId).lineHeight)
+        const label = labelAndId.firstElementChild.getBoundingClientRect()
+        const range = document.createRange()
+        range.selectNodeContents(element)
+        const lines = range.getClientRects()
+        const first = lines[0]
         const contentRight = labelAndId.getBoundingClientRect().right
         const regionRight = element.closest('[aria-label="Recent runs table"]').getBoundingClientRect().right
-        return labelAndId.getBoundingClientRect().height <= lineHeight
-          && element.getBoundingClientRect().right <= Math.min(contentRight, regionRight)
-      })).toBe(true)
+        return {
+          lines: lines.length,
+          besideLabel: Boolean(first && first.left >= label.right && first.top < label.bottom && first.bottom > label.top),
+          fits: Boolean(first && first.right <= Math.min(contentRight, regionRight))
+        }
+      }), { message: `Keep the standard Run ID visible on one line at ${width}px` })
+        .toEqual({ lines: 1, besideLabel: true, fits: true })
       await id.scrollIntoViewIfNeeded()
       await expect.poll(() => id.evaluate(element => {
         const cell = element.closest('td').getBoundingClientRect()
