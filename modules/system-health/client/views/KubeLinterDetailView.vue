@@ -108,10 +108,11 @@ function goBack() {
                 <a :href="runUrl(detail.org, detail.name, workflow.selected)" class="inline-flex items-center gap-1 text-xs" :class="LINK">Actions run and logs <ExternalLinkIcon :size="12" /></a>
               </div>
               <p class="px-3 pt-2 text-xs" :class="MUTED">{{ UPLOAD[workflow.selected.evidence] }}</p>
+              <p v-if="workflow.selected.unknownMatrixCoverage" class="px-3 pt-2 text-xs" :class="MUTED">The workflow definition does not list all matrix jobs. Showing observed results; complete coverage could not be verified.</p>
               <div v-if="workflow.selected.checks.length" class="overflow-x-auto px-3 py-2">
                 <table class="w-full text-left text-xs">
                   <thead class="border-b border-gray-200 dark:border-gray-700" :class="MUTED"><tr><th scope="col" class="py-1.5 pr-2">Job</th><th scope="col" class="py-1.5 pr-2">Lint step</th><th scope="col" class="py-1.5">Step conclusion</th></tr></thead>
-                  <tbody class="divide-y divide-gray-100 dark:divide-gray-700"><tr v-for="(check, index) in workflow.selected.checks" :key="index"><td class="py-1.5 pr-2"><a :href="jobUrl(detail.org, detail.name, workflow.selected, check)" :class="LINK">{{ check.job }}</a><span v-if="check.jobConclusion" class="block" :class="MUTED">Job: {{ check.jobConclusion }}</span></td><td class="py-1.5 pr-2">{{ check.step }}</td><td class="py-1.5" :class="MUTED">{{ check.conclusion || 'unavailable' }}</td></tr></tbody>
+                  <tbody class="divide-y divide-gray-100 dark:divide-gray-700"><tr v-for="(check, index) in workflow.selected.checks" :key="index"><td class="py-1.5 pr-2"><a v-if="check.jobId" :href="jobUrl(detail.org, detail.name, workflow.selected, check)" :class="LINK">{{ check.job }}</a><span v-else>{{ check.job }}</span><span v-if="check.jobConclusion" class="block" :class="MUTED">Job: {{ check.jobConclusion }}</span></td><td class="py-1.5 pr-2">{{ check.step }}</td><td class="py-1.5" :class="MUTED">{{ check.jobId === null ? 'Job not observed' : check.conclusion || 'unavailable' }}</td></tr></tbody>
                 </table>
               </div>
               <p v-else class="px-3 py-2 text-xs" :class="MUTED">{{ workflow.selected.status === 'pending' ? 'Lint step results are not collected until the run completes.' : 'No matching lint step results were observed. Check the linked Actions run.' }}</p>

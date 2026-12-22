@@ -13,7 +13,8 @@ const fixture = {
         push: { codeScanning: { status: 'access-unavailable' }, history: [
           { id: 101, number: 11, attempt: 2, at, status: 'pending', evidence: 'upload-unreported', checks: [] },
           { id: 100, number: 10, attempt: 1, at: '2026-01-04T12:00:00.000Z', status: 'failed', conclusion: 'failure', evidence: 'upload-reported', checks: [
-            { job: 'kube-linter (sample)', jobId: 200, step: 'Lint manifests', conclusion: 'failure' }
+            { job: 'kube-linter (sample)', jobId: 200, step: 'Lint manifests', conclusion: 'failure' },
+            { job: 'kube-linter (missing-profile)', jobId: null, step: 'Lint manifests', conclusion: null }
           ] }
         ] },
         pull_request: { codeScanning: { status: 'not-confirmed' }, history: [] }
@@ -74,6 +75,9 @@ test.describe('Kube-linter @system-health', () => {
     await page.getByRole('button', { name: 'Run 10: Failed' }).click();
     await expect(page.getByText('SARIF upload reported', { exact: true })).toBeVisible();
     await expect(page.getByRole('row', { name: /kube-linter \(sample\).*Lint manifests.*failure/ })).toBeVisible();
+    const missing = page.getByRole('row', { name: /kube-linter \(missing-profile\).*Job not observed/ });
+    await expect(missing).toBeVisible();
+    await expect(missing.getByRole('link')).toHaveCount(0);
     await page.getByRole('button', { name: 'Back to Kube-linter' }).click();
     await expect(page.getByRole('heading', { name: 'Kube-linter', exact: true })).toBeVisible();
   });

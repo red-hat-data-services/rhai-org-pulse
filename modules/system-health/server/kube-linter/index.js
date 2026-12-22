@@ -1,11 +1,13 @@
 const express = require('express');
 const projection = require('./projection');
-const { REPORTS_KEY, LAST_FETCH_KEY, FETCH_TIMEOUT_MS, createScheduler } = require('./scheduler');
+const { FETCH_TIMEOUT_MS, createScheduler } = require('./scheduler');
+const { createKubeLinterStorage } = require('./storage');
 
 module.exports = function registerKubeLinter(router, context) {
   const { storage, requireAuth, requireAdmin, requireScope } = context;
   const child = express.Router();
   const scheduler = createScheduler(context);
+  const { reports, lastFetch } = createKubeLinterStorage(storage);
 
   /**
    * @openapi
@@ -18,10 +20,7 @@ module.exports = function registerKubeLinter(router, context) {
    *         description: Summary projection for default-branch pushes and pull request runs
    */
   child.get('/summary', requireAuth, requireScope('system-health:read'), async (req, res) => {
-    const [snapshot, lastRefresh] = await Promise.all([
-      storage.readFromStorage(REPORTS_KEY),
-      storage.readFromStorage(LAST_FETCH_KEY)
-    ]);
+    const [snapshot, lastRefresh] = await Promise.all([reports.read(), lastFetch.read()]);
     res.json(projection.summary(snapshot, lastRefresh));
   });
 
@@ -48,9 +47,7 @@ module.exports = function registerKubeLinter(router, context) {
   child.get('/repos/:repoKey', requireAuth, requireScope('system-health:read'), async (req, res) => {
     const { repoKey } = req.params;
     if (!projection.isRepoKey(repoKey)) return res.status(400).json({ error: 'Invalid repository key. Expected opendatahub-io--repo.' });
-    const [snapshot, lastRefresh] = await Promise.all([
-      storage.readFromStorage(REPORTS_KEY), storage.readFromStorage(LAST_FETCH_KEY)
-    ]);
+    const [snapshot, lastRefresh] = await Promise.all([reports.read(), lastFetch.read()]);
     const detail = projection.detail(snapshot, lastRefresh, repoKey);
     if (!detail) return res.status(404).json({ error: 'Repository is not tracked by Kube-linter.' });
     res.json(detail);

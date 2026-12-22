@@ -35,6 +35,7 @@
       { "path": "system-health/disconnected/reports.json", "notes": "Disconnected readiness reports with history for all tracked repos" },
       { "path": "system-health/quality/reports.json", "notes": "Quality analysis reports with history for tracked repos" },
       { "path": "system-health/kube-linter/reports.json", "notes": "Kube-linter workflow results and recent run history" },
+      { "path": "system-health/kube-linter/reports-alternate.json", "notes": "Alternate recoverable slot for kube-linter results and run history" },
       { "path": "system-health/test-execution/heatmap.json", "notes": "Test execution heatmap: per-component daily pass/fail/skip totals with version|release breakdown, pushed by the external test-reports pipeline" },
       { "path": "system-health/test-execution/components.json", "notes": "Per-component daily series and quality-gate execution detail for the test execution dashboard" },
       { "path": "system-health/test-execution/jira_config.json", "notes": "Release/team JQL configuration used to build Jira links from the test execution dashboard" },

@@ -19,6 +19,9 @@ jobs:
         run: make lint-kube-linter-fixtures
   lint:
     name: kube-linter (\${{ matrix.profile }})
+    strategy:
+      matrix:
+        profile: [sample-profile]
     steps:
       - name: Lint manifests
         run: |
@@ -60,7 +63,8 @@ function makeClient() {
 describe('kube-linter GitHub collector', () => {
   it('recognizes a mixed workflow’s piped kube-linter invocation, not setup or fixture controls', () => {
     expect(definition).toEqual({ events: ['push', 'pull_request'], calls: [], jobs: [{
-      name: 'kube-linter (${{ matrix.profile }})', lintSteps: ['Lint manifests'], sarifSteps: ['Publish SARIF']
+      name: 'kube-linter (${{ matrix.profile }})', lintSteps: ['Lint manifests'], sarifSteps: ['Publish SARIF'],
+      nameParts: [{ template: 'kube-linter (${{ matrix.profile }})', names: ['kube-linter (sample-profile)'] }]
     }] })
     expect(inspectWorkflow(`on: pull_request\njobs:\n  lint:\n    steps:\n      - run: make -f Makefile.rhai "lint-manifests/$PROFILE"\n`))
       .toEqual({ events: ['pull_request'], calls: [], jobs: [{ name: 'lint', lintSteps: ['Run make -f Makefile.rhai "lint-manifests/$PROFILE"'], sarifSteps: [] }] })
@@ -94,11 +98,41 @@ describe('kube-linter GitHub collector', () => {
     expect(summarizeRun(run({ conclusion: 'failure' }), [job('success', 'failure')], definition))
       .toMatchObject({ status: 'succeeded', conclusion: 'failure', evidence: 'upload-failed' })
     expect(summarizeRun(run(), [job('success', 'success', 'fixtures')], definition))
-      .toMatchObject({ status: 'unavailable', evidence: 'upload-unreported', checks: [] })
+      .toMatchObject({ status: 'unavailable', evidence: 'upload-unreported', checks: [{ jobId: null, conclusion: null }] })
     expect(summarizeRun(run(), [job('success', 'skipped'), job('failure', 'success')], definition))
       .toMatchObject({ status: 'failed', evidence: 'upload-reported' })
     expect(summarizeRun(run(), [job('skipped', 'skipped')], definition).status).toBe('neutral')
     expect(summarizeRun(run({ status: 'in_progress' }), [], definition).status).toBe('pending')
+  })
+
+  it('attributes multi-axis matrix jobs and requires every expected variant for a pass', () => {
+    const multiAxis = inspectWorkflow(source
+      .replace('(${{ matrix.profile }})', '(${{ matrix.os }}-${{ matrix.profile }})')
+      .replace('profile: [sample-profile]', `os: [linux, mac]
+        profile: [a, b]
+        exclude: [{ os: mac, profile: b }]
+        include: [{ os: linux, profile: covered } ]`))
+    const labels = ['linux-a', 'linux-b', 'mac-a', 'linux-covered']
+    const jobs = labels.map((label, index) => ({ ...job('success', 'success', `kube-linter (${label})`), id: index + 1 }))
+    expect(summarizeRun(run(), jobs, multiAxis)).toMatchObject({ status: 'succeeded', checks: labels.map(label => ({ job: `kube-linter (${label})`, conclusion: 'success' })) })
+    const incomplete = summarizeRun(run(), jobs.slice(0, -1), multiAxis)
+    expect(incomplete).toMatchObject({ status: 'unavailable' })
+    expect(incomplete.checks).toContainEqual({ job: 'kube-linter (linux-covered)', jobId: null, jobConclusion: null, step: 'Lint manifests', conclusion: null })
+    expect(incomplete.checks).not.toContainEqual(expect.objectContaining({ job: 'kube-linter (mac-b)' }))
+  })
+
+  it('attributes multiple expressions in a dynamic reusable job name without claiming complete coverage', async () => {
+    const dynamic = inspectWorkflow(source
+      .replace('(${{ matrix.profile }})', '(${{ matrix.os }}-${{ matrix.profile }})')
+      .replace('matrix:\n        profile: [sample-profile]', 'matrix: ${{ fromJSON(needs.profiles.outputs.matrix) }}'))
+    const caller = inspectWorkflow(`on: push\njobs:\n  validation:\n    uses: ./${reusable}\n`)
+    const jobs = await resolveJobs(caller, { owner: 'opendatahub-io', repo: 'sample', ref: 'main' }, async () => dynamic)
+    const actual = 'validation / kube-linter (linux-sample)'
+    const unrelated = job('failure', 'skipped', 'unrelated / kube-linter (linux-sample)')
+    expect(summarizeRun(run(), [job('success', 'success', actual), unrelated], { jobs })).toMatchObject({
+      status: 'unavailable', unknownMatrixCoverage: true, checks: [{ job: actual, conclusion: 'success' }]
+    })
+    expect(summarizeRun(run(), [job('failure', 'success', actual)], { jobs }).status).toBe('failed')
   })
 
   it('separates push and PR histories, filters branch and window, and reuses only the same completed attempts', async () => {

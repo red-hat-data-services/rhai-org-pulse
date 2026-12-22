@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const register = require('../../../server/kube-linter')
-const { REPORTS_KEY } = require('../../../server/kube-linter/scheduler')
+const { REPORTS_KEY } = require('../../../server/kube-linter/storage')
 const { RefreshSkip } = require('../../../../../shared/server/refresh-registry')
 const github = require('../../../server/kube-linter/github')
 

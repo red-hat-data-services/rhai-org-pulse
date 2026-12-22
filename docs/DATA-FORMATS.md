@@ -3358,7 +3358,9 @@ refresh handler queries Jira for open (`resolution = Unresolved`) issues in
 
 ## System Health — L1 kube-linter (`data/system-health/kube-linter/reports.json`)
 
-Kube-linter workflow results and recent run history. See the [L1 kube-linter data format and API](../modules/system-health/docs/kube-linter.md).
+Kube-linter workflow results and recent run history. The collector alternates
+`reports.json` and `reports-alternate.json` to retain the last complete snapshot
+if a write fails. See the [L1 kube-linter data format and API](../modules/system-health/docs/kube-linter.md).
 
 ---
 

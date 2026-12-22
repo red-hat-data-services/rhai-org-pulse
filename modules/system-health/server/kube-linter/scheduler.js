@@ -1,13 +1,12 @@
 const github = require('./github');
 const githubAppToken = require('../../../../shared/server/github-app-token');
+const { createKubeLinterStorage } = require('./storage');
 
-const REPORTS_KEY = 'system-health/kube-linter/reports.json';
-const LAST_FETCH_KEY = 'system-health/kube-linter/last-fetch.json';
 const FETCH_TIMEOUT_MS = 5 * 60 * 1000;
 const COOLDOWN_MS = 5 * 60 * 1000;
 
 function createScheduler(context, collect = github.collect) {
-  const { storage } = context;
+  const { reports, lastFetch } = createKubeLinterStorage(context.storage);
   let busy = false;
   let lastSuccess = null;
 
@@ -31,13 +30,13 @@ function createScheduler(context, collect = github.collect) {
         if (!token) {
           result = { status: 'error', message: 'GitHub credentials are not configured' };
         } else {
-          const previous = await storage.readFromStorage(REPORTS_KEY);
+          const previous = await reports.read();
           signal.throwIfAborted();
           const snapshot = await collect({ client: github.createClient(token, signal), previous, signal });
           signal.throwIfAborted();
           // Do not race this write against the timeout. A second refresh cannot
           // start until any write already under way has settled.
-          await storage.writeToStorage(REPORTS_KEY, snapshot);
+          await reports.write(snapshot);
           result = snapshot.repositories.length ? { status: 'success' }
             : { status: 'skipped', message: 'No matching active kube-linter workflows in the discovery scope' };
         }
@@ -49,7 +48,7 @@ function createScheduler(context, collect = github.collect) {
         };
       }
       result.timestamp = new Date().toISOString();
-      await storage.writeToStorage(LAST_FETCH_KEY, result);
+      await lastFetch.write(result);
       if (result.status === 'success') lastSuccess = Date.now();
       return result;
     } finally {
@@ -61,4 +60,4 @@ function createScheduler(context, collect = github.collect) {
   return { run };
 }
 
-module.exports = { REPORTS_KEY, LAST_FETCH_KEY, FETCH_TIMEOUT_MS, createScheduler };
+module.exports = { FETCH_TIMEOUT_MS, createScheduler };

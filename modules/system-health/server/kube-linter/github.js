@@ -1,12 +1,13 @@
 const { Octokit } = require('@octokit/rest');
 const { load } = require('js-yaml');
+const { namePart, nameParts, expectedNames, matchesJob } = require('./matrix');
 
 const ORG = 'opendatahub-io';
 const HISTORY_DAYS = 30;
 const HISTORY_LIMIT = 10;
 const LANES = ['push', 'pull_request'];
 const DISCOVERY_TTL = 24 * 60 * 60 * 1000;
-const SCHEMA = 2;
+const SCHEMA = 3;
 const REPO_NAME = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}$/;
 const WORKFLOW_PATH = /^\.github\/workflows\/[\w.-]+\.ya?ml$/;
 const GO_LINTER = 'golang.stackrox.io/kube-linter/cmd/kube-linter@';
@@ -75,8 +76,10 @@ function inspectWorkflow(source) {
   const triggers = Array.isArray(on) ? on : typeof on === 'string' ? [on] : Object.keys(on || {});
   const result = { events: LANES.filter(event => triggers.includes(event)), jobs: [], calls: [] };
   for (const [id, job] of Object.entries(jobs || {})) {
-    const name = typeof job?.name === 'string' ? job.name : id;
-    if (typeof job?.uses === 'string') result.calls.push({ name, uses: job.uses });
+    const explicit = typeof job?.name === 'string';
+    const name = explicit ? job.name : id;
+    const metadata = job?.strategy?.matrix === undefined ? {} : { nameParts: [namePart(name, job, explicit)] };
+    if (typeof job?.uses === 'string') result.calls.push({ name, uses: job.uses, ...metadata });
     if (!Array.isArray(job?.steps)) continue;
     const lintSteps = [];
     const sarifSteps = [];
@@ -87,7 +90,7 @@ function inspectWorkflow(source) {
       if ((run && runsKubeLinter(run)) || uses.toLowerCase().startsWith(LINTER_ACTION)) lintSteps.push(label);
       if (uses.toLowerCase().startsWith(SARIF_UPLOAD)) sarifSteps.push(label);
     }
-    if (lintSteps.length) result.jobs.push({ name, lintSteps, sarifSteps });
+    if (lintSteps.length) result.jobs.push({ name, lintSteps, sarifSteps, ...metadata });
   }
   return result;
 }
@@ -130,7 +133,7 @@ async function resolveJobs(definition, scope, read, depth = 0) {
     const callee = await read(target);
     if (!callee) continue;
     for (const job of await resolveJobs(callee, target, read, depth + 1)) {
-      jobs.push({ ...job, name: `${call.name} / ${job.name}` });
+      jobs.push({ ...job, name: `${call.name} / ${job.name}`, nameParts: [...nameParts(call), ...nameParts(job)] });
     }
   }
   return jobs;
@@ -220,33 +223,43 @@ async function discover(client, signal, previousRepos = []) {
   return found.filter(Boolean).sort((a, b) => a.name.localeCompare(b.name));
 }
 
-function matchesJob(template, name) {
-  if (typeof name !== 'string') return false;
-  const actual = name.split(' / ');
-  const expected = template.split(' / ');
-  return expected.length === actual.length && expected.every((part, index) => {
-    const parts = part.split(/\$\{\{\s*matrix\.[\w.-]+\s*\}\}/);
-    if (parts.length !== 2) return part === actual[index];
-    const [prefix, suffix] = parts;
-    return actual[index].length > prefix.length + suffix.length && actual[index].startsWith(prefix) && actual[index].endsWith(suffix);
-  });
-}
-
 function summarizeRun(run, jobs, workflow) {
   const checks = [];
   const uploads = [];
+  const observedNames = new Map(workflow.jobs.map(definition => [definition, new Set()]));
+  let unknownMatrixCoverage = false;
   for (const job of jobs) {
-    const definition = workflow.jobs.find(item => matchesJob(item.name, job.name));
-    if (!definition) continue;
+    const candidates = workflow.jobs.filter(item => matchesJob(item, job.name));
+    // A shared name cannot reliably identify more than one job definition.
+    if (candidates.length !== 1) continue;
+    const [definition] = candidates;
+    if (observedNames.get(definition).has(job.name)) unknownMatrixCoverage = true;
+    observedNames.get(definition).add(job.name);
     for (const step of new Set(definition.lintSteps)) {
       const observed = (job.steps || []).filter(item => item.name === step);
       const expectedCount = definition.lintSteps.filter(item => item === step).length;
       for (let i = 0; i < Math.max(observed.length, expectedCount); i++) {
-        checks.push({ job: job.name, jobId: job.id, jobConclusion: job.conclusion || null, step, conclusion: observed[i]?.conclusion || null });
+        const conclusion = observed[i]?.conclusion || (NEUTRAL.has(job.conclusion) ? job.conclusion : null);
+        checks.push({ job: job.name, jobId: job.id, jobConclusion: job.conclusion || null, step, conclusion });
       }
     }
     for (const step of job.steps || []) {
       if (definition.sarifSteps.includes(step.name)) uploads.push(step.conclusion);
+    }
+  }
+  if (run.status === 'completed' && !(!jobs.length && NEUTRAL.has(run.conclusion))) {
+    for (const [definition, names] of observedNames) {
+      const expected = expectedNames(definition);
+      if (!expected) {
+        unknownMatrixCoverage = true;
+        continue;
+      }
+      for (const name of expected) {
+        if (names.has(name)) continue;
+        for (const step of new Set(definition.lintSteps)) {
+          checks.push({ job: name, jobId: null, jobConclusion: null, step, conclusion: null });
+        }
+      }
     }
   }
   const evidence = uploads.includes('success') ? 'upload-reported'
@@ -256,7 +269,7 @@ function summarizeRun(run, jobs, workflow) {
   let status = 'unavailable';
   if (run.status !== 'completed') status = 'pending';
   else if (conclusions.some(value => value === 'failure' || value === 'timed_out')) status = 'failed';
-  else if (conclusions.length && conclusions.every(value => value === 'success')) status = 'succeeded';
+  else if (!unknownMatrixCoverage && conclusions.length && conclusions.every(value => value === 'success')) status = 'succeeded';
   else if ((conclusions.length && conclusions.every(value => NEUTRAL.has(value))) ||
     (!conclusions.length && NEUTRAL.has(run.conclusion))) status = 'neutral';
   return {
@@ -270,6 +283,7 @@ function summarizeRun(run, jobs, workflow) {
     conclusion: run.conclusion || null,
     status,
     evidence,
+    ...(unknownMatrixCoverage ? { unknownMatrixCoverage: true } : {}),
     checks
   };
 }
