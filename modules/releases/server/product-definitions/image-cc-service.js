@@ -145,7 +145,7 @@ function resolveMapValue(map, image, fallback, pointers) {
       sourceType: isWildcard(image) ? 'wildcard override' : 'image override'
     }
   }
-  const wildcard = matchingWildcard(map, image)
+  const wildcard = isWildcard(image) ? null : matchingWildcard(map, image)
   if (wildcard) {
     return { value: map[wildcard], key: wildcard, pointer: pointerJoin(pointers.override, wildcard), sourceType: `wildcard ${wildcard}` }
   }
