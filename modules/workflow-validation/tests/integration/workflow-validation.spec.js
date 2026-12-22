@@ -2890,6 +2890,7 @@ test('catalog loads results below the filters and preserves the branch and verdi
     workflow_id: 'sample', title: 'Sample workflow', summary: 'Deploy a model and check its endpoint.',
     description: 'Validate the response from a sample model.', has_committed_plan: true,
     tasks_total: 2, plans_total: 1, primary_area: 'Model serving', suites: ['aramco'],
+    requirements: ['GPU nodes'],
     tasks: [
       { plan: 'Inference', ordinal: '01', title: 'Deploy the model', summary: 'Select the sample model.', role: 'Developer' },
       { plan: 'Inference', ordinal: '02', title: 'Check the endpoint', summary: 'Send a sample request.' }
@@ -2955,6 +2956,7 @@ test('catalog loads results below the filters and preserves the branch and verdi
 
     mainResults.resolve()
     await expect(row.getByText('FAIL', { exact: true })).toBeVisible()
+    await expect(row.getByText('GPU nodes', { exact: true })).toBeVisible()
     await expect(catalog).toHaveAttribute('aria-busy', 'false')
     await expect(progress).toHaveCount(0)
     await expect(versionPicker).toBeEnabled()
@@ -3012,6 +3014,8 @@ test('catalog loads results below the filters and preserves the branch and verdi
     await expect(page.getByRole('heading', { name: 'Sample workflow' })).toBeVisible()
     await expect(workflowProgress).toHaveCount(0)
     await expect(page.getByText('01 · Deploy the model', { exact: true })).toBeVisible()
+    await expect(page.getByText('Requirements', { exact: true })).toHaveCount(0)
+    await expect(page.getByText('GPU nodes', { exact: true })).toHaveCount(0)
     await page.getByRole('button', { name: 'Findings' }).click()
     const findingsProgress = page.getByRole('progressbar', { name: 'Loading findings…' })
     await expect(findingsProgress).toBeVisible()

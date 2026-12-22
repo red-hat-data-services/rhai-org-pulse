@@ -47,7 +47,6 @@ const fields = computed(() => {
     ['Surfaces', workflow.surfaces?.join(', ')],
     ['Suites', suites.map(formatSuiteName).join(', ')],
     ['Release gate', workflow.release_gate ? 'Included' : workflow.gate_excluded || '—'],
-    ['Requirements', workflow.requirements?.join(', ')],
     ['Target RHOAI version', workflow.target_rhoai_version],
     ['Tags', workflow.tags?.join(', ')],
     ['Folder', workflow.folder]
