@@ -1,7 +1,10 @@
 const { HISTORY_LIMIT, LANES, combineStatuses } = require('./github-fetch');
+const createRecord = require('./recoverable-record');
 
 const REPORTS_KEY = 'system-health/component-build-release-check/reports.json';
+const REPORTS_ALTERNATE_KEY = 'system-health/component-build-release-check/reports-alternate.json';
 const LAST_ERROR_KEY = 'system-health/component-build-release-check/last-error.json';
+const LAST_ERROR_ALTERNATE_KEY = 'system-health/component-build-release-check/last-error-alternate.json';
 
 function validRepoKey(key) {
   if (typeof key !== 'string' || key.length > 202 || /[^a-zA-Z0-9._-]/.test(key)) return false;
@@ -15,15 +18,22 @@ const runLink = (entry, run) => `${github(entry.repo)}/actions/runs/${run.id}`;
 const jobLink = (url, check) => `${url}/job/${check.jobId}`;
 
 async function readSnapshot(storage) {
-  const snapshot = await storage.readFromStorage(REPORTS_KEY);
+  const snapshot = await createRecord(storage, [REPORTS_KEY, REPORTS_ALTERNATE_KEY]).read();
   return snapshot?.schemaVersion === 2 && Array.isArray(snapshot.repos) ? snapshot : null;
 }
 
+function writeSnapshot(storage, snapshot) {
+  return createRecord(storage, [REPORTS_KEY, REPORTS_ALTERNATE_KEY]).write(snapshot);
+}
+
 async function lastErrorSince(storage, date) {
-  const error = await storage.readFromStorage(LAST_ERROR_KEY);
+  const error = await createRecord(storage, [LAST_ERROR_KEY, LAST_ERROR_ALTERNATE_KEY]).read();
   return error?.at && (!date || error.at >= date) ? error : null;
 }
 
+function writeLastError(storage, error) {
+  return createRecord(storage, [LAST_ERROR_KEY, LAST_ERROR_ALTERNATE_KEY]).write(error);
+}
 function projectRepo(entry) {
   const coverage = LANES.filter((lane) => entry.workflows.some(({ lanes }) => lanes.includes(lane)));
   const runs = entry.workflows.flatMap((workflow) => workflow.runs.map((run) => ({ ...run, lanes: workflow.lanes })))
@@ -116,4 +126,7 @@ async function readDetail(storage, key) {
   };
 }
 
-module.exports = { REPORTS_KEY, LAST_ERROR_KEY, validRepoKey, readSnapshot, readSummary, readDetail };
+module.exports = {
+  REPORTS_KEY, REPORTS_ALTERNATE_KEY, LAST_ERROR_KEY, LAST_ERROR_ALTERNATE_KEY,
+  validRepoKey, readSnapshot, writeSnapshot, writeLastError, readSummary, readDetail
+};

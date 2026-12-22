@@ -1,5 +1,5 @@
 const register = require('../../../server/component-build-release-check');
-const { REPORTS_KEY } = require('../../../server/component-build-release-check/storage');
+const { REPORTS_KEY, REPORTS_ALTERNATE_KEY, LAST_ERROR_KEY, LAST_ERROR_ALTERNATE_KEY } = require('../../../server/component-build-release-check/storage');
 const { RefreshSkip } = require('../../../../../shared/server/refresh-registry');
 
 const route = '/component-build-release-check';
@@ -24,9 +24,9 @@ async function harness({ token = 'test-token', beforeWrite } = {}) {
   vi.stubGlobal('fetch', github);
   register(app, {
     storage: {
-      readFromStorage: async (key) => data.get(key) ?? null,
+      readFromStorage: async (key) => typeof data.get(key) === 'string' ? JSON.parse(data.get(key)) : data.get(key) ?? null,
       writeToStorage: async (key, value) => {
-        await beforeWrite?.(key, value);
+        await beforeWrite?.(key, value, data);
         data.set(key, value);
       }
     },
@@ -159,5 +159,39 @@ describe('component build release check routes and refresh registration', () => 
       await refresh;
     }
     expect(data.has(REPORTS_KEY)).toBe(true);
+  });
+
+  it('serves the previous evidence and receipt if both writes are interrupted', async () => {
+    let interrupt = false;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { data, github, scheduled, summary, request } = await harness({ beforeWrite: (key, _value, data) => {
+        if (!interrupt) return;
+        data.set(key, '{');
+        throw new Error('Incomplete write');
+      } });
+      const prior = github.getMockImplementation();
+      const { lastSyncedAt } = await scheduled.handler();
+      github.mockRejectedValueOnce(new Error('Network unavailable'));
+      await expect(scheduled.handler()).rejects.toThrow('Last complete data was not replaced.');
+      const lastError = data.get(LAST_ERROR_KEY);
+      expect(lastError).toBeDefined();
+      github.mockImplementation(prior);
+
+      interrupt = true;
+      await expect(scheduled.handler()).rejects.toThrow('Could not refresh component build release check evidence.');
+      expect(data.get(REPORTS_ALTERNATE_KEY)).toBe('{');
+      expect(data.get(LAST_ERROR_ALTERNATE_KEY)).toBe('{');
+      expect(await summary()).toMatchObject({ lastSyncedAt, totals: { repos: 1 }, lastError: { at: lastError.at, message: lastError.message } });
+      const res = await request('/repos/:repoKey', { headers: { 'x-role': 'member', 'x-scope': 'system-health:read' }, params: { repoKey: 'opendatahub-io--feast' } });
+      expect(await res.json()).toMatchObject({ repo: 'opendatahub-io/feast', lastSyncedAt });
+
+      interrupt = false;
+      await expect(scheduled.handler()).resolves.toMatchObject({ status: 'success' });
+      expect(data.get(REPORTS_ALTERNATE_KEY)).toMatchObject({ storageRevision: 2 });
+      expect((await summary()).totals.repos).toBe(1);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

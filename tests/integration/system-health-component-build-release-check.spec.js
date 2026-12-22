@@ -1,5 +1,5 @@
 const { test, expect } = require('@playwright/test');
-const { readSummary, readDetail, REPORTS_KEY, LAST_ERROR_KEY } = require('../../modules/system-health/server/component-build-release-check/storage');
+const { readSummary, readDetail, REPORTS_KEY, REPORTS_ALTERNATE_KEY, LAST_ERROR_KEY } = require('../../modules/system-health/server/component-build-release-check/storage');
 
 const pagePath = '/#/system-health/component-build-release-check';
 const api = '**/api/modules/system-health/component-build-release-check';
@@ -35,13 +35,17 @@ const fixture = {
 
 async function mockApis(page, snapshot, { failRefresh = false } = {}) {
   let receipt = null;
-  const storage = { readFromStorage: async (key) => key === REPORTS_KEY ? snapshot : key === LAST_ERROR_KEY ? receipt : null };
+  const storage = { readFromStorage: async (key) => {
+    if (key === LAST_ERROR_KEY) return receipt;
+    if (key === REPORTS_KEY && receipt) throw new SyntaxError('Incomplete snapshot');
+    return key === REPORTS_KEY || key === REPORTS_ALTERNATE_KEY ? snapshot : null;
+  } };
   await page.route(`${api}/summary`, async (route) => route.fulfill({ json: await readSummary(storage) }));
   await page.route(`${api}/repos/${key}`, async (route) => route.fulfill({ json: await readDetail(storage, key) }));
   if (failRefresh) {
     await page.route('**/api/whoami', (route) => route.fulfill({ json: { email: 'admin@example.test', isAdmin: true } }));
     await page.route(`${api}/refresh`, (route) => {
-      receipt = { at: '2026-12-01T12:05:00.000Z', message: 'Workflow discovery failed.' };
+      receipt = { at: '2026-12-01T12:05:00.000Z', message: 'Could not save fresh evidence.' };
       return route.fulfill({ status: 502, json: { error: receipt.message } });
     });
   }
@@ -108,11 +112,11 @@ test.describe('Component build release checks @system-health', () => {
     await expect(page.getByRole('table')).toBeVisible();
   });
 
-  test('keeps last-good results on a failed manual refresh', async ({ page }) => {
+  test('keeps last-good results when a failed manual refresh interrupts a snapshot write', async ({ page }) => {
     await mockApis(page, fixture, { failRefresh: true });
     await page.goto(pagePath);
     await page.getByRole('main').getByRole('button', { name: 'Refresh', exact: true }).click();
-    await expect(page.getByRole('alert')).toContainText('Showing the last successful snapshot. Workflow discovery failed.');
+    await expect(page.getByRole('alert')).toContainText('Showing the last successful snapshot. Could not save fresh evidence.');
     await expect(page.getByRole('table').getByRole('row')).toHaveCount(3);
   });
 });

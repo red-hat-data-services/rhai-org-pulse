@@ -3308,7 +3308,9 @@ E2E (end-to-end) test health data for the opendatahub-operator repository. Conta
 
 ## System Health — L2 component build release checks (`data/system-health/component-build-release-check/reports.json`)
 
-Component build release check results and recent run history. See the [L2 component build release checks data format and API](../modules/system-health/docs/component-build-release-check.md).
+Component build release check results and recent run history. The collector alternates
+`reports.json` and `reports-alternate.json` to keep the last complete snapshot readable
+if a write is interrupted. See the [L2 component build release checks data format and API](../modules/system-health/docs/component-build-release-check.md).
 
 ---
 

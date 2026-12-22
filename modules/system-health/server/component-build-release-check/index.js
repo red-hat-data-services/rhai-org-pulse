@@ -2,7 +2,7 @@ const express = require('express');
 const { Octokit } = require('@octokit/rest');
 const githubAppToken = require('../../../../shared/server/github-app-token');
 const { GitHubEvidenceError, fetchSnapshot } = require('./github-fetch');
-const { REPORTS_KEY, LAST_ERROR_KEY, readSnapshot, readSummary, readDetail, validRepoKey } = require('./storage');
+const { readSnapshot, writeSnapshot, writeLastError, readSummary, readDetail, validRepoKey } = require('./storage');
 
 const FETCH_TIMEOUT_MS = 240_000;
 const COOLDOWN_MS = 5 * 60_000;
@@ -70,7 +70,7 @@ module.exports = function registerComponentBuildReleaseCheck(router, context) {
       // Commit point: an in-flight storage write cannot be cancelled. Keep the
       // shared lock until it settles, even if the platform deadline fires.
       clearTimeout(timer);
-      await storage.writeToStorage(REPORTS_KEY, snapshot);
+      await writeSnapshot(storage, snapshot);
       lastSuccess = Date.now();
       return { status: 'success', lastSyncedAt: snapshot.lastSyncedAt };
     } catch (error) {
@@ -78,7 +78,7 @@ module.exports = function registerComponentBuildReleaseCheck(router, context) {
         ? 'GitHub Actions refresh timed out.'
         : error instanceof GitHubEvidenceError ? error.message : 'Could not refresh component build release check evidence.';
       try {
-        await storage.writeToStorage(LAST_ERROR_KEY, { at: new Date().toISOString(), message });
+        await writeLastError(storage, { at: new Date().toISOString(), message });
       } catch {
         console.warn('[component-build-release-check] Could not save refresh error');
       }

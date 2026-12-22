@@ -39,7 +39,8 @@
       { "path": "system-health/test-execution/jira_config.json", "notes": "Release/team JQL configuration used to build Jira links from the test execution dashboard" },
       { "path": "system-health/test-execution/meta.json", "notes": "Test execution dashboard generation metadata (date window, component list, data mode)" },
       { "path": "system-health/test-execution/nightly_health.json", "notes": "Nightly promotion-gate readiness snapshot (per-day runs, component states, selection policy)" },
-      { "path": "system-health/component-build-release-check/reports.json", "notes": "Component build release check results and recent run history" }
+      { "path": "system-health/component-build-release-check/reports.json", "notes": "Component build release check results and recent run history" },
+      { "path": "system-health/component-build-release-check/reports-alternate.json", "notes": "Alternate recoverable slot for component build release check results" }
     ]
   }
 }
