@@ -109,7 +109,9 @@
                     <span v-else-if="run.suiteRun === false" data-testid="run-kind" title="This run was not started as a test suite, so it has no expected set of workflows."
                       class="ml-1 inline-block whitespace-nowrap rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-600 dark:bg-gray-700 dark:text-gray-300">Ad hoc</span>
                   </div>
-                  <div class="mt-1 break-all font-mono text-xs text-gray-500 dark:text-gray-400">{{ run.invocationId }}</div>
+                  <p v-if="run.invocationId" class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                    <span class="whitespace-nowrap font-medium">Run ID</span>{{ ' ' }}<code class="select-text [overflow-wrap:anywhere]">{{ run.invocationId }}</code>
+                  </p>
                 </td>
                 <td class="break-words px-5 py-4 font-mono text-xs text-gray-600 dark:text-gray-300">{{ run.rhoaiVersion ? versionLabel(run.rhoaiVersion) : 'Version unavailable' }}</td>
                 <td class="whitespace-nowrap px-5 py-4 text-xs">

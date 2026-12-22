@@ -1794,13 +1794,46 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(pages).toContainText('Showing 21–40 of 47 runs')
   })
 
-  test('opens an exact invocation ID containing punctuation', async ({ page }) => {
-    const invocationId = 'release_gate/2026-11-05:run-1'
+  test('shows the full Run ID on desktop and mobile and opens the exact run', async ({ page }) => {
+    const invocationId = `release_gate/2026-11-05:run-${'1234567890'.repeat(8)}-single-version`
     await mockRecentData(page, [{ suite: 'release_gate', invocationId, rhoaiVersion: '3.6.0',
       timestamp: '2026-11-06T10:00:00Z', buildDate: '2026-11-05T05:14:40Z', buildDateStatus: 'verified' }])
     await page.goto('/#/workflow-validation/recent-runs')
     const row = page.getByRole('row', { name: `Open run ${invocationId}` })
     await expect(row.getByRole('cell').nth(3).locator('time')).toHaveText('6 Nov 2026, 10:00:00')
+    const suiteCell = row.getByRole('cell').first()
+    const id = suiteCell.getByText(invocationId, { exact: true })
+    await expect(id).toHaveText(invocationId)
+    await expect(id).toHaveCSS('word-break', 'normal')
+    await expect(suiteCell.getByText('Run ID', { exact: true })).toBeVisible()
+
+    for (const width of [1440, 320]) {
+      await page.setViewportSize({ width, height: 900 })
+      await id.scrollIntoViewIfNeeded()
+      await expect.poll(() => id.evaluate(element => {
+        const cell = element.closest('td').getBoundingClientRect()
+        const region = element.closest('[aria-label="Recent runs table"]').getBoundingClientRect()
+        const range = document.createRange()
+        range.selectNodeContents(element)
+        const lines = Array.from(range.getClientRects())
+        return lines.length > 1 && lines.every(line =>
+          line.left >= Math.max(cell.left, region.left) && line.right <= Math.min(cell.right, region.right))
+      })).toBe(true)
+    }
+
+    await expect(id).toHaveCSS('user-select', 'text')
+    const selectedId = await id.evaluate(element => {
+      const range = document.createRange()
+      range.selectNodeContents(element)
+      const selection = window.getSelection()
+      selection.removeAllRanges()
+      selection.addRange(range)
+      const selectedText = selection.toString()
+      selection.removeAllRanges()
+      return selectedText
+    })
+    expect(selectedId).toBe(invocationId)
+    await page.setViewportSize({ width: 1440, height: 900 })
     await row.click()
     await expect.poll(() => new URL(page.url().split('#')[1], 'http://localhost').searchParams.get('invocationId')).toBe(invocationId)
   })
