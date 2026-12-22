@@ -2889,7 +2889,7 @@ test('catalog loads results below the filters and preserves the branch and verdi
   const example = {
     workflow_id: 'sample', title: 'Sample workflow', summary: 'Deploy a model and check its endpoint.',
     description: 'Validate the response from a sample model.', has_committed_plan: true,
-    tasks_total: 2, plans_total: 1, primary_area: 'Model serving', suites: ['aramco'],
+    tasks_total: 2, plans_total: 1, primary_area: 'Model serving', suites: ['release_gate'], release_gate: true,
     requirements: ['GPU nodes'],
     tasks: [
       { plan: 'Inference', ordinal: '01', title: 'Deploy the model', summary: 'Select the sample model.', role: 'Developer' },
@@ -3016,6 +3016,9 @@ test('catalog loads results below the filters and preserves the branch and verdi
     await expect(page.getByText('01 · Deploy the model', { exact: true })).toBeVisible()
     await expect(page.getByText('Requirements', { exact: true })).toHaveCount(0)
     await expect(page.getByText('GPU nodes', { exact: true })).toHaveCount(0)
+    const info = page.locator('dl').filter({ has: page.getByText('Suites', { exact: true }) })
+    await expect(info.getByText('Release Gate', { exact: true })).toBeVisible()
+    await expect(info.getByText('Release gate', { exact: true })).toHaveCount(0)
     await page.getByRole('button', { name: 'Findings' }).click()
     const findingsProgress = page.getByRole('progressbar', { name: 'Loading findings…' })
     await expect(findingsProgress).toBeVisible()
