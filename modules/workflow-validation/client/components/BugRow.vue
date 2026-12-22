@@ -23,7 +23,8 @@
       <span v-if="bug.rhoaieng_component || bug.component">Jira component: {{ bug.rhoaieng_component || bug.component }}</span>
       <span v-if="bug.execution_rhoai_version || bug.rhoai_version">Version {{ bug.execution_rhoai_version || bug.rhoai_version }}</span>
       <span v-if="bug.workflow">Test: {{ bug.workflow }}</span>
-      <span v-if="bug.status">Status: {{ bug.status }}</span>
+      <JiraIssueDetails v-if="hasJiraId(bug)" :issue="bug" />
+      <span v-else-if="bug.status">Status: {{ bug.status }}</span>
       <span v-if="bug.confidence">Confidence: {{ bug.confidence }}</span>
       <span v-if="showFbc">FBC fragment <RunFbcReference :fragment="bug.fbcFragment" /></span>
       <button v-if="bug.execution_id" class="font-medium text-blue-600 hover:underline dark:text-blue-400" @click="$emit('open-test', bug.execution_id)">View test execution →</button>
@@ -67,6 +68,7 @@
 import { computed } from 'vue'
 import '../styles/workflow-colors.css'
 import RunFbcReference from './RunFbcReference.vue'
+import JiraIssueDetails from './JiraIssueDetails.vue'
 import { safeExternalUrl } from '../utils/external-url'
 import { hasJiraId, isVisibleFinding } from '../utils/product-bugs'
 const props = defineProps({
@@ -109,7 +111,7 @@ const detailFacts = computed(() => [
   { label: 'Severity', value: props.bug.severity },
   { label: 'Reproducibility', value: props.bug.reproducibility },
   { label: 'Affected page', value: props.bug.affected_page },
-  { label: 'Issue status', value: props.bug.status },
+  { label: 'Recorded status', value: props.bug.status },
   { label: 'Resolution', value: props.bug.resolution }
 ].filter((fact) => fact.value))
 

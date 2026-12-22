@@ -33,6 +33,7 @@
           </a>
           <span v-else class="font-semibold text-gray-900 dark:text-gray-100">{{ issue.key }}</span>
           <span class="text-xs font-semibold" :class="issue.priority === 'Blocker' ? 'text-rose-800 dark:text-rose-300' : 'text-red-700 dark:text-red-300'">{{ issue.priority }}</span>
+          <span class="basis-full text-xs text-gray-600 dark:text-gray-300">Jira status: {{ issue.statusName || 'Unavailable' }}</span>
         </div>
         <dl class="grid min-w-0 grid-cols-2 gap-x-4 gap-y-2 lg:contents">
           <div class="col-span-full min-w-0 lg:col-span-1">

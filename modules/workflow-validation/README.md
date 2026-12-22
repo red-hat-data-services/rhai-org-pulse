@@ -34,6 +34,13 @@ per page. Runs, Jira, Test Results, and Catalog use the sizes supplied to their
 existing APIs. Runs and Catalog can restore pages from saved links. Totals and
 charts use the full filtered results.
 
+## Jira issue details
+
+Linked Jira tickets show the current workflow status and assignee from Jira.
+**Unassigned** means Jira confirmed the ticket has no assignee. **Unavailable**
+means the dashboard could not verify that field. Filing outcomes such as
+**New Jira issue opened** describe what the test run did.
+
 ## Version summary
 
 Recent Runs summarizes workflow executions, task outcomes, and total bugs for

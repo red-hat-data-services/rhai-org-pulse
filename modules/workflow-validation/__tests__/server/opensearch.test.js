@@ -409,7 +409,10 @@ describe('workflow-validation live schema routes', () => {
     vi.stubGlobal('fetch', vi.fn(async (url, options) => {
       const body = JSON.parse(options.body)
       if (url.endsWith('/rest/api/3/search/jql')) return jsonResponse({
-        isLast: true, issues: [currentKey, nextKey].map(key => ({ key, fields: { labels: [], components: [], created } }))
+        isLast: true, issues: [
+          { key: currentKey, fields: { labels: [], components: [], created, status: { name: 'In Review' }, assignee: { displayName: 'Test Owner' } } },
+          { key: nextKey, fields: { labels: [], components: [], created, status: { name: 'New' }, assignee: null } }
+        ]
       })
       if (body.aggs.keys) return jsonResponse({ aggregations: { keys: { buckets: keys.map(key => ({
         key: { key }, occurred: { doc_count: 1, outcomes: { buckets: {
@@ -430,7 +433,8 @@ describe('workflow-validation live schema routes', () => {
     const first = makeResponse()
     await route({ query }, first)
     expect(first.body).toMatchObject({ total: 2, kpis: { distinctJira: 2 },
-      bugs: [{ bug_key: currentKey, occurrenceCount: 2, jiraCreatedAt: created }] })
+      bugs: [{ bug_key: currentKey, occurrenceCount: 2, jiraCreatedAt: created,
+        jiraDetails: { status: 'In Review', assignee: 'Test Owner' } }] })
     expect(new URL(first.body.bugs[0].jira_url).pathname).toBe('/browse/' + currentKey)
     expect(requests[0].aggs.issues.composite.sources).toMatchObject([
       { jiraCreated: { terms: { script: { params: { dates: Object.fromEntries(keys.map(key => [key, jiraCreated])) } } } } },
@@ -441,7 +445,45 @@ describe('workflow-validation live schema routes', () => {
     const second = makeResponse()
     await route({ query: { ...query, cursor: first.body.nextCursor } }, second)
     expect(requests[1].aggs.issues.composite.after).toEqual({ jiraCreated, jiraKey: currentKey })
-    expect(second.body).toMatchObject({ total: 2, nextCursor: null, bugs: [{ bug_key: nextKey }] })
+    expect(second.body).toMatchObject({ total: 2, nextCursor: null,
+      bugs: [{ bug_key: nextKey, jiraDetails: { status: 'New', assignee: null } }] })
+  })
+
+  it('returns current Jira metadata only for tickets linked to visible findings', async () => {
+    const keys = ['RHAI-11', 'RHAI-12', 'RHAI-13', 'RHAI-14']
+    const fields = [
+      { status: { name: 'Verified', statusCategory: { key: 'done' } }, assignee: { displayName: 'Test Owner' } },
+      { status: { name: 'New', statusCategory: { key: 'new' } }, assignee: null },
+      {}
+    ]
+    const fetch = vi.fn(async (url, options) => {
+      const body = JSON.parse(options.body)
+      if (url.endsWith('/rest/api/3/search/jql')) {
+        expect(body.jql).toBe('key IN (RHAI-11, RHAI-12, RHAI-13)')
+        return jsonResponse({ isLast: true, issues: fields.map((details, i) => ({ key: keys[i], fields: { labels: [], ...details } })) })
+      }
+      expect(url).toContain(`/${BUGS_INDEX}/`)
+      expect(body.query.bool.filter).toContainEqual({ terms: { bug_key: keys } })
+      expect(body.query.bool.filter).toContainEqual({ bool: { must_not: [{ terms: {
+        category: ['ENVIRONMENT', 'CREDENTIAL_EXPOSURE', 'MISSING_PRECONDITION', 'AUTOMATION_BUG']
+      } }] } })
+      return jsonResponse({ aggregations: { linked: { buckets: keys.slice(0, 3).map(key => ({ key })) } } })
+    })
+    vi.stubGlobal('fetch', fetch)
+    const route = register({ JIRA_EMAIL: 'demo@example.test', JIRA_TOKEN: 'synthetic-test-token' })['/bugs/details'].at(-1)
+    const result = makeResponse()
+    await route({ query: { keys: keys.join(',') } }, result)
+    expect(result.statusCode).toBe(200)
+    expect(JSON.parse(JSON.stringify(result.body))).toEqual({ issues: {
+      'RHAI-11': { status: 'Verified', assignee: 'Test Owner' },
+      'RHAI-12': { status: 'New', assignee: null },
+      'RHAI-13': { status: null }
+    } })
+    expect(fetch).toHaveBeenCalledTimes(2)
+    const invalid = makeResponse()
+    await route({ query: { keys: 'RHAI-11,invalid-key' } }, invalid)
+    expect(invalid.statusCode).toBe(400)
+    expect(fetch).toHaveBeenCalledTimes(2)
   })
 
   it('matches priority findings stored under an old Jira key when searching by the current key', async () => {

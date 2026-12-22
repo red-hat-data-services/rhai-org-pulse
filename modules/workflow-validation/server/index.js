@@ -23,7 +23,7 @@ const { createJiraClient, JIRA_HOST } = require('../../../shared/server/jira');
 const { createBugTickets, isInternalJiraIssue } = require('./bug-tickets');
 const { FBC_RUN_KEY, fbcRunKey, latestFbcObservation, exactKeyword, normalizeImageTimestamp, readFbcFragment } = require('./fbc-image');
 const { taskAggregations, workflowVerdictAggregation, recoverSkipped, groupCounts, emptyExecutionCounts } = require('./run-summary');
-const { readOpenPriorityBugs, readJiraIssueDecisions, jiraKey, matchingJiraAliases, issueUrl } = require('./open-priority-bugs');
+const { readOpenPriorityBugs, readJiraIssueDecisions, jiraIssueMetadata, jiraKey, matchingJiraAliases, issueUrl } = require('./open-priority-bugs');
 const { readJiraIssueGroups, occurrenceFilters } = require('./jira-breakdown');
 const { markSuiteRuns, addCoverage, suiteRunDetail, readCiJobReferences } = require('./suite-runs');
 const { registerCatalog } = require('./catalog');
@@ -1565,10 +1565,11 @@ module.exports = function registerRoutes(router, context) {
     let createdOrder;
     let distinctCount;
     const aliases = new Map();
+    let decisions;
     if (byCreated || q.includeInternal === 'false') {
       const { keys } = await readJiraIssueGroups(osSearch, query, isClosed);
       if (isClosed()) return;
-      const decisions = await readJiraIssueDecisions(keys, enrichBugTickets.lookupPriorityIssues);
+      decisions = await readJiraIssueDecisions(keys, enrichBugTickets.lookupPriorityIssues);
       if (isClosed()) return;
       const hidden = q.includeInternal === 'false' ? new Set(keys.filter(key => isInternalJiraIssue(decisions.get(key)))) : new Set();
       if (hidden.size) query = addFilter(query, { bool: { must_not: [{ terms: { bug_key: [...hidden] } }] } });
@@ -1687,10 +1688,46 @@ module.exports = function registerRoutes(router, context) {
         const currentKey = aliases.get(bug.bug_key);
         return { id: h._id, ...bug, ...(distinct ? { occurrenceCount: h.occurrenceCount } : {}),
           ...(currentKey ? { bug_key: currentKey, jira_url: issueUrl(jiraHost, currentKey) } : {}),
+          ...(decisions ? { jiraDetails: jiraIssueMetadata(decisions.get(bug.bug_key)) } : {}),
           ...(createdOrder ? { jiraCreatedAt: Number.isFinite(jiraCreated) ? new Date(jiraCreated).toISOString() : null } : {}),
           ...(execution?.execution_id ? execution : {}) };
       })
     });
+  }));
+
+  /**
+   * @openapi
+   * /api/modules/workflow-validation/bugs/details:
+   *   get:
+   *     summary: Current Jira status and assignee for visible Workflow Validation bug keys
+   *     tags: [Workflow Validation]
+   *     parameters:
+   *       - { in: query, name: keys, required: true, schema: { type: string, maxLength: 4096 }, description: Up to 100 comma-separated Jira issue keys }
+   *     responses:
+   *       200: { description: "Details keyed by recorded issue key. Null status means unavailable. A null assignee means unassigned. A missing assignee means Jira did not supply the assignment." }
+   *       400: { description: Invalid issue key selection }
+   *       502: { description: OpenSearch search failed or returned incomplete results }
+   *       503: { description: OpenSearch unavailable }
+   */
+  router.get('/bugs/details', requireAuth, safe(async function (req, res) {
+    const input = req.query.keys;
+    const requested = typeof input === 'string' && input.length <= 4096 ? input.split(',').map(key => key.trim().toUpperCase()) : [];
+    if (!requested.length || requested.length > 100 || requested.some(key => !jiraKey(key))) {
+      return res.status(400).json({ error: 'Provide up to 100 valid Jira issue keys.' });
+    }
+    const keys = [...new Set(requested)];
+    // Limit lookups to Jira keys already visible through Workflow Validation.
+    const result = await osSearch(BUGS_INDEX, {
+      size: 0,
+      query: visibleJiraIssues({ bool: { filter: [{ terms: { bug_key: keys } }] } }),
+      aggs: { linked: { terms: { field: 'bug_key', size: keys.length } } }
+    });
+    const buckets = result.aggregations?.linked?.buckets;
+    if (result.timed_out || result._shards?.failed || !Array.isArray(buckets)) throw new Error('Incomplete linked Jira issue results');
+    if (res.destroyed) return;
+    const linked = new Set(buckets.map(bucket => bucket.key));
+    const decisions = await readJiraIssueDecisions(keys.filter(key => linked.has(key)), enrichBugTickets.lookupPriorityIssues);
+    if (!res.destroyed) res.json({ issues: Object.fromEntries([...decisions].map(([key, decision]) => [key, jiraIssueMetadata(decision)])) });
   }));
 
   /**

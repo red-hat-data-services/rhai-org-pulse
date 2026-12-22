@@ -2,6 +2,7 @@
 import { computed, inject, onBeforeUnmount, ref, watch } from 'vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import MarkdownContent from '../components/MarkdownContent.vue'
+import JiraIssueDetails from '../components/JiraIssueDetails.vue'
 import WorkflowLoadingResults from '../components/WorkflowLoadingResults.vue'
 import WorkflowPagination from '../components/WorkflowPagination.vue'
 import externalSuiteValues from '../../lib/external-suites.json'
@@ -192,7 +193,8 @@ onBeforeUnmount(() => { detailRequest?.abort(); pageRequest?.abort() })
               <li v-for="finding in page.entries.filter(item => item.action === action)" :key="finding.root_cause_id">
                 <a :href="jiraHref(finding.bug_key)" target="_blank" rel="noopener noreferrer" :class="catalogLink">{{ finding.bug_key }}</a>
                 {{ finding.summary || finding.error_summary }}
-                <span class="block text-xs text-gray-500 dark:text-gray-400">{{ [finding.status || finding.bug_status, finding.component, finding.association].filter(Boolean).join(' · ') }}</span>
+                <JiraIssueDetails :issue="finding" />
+                <span class="block text-xs text-gray-500 dark:text-gray-400">{{ [finding.component, finding.association].filter(Boolean).join(' · ') }}</span>
                 <a v-if="finding.execution_id" :href="executionHref(finding.execution_id)" :class="catalogLink">View execution</a>
               </li>
             </ul>

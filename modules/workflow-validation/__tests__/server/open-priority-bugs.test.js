@@ -41,15 +41,16 @@ describe('Open Blocker and Critical bugs', () => {
       findings: [finding('RHOAIENG-100723', 'run-a', 'workflow-a'), finding('RHAI-10253', 'run-b', 'other', ['workflow-b']),
         finding('RHAI-2', 'run-b', 'workflow-a'), finding('RHAI-3', 'run-a', 'workflow-a'),
         finding('RHAI-4', 'run-b', 'workflow-b'), finding('RHAI-5', 'run-b', 'workflow-b')],
-      pages: [{ issues: [jiraIssue('RHAI-10253', { created: '2026-11-17T12:00:00.000+0000' })], nextPageToken: 'next' },
+      pages: [{ issues: [jiraIssue('RHAI-10253', { created: '2026-11-17T12:00:00.000+0000',
+        status: { name: 'Pending review', statusCategory: { key: 'new' } } })], nextPageToken: 'next' },
         { issues: [jiraIssue('RHAI-3', { priority: { name: 'Critical' }, assignee: null }),
           jiraIssue('RHAI-4', { status: { statusCategory: { key: 'done' } } }),
           jiraIssue('RHAI-5', { labels: ['rca-scope-internal'] })], isLast: true }]
     })
     expect(await get()).toEqual({ total: 2, blocker: 1, critical: 1, incomplete: false, issues: [
-      { key: 'RHAI-10253', priority: 'Blocker', workflows: ['Deploy a model', 'Upgrade a model'], assignee: 'Unavailable',
+      { key: 'RHAI-10253', priority: 'Blocker', workflows: ['Deploy a model', 'Upgrade a model'], assignee: 'Unavailable', statusName: 'Pending review',
         createdAt: '2026-11-17T12:00:00.000Z', url: `${jiraHost}/browse/RHAI-10253` },
-      { key: 'RHAI-3', priority: 'Critical', workflows: ['Deploy a model'], assignee: 'Unassigned',
+      { key: 'RHAI-3', priority: 'Critical', workflows: ['Deploy a model'], assignee: 'Unassigned', statusName: null,
         createdAt: null, url: `${jiraHost}/browse/RHAI-3` }
     ] })
     expect(jiraRequest.mock.calls[0][1].body.jql).toBe('key IN (RHAI-10253, RHAI-3, RHAI-4, RHAI-5)')

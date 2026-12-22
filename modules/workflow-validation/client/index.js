@@ -1,6 +1,7 @@
 import { defineAsyncComponent, defineComponent, h, markRaw, provide } from 'vue'
 import WorkflowLoadProgress from './components/WorkflowLoadProgress.vue'
 import { createWorkflowLoadProgress, WORKFLOW_LOAD_PROGRESS } from './composables/useWorkflowLoadProgress'
+import { createJiraIssueDetailsLoader, JIRA_ISSUE_DETAILS } from './composables/useJiraIssueDetails'
 
 function trackedView(label, load) {
   const view = defineAsyncComponent(load)
@@ -9,6 +10,7 @@ function trackedView(label, load) {
     setup(_, { attrs }) {
       const progress = createWorkflowLoadProgress()
       provide(WORKFLOW_LOAD_PROGRESS, progress)
+      provide(JIRA_ISSUE_DETAILS, createJiraIssueDetailsLoader())
       return label
         ? () => [h(WorkflowLoadProgress, { progress, label }), h(view, attrs)]
         : () => h(view, attrs)

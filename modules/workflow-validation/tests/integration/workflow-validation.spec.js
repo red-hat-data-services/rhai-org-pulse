@@ -2549,7 +2549,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
   test('updates open priority bugs with the release and recovers independently of the activity list', async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1440, height: 960 })
     await page.emulateMedia({ colorScheme: 'dark' })
-    const issue = { key: 'EXAMPLE-101', priority: 'Blocker', workflows: ['Deploy a model'], assignee: 'Release QA',
+    const issue = { key: 'EXAMPLE-101', priority: 'Blocker', workflows: ['Deploy a model'], assignee: 'Release QA', statusName: 'In Review',
       createdAt: '2026-11-23T10:00:00Z', url: 'https://jira.example.test/browse/EXAMPLE-101' }
     let state = 'ready'
     let isInternal = false
@@ -2575,6 +2575,8 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(panel.getByText('1 Blocker · 0 Critical')).toBeVisible()
     await expect(panel.getByRole('link', { name: /EXAMPLE-101/ })).toHaveCount(1)
     await expect(panel.getByText('Deploy a model')).toBeVisible()
+    await expect(panel.getByText('Jira status: In Review', { exact: true })).toBeVisible()
+    await expect(panel.getByText('Release QA', { exact: true })).toBeVisible()
     await expect(page.getByText('The model deployment did not complete.')).toBeVisible()
     const screenshot = testInfo.outputPath('jira-open-priority.png')
     await page.screenshot({ path: screenshot, animations: 'disabled' })
@@ -2894,6 +2896,36 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await findingPages.getByRole('button', { name: 'Next page' }).click()
     await expect(findingPages).toContainText('Showing 21–21 of 21 findings')
     await expect(taskPages).toContainText('Showing 21–21 of 21 tasks')
+  })
+
+  test('shows live Jira status, unassigned issues, and unavailable metadata independently', async ({ page }) => {
+    const keys = ['DEMO-1', 'DEMO-2', 'DEMO-3', 'DEMO-4']
+    const lookups = []
+    const bugs = keys.map(key => ({ id: key, category: 'PRODUCT_BUG', bug_key: key,
+      jira_url: `https://jira.example.test/browse/${key}`, status: 'Old recorded status' }))
+    await page.route('**/api/modules/workflow-validation/runs/jira-metadata', route => route.fulfill({ json: {
+      run: { execution_id: 'jira-metadata', workflow: 'Jira workflow', verdict: 'FAIL' }, tasks: [], bugs
+    } }))
+    await page.route('**/api/modules/workflow-validation/bugs/details?**', route => {
+      lookups.push(new URL(route.request().url()).searchParams.get('keys').split(',').sort())
+      return route.fulfill({ json: { issues: {
+        'DEMO-1': { status: 'In Review', assignee: 'Test Owner' },
+        'DEMO-2': { status: 'New', assignee: null },
+        'DEMO-3': { status: 'Closed' }
+      } } })
+    })
+    await page.goto('/#/workflow-validation/run-detail?runKey=jira-metadata')
+    const issue = key => page.getByRole('link', { name: key, exact: true }).locator('../..')
+    for (const [key, status, assignee] of [
+      ['DEMO-1', 'In Review', 'Test Owner'],
+      ['DEMO-2', 'New', 'Unassigned'],
+      ['DEMO-3', 'Closed', 'Unavailable'],
+      ['DEMO-4', 'Unavailable', 'Unavailable']
+    ]) {
+      await expect(issue(key).getByText(`Jira status: ${status}`, { exact: true })).toBeVisible()
+      await expect(issue(key).getByText(`Assignee: ${assignee}`, { exact: true })).toBeVisible()
+    }
+    expect(lookups).toEqual([keys])
   })
 
   test('is visible in navigation and all primary views render', async ({ page }) => {
