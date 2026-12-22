@@ -332,7 +332,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     expect(new URL(popup.url()).searchParams.get('jql')).toBe(
       'key IN (RHOAIENG-90010, RHOAIENG-90100, RHOAIENG-90101, RHOAIENG-90102)' +
       ' AND (labels IS EMPTY OR labels NOT IN ("rca-scope-internal"))' +
-      ' AND (component IS EMPTY OR component NOT IN ("AI Testing + Workflow Validation"))')
+      ' AND (component IS EMPTY OR component NOT IN ("AI Testing + Workflow Validation")) ORDER BY created DESC')
     await popup.close()
     await page.getByRole('button', { name: 'Clear filters', exact: true }).click()
     await expect(page.getByRole('table').locator('tbody tr')).toHaveCount(9)
@@ -656,6 +656,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await selectRecentSuites(page, ['Aramco'])
     await expect(table.locator('tbody tr')).toHaveCount(2)
     await page.getByRole('searchbox', { name: 'Run ID', exact: true }).fill('sample-aramco-002')
+    await page.getByRole('searchbox', { name: 'Run ID', exact: true }).press('Enter')
     await expect(table.locator('tbody tr')).toHaveCount(1)
     await expect(table.locator('tbody tr')).toHaveAttribute('aria-label', 'Open run sample-aramco-002')
     await expect(page.getByTestId('summary-suiteRuns').locator('dd').first()).toHaveText('1')
@@ -740,7 +741,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
   })
 
   test('opens a run-scoped Jira search separately and shows verified empty and unavailable states', async ({ page, context }) => {
-    const jql = 'key IN (RHOAIENG-1, RHOAIENG-2) AND (labels IS EMPTY OR labels NOT IN ("rca-scope-internal"))'
+    const jql = 'key IN (RHOAIENG-1, RHOAIENG-2) AND (labels IS EMPTY OR labels NOT IN ("rca-scope-internal")) ORDER BY created DESC'
     const jiraUrl = 'https://redhat.atlassian.net/issues/?jql=' + encodeURIComponent(jql)
     await context.route('https://redhat.atlassian.net/**', route => route.fulfill({ contentType: 'text/html', body: '<p>Jira search fixture</p>' }))
     await page.route('**/api/modules/workflow-validation/test-suites?**', route => route.fulfill({ json: recentPage([
@@ -1223,7 +1224,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(page.getByRole('table').locator('tbody tr')).toHaveCount(20)
   })
 
-  test('automatically searches Run ID and recorded dates without an apply button', async ({ page }) => {
+  test('searches Run ID on Enter and applies recorded dates immediately', async ({ page }) => {
     await mockRecentPages(page)
     await page.goto('/#/workflow-validation/recent-runs?recentSuite=')
     const pages = page.getByRole('navigation', { name: 'Recent run pages' })
@@ -1231,6 +1232,8 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await pages.getByRole('button', { name: 'Next page' }).click()
     await expect(pages).toContainText('Showing 21–40')
     await page.getByRole('searchbox', { name: 'Run ID' }).fill('run-00')
+    await expect(pages).toContainText('Showing 21–40')
+    await page.getByRole('searchbox', { name: 'Run ID' }).press('Enter')
     await expect(pages).toContainText('Showing 1–1 of 1 runs')
     await expect(page.getByRole('table')).toContainText('run-00')
     await page.getByRole('button', { name: 'Clear filters' }).click()
@@ -1791,13 +1794,66 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(pages).toContainText('Showing 21–40 of 47 runs')
   })
 
-  test('opens an exact invocation ID containing punctuation', async ({ page }) => {
-    const invocationId = 'release_gate/2026-11-05:run-1'
-    await mockRecentData(page, [{ suite: 'release_gate', invocationId, rhoaiVersion: '3.6.0',
-      timestamp: '2026-11-06T10:00:00Z', buildDate: '2026-11-05T05:14:40Z', buildDateStatus: 'verified' }])
+  test('shows the full Run ID on desktop and mobile and opens the exact run', async ({ page }) => {
+    const invocationId = `release_gate/2026-11-05:run-${'1234567890'.repeat(8)}-single-version`
+    const gitlabRunId = '20867501-71223070-single-version'
+    const run = { suite: 'release_gate', rhoaiVersion: '3.6.0', timestamp: '2026-11-06T10:00:00Z' }
+    await mockRecentData(page, [{ ...run, invocationId }, { ...run, invocationId: gitlabRunId }])
     await page.goto('/#/workflow-validation/recent-runs')
     const row = page.getByRole('row', { name: `Open run ${invocationId}` })
     await expect(row.getByRole('cell').nth(3).locator('time')).toHaveText('6 Nov 2026, 10:00:00')
+    const suiteCell = row.getByRole('cell').first()
+    const id = suiteCell.getByText(invocationId, { exact: true })
+    await expect(id).toHaveText(invocationId)
+    await expect(id).toHaveCSS('word-break', 'normal')
+    await expect(suiteCell.getByText('ID:', { exact: true })).toBeVisible()
+    const gitlabId = page.getByRole('row', { name: `Open run ${gitlabRunId}`, exact: true })
+      .getByText(gitlabRunId, { exact: true })
+
+    for (const width of [1440, 320]) {
+      await page.setViewportSize({ width, height: 900 })
+      await gitlabId.scrollIntoViewIfNeeded()
+      await expect.poll(() => gitlabId.evaluate(element => {
+        const labelAndId = element.parentElement
+        const label = labelAndId.firstElementChild.getBoundingClientRect()
+        const range = document.createRange()
+        range.selectNodeContents(element)
+        const lines = range.getClientRects()
+        const first = lines[0]
+        const contentRight = labelAndId.getBoundingClientRect().right
+        const regionRight = element.closest('[aria-label="Recent runs table"]').getBoundingClientRect().right
+        return {
+          lines: lines.length,
+          besideLabel: Boolean(first && first.left >= label.right && first.top < label.bottom && first.bottom > label.top),
+          fits: Boolean(first && first.right <= Math.min(contentRight, regionRight))
+        }
+      }), { message: `Keep the standard Run ID visible on one line at ${width}px` })
+        .toEqual({ lines: 1, besideLabel: true, fits: true })
+      await id.scrollIntoViewIfNeeded()
+      await expect.poll(() => id.evaluate(element => {
+        const cell = element.closest('td').getBoundingClientRect()
+        const region = element.closest('[aria-label="Recent runs table"]').getBoundingClientRect()
+        const range = document.createRange()
+        range.selectNodeContents(element)
+        const lines = Array.from(range.getClientRects())
+        return lines.length > 1 && lines.every(line =>
+          line.left >= Math.max(cell.left, region.left) && line.right <= Math.min(cell.right, region.right))
+      })).toBe(true)
+    }
+
+    await expect(id).toHaveCSS('user-select', 'text')
+    const selectedId = await id.evaluate(element => {
+      const range = document.createRange()
+      range.selectNodeContents(element)
+      const selection = window.getSelection()
+      selection.removeAllRanges()
+      selection.addRange(range)
+      const selectedText = selection.toString()
+      selection.removeAllRanges()
+      return selectedText
+    })
+    expect(selectedId).toBe(invocationId)
+    await page.setViewportSize({ width: 1440, height: 900 })
     await row.click()
     await expect.poll(() => new URL(page.url().split('#')[1], 'http://localhost').searchParams.get('invocationId')).toBe(invocationId)
   })
@@ -2166,10 +2222,10 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(first.locator('../..').getByText('Version 3.7.0-ea.1', { exact: true })).toBeVisible()
     const priority = page.waitForRequest(request => request.url().includes('/bugs/open-priority?')
       && new URL(request.url()).searchParams.get('version') === '3.6.0')
-    await page.goto('/#/workflow-validation/activity?jiraScope=all&version=3.6.0&distinct=false')
+    await page.goto('/#/workflow-validation/activity?jiraScope=all&version=3.6&distinct=false')
     await priority
     await expect(page.getByRole('combobox', { name: 'RHOAI Version' })).toHaveValue('3.6.0')
-    await expect(page.getByRole('checkbox', { name: 'Show distinct issues only' })).not.toBeChecked()
+    await expect(page.getByRole('checkbox', { name: 'Show unique issues only' })).not.toBeChecked()
     await expect(page.getByRole('link', { name: 'TEST-36', exact: true })).toBeVisible()
     await expect(first).toHaveCount(0)
   })
@@ -2258,8 +2314,8 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     }).toBe(true)
 
     await page.getByLabel('View By').selectOption('release')
-    await expect(page.getByLabel('RHOAI Version')).toHaveValue('3.6')
-    await expect.poll(() => bugRequests.at(-1)).toContain('version=3.6')
+    await expect(page.getByLabel('RHOAI Version')).toHaveValue('3.6.0')
+    await expect.poll(() => bugRequests.at(-1)).toContain('version=3.6.0')
 
     await page.getByLabel('View By').selectOption('date')
     await expect(page.getByLabel('Date Range')).toHaveValue('90')
@@ -2276,25 +2332,227 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     }).toBe(true)
   })
 
+  test('sorts Jira versions and shows interactive FBC and issue breakdowns', async ({ page }) => {
+    const digest = 'sha256:' + 'a'.repeat(58) + 'fed321'
+    const tag = 'quay.io/example/catalog:example'
+    const reference = tag + '@' + digest
+    const jiraUrl = 'https://jira.example.test/issues/?jql=' + encodeURIComponent('key IN (RHAI-101) ORDER BY created DESC')
+    const groupUrl = (number, scoped) => 'https://jira.example.test/issues/?jql='
+      + encodeURIComponent(`key IN (RHAI-${number + (scoped ? 200 : 100)}) ORDER BY created DESC`)
+    const occurrenceGroups = ['total', 'opened', 'existing', 'outcomeUnknown']
+    const issueGroups = ['total', 'open', 'closed', 'internal', 'statusUnknown', 'openBugs',
+      'unassigned', 'assigned', 'assignmentUnknown']
+    const fullJql = `key IN (${Array.from({ length: 550 }, (_, i) => `EXAMPLE-${1000000 + i}`).join(', ')}) ORDER BY created DESC`
+    const bucket = label => label === 'Component 5'
+      ? { label, count: 550, url: { url: 'https://jira.example.test/issues/', jql: fullJql } }
+      : { label, count: 1, url: jiraUrl }
+    await page.route('**/api/modules/workflow-validation/filters', route => route.fulfill({ json: {
+      versions: ['3.4', '3.6.0-ea.1', '3.6', '3.6.0', '3.6.0-ea.2', '3.7.0-ea.1'].map(value => ({ value })),
+      workflows: [], testSuites: []
+    } }))
+    await page.route('**/api/modules/workflow-validation/bugs/fbc-fragments', route =>
+      route.fulfill({ json: { references: [reference, tag] } }))
+    await page.route('**/api/modules/workflow-validation/bugs?**', route => route.fulfill({ json: {
+      bugs: [{ id: 'finding', bug_key: 'RHAI-101', category: 'PRODUCT_BUG', action: 'EXISTING',
+        fbcFragment: { digest, reference, status: 'verified' } }],
+      total: 1, kpis: { total: 373, opened: 238, existing: 135, distinctJira: 256 }, byAction: [{ action: 'EXISTING', count: 135 }]
+    } }))
+    await page.route('**/api/modules/workflow-validation/bugs/open-priority?**', route => {
+      const scoped = new URL(route.request().url()).searchParams.get('fbc') === reference
+      const links = (groups, offset) => Object.fromEntries(groups.map((group, i) => [group, groupUrl(offset + i, scoped)]))
+      return route.fulfill({ json: {
+        total: 0, blocker: 0, critical: 0, issues: [], links: links(['total', 'blocker', 'critical'], 21),
+        breakdown: {
+          components: ['Storage', 'Platform', 'AI Core Dashboard', 'No component',
+            ...Array.from({ length: 6 }, (_, i) => `Component ${i + 1}`)].map(bucket),
+          priorities: [bucket('Major')],
+          statuses: [bucket('In Progress')], unassigned: 116, incomplete: false,
+          tickets: { total: 256, open: 171, closed: 82, internal: 3, statusUnknown: 0,
+            openBugs: { total: 135, unassigned: 116, assigned: 19, assignmentUnknown: 0 } },
+          occurrenceLinks: links(occurrenceGroups, 1),
+          ticketLinks: links(issueGroups, 11)
+        }
+      } })
+    })
+    await page.goto('/#/workflow-validation/activity')
+    const versions = page.getByRole('combobox', { name: 'RHOAI Version' })
+    await expect(versions.locator('option')).toHaveText(['All versions', '3.7.0-ea.1', '3.6.0', '3.6.0-ea.2', '3.6.0-ea.1', '3.4'])
+    const occurrenceCard = page.getByRole('region', { name: 'Issue Occurrences' })
+    const newIssuesLink = occurrenceCard.getByRole('link', { name: 'View newly filed issues in Jira (238)' })
+    await expect(newIssuesLink).toHaveAttribute('href', groupUrl(2, false))
+    const fragment = page.getByRole('combobox', { name: 'FBC fragment' })
+    await expect(fragment.locator('option')).toHaveText(['All fragments', 'fed321', tag])
+    const scoped = page.waitForRequest(request =>
+      new URL(request.url()).pathname.endsWith('/bugs') && new URL(request.url()).searchParams.get('fbc') === reference)
+    await fragment.selectOption({ label: 'fed321' })
+    await scoped
+    const storageLink = page.getByRole('link', { name: 'Storage', exact: true })
+    await expect(storageLink).toHaveAttribute('href', jiraUrl)
+    await expect(page.getByRole('link', { name: 'Platform', exact: true })).toHaveAttribute('href', jiraUrl)
+    const activityLink = page.getByRole('link', { name: 'View issues in this activity view in Jira (1)' })
+    const blockerLink = page.getByRole('link', { name: 'View open blocker bugs in Jira (0)' })
+    for (const colorScheme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme })
+      await expect(page.locator('html.dark')).toHaveCount(colorScheme === 'dark' ? 1 : 0)
+      const color = await page.evaluate(() => {
+        const reference = document.createElement('span')
+        reference.className = 'text-blue-700 dark:text-blue-400'
+        document.body.append(reference)
+        const value = getComputedStyle(reference).color
+        reference.remove()
+        return value
+      })
+      for (const link of [newIssuesLink, storageLink, activityLink, blockerLink]) {
+        await expect(link).toHaveCSS('color', color)
+      }
+      for (const metric of [newIssuesLink, blockerLink, occurrenceCard.getByText('New Jira issues', { exact: true }).locator('..')]) {
+        await expect(metric).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+      }
+    }
+    const chart = page.getByRole('region', { name: 'By Jira component' })
+    const swatch = label => chart.getByRole('listitem').filter({ has: page.getByRole('link', { name: label, exact: true }) })
+      .locator('span[aria-hidden="true"]')
+    await expect.poll(async () => {
+      const background = node => getComputedStyle(node).backgroundColor
+      return await swatch('AI Core Dashboard').evaluate(background) !== await swatch('No component').evaluate(background)
+    }).toBe(true)
+    await expect(chart.getByRole('link')).toHaveCount(8)
+    await chart.getByRole('button', { name: 'Show all 10 components' }).click()
+    await expect(chart.getByRole('link')).toHaveCount(9)
+    await expect(chart.getByRole('link', { name: 'Component 6', exact: true })).toHaveAttribute('href', jiraUrl)
+    const largeGroup = chart.getByRole('button', { name: 'Show Jira query for Component 5', exact: true })
+    await largeGroup.click()
+    const queryDialog = page.getByRole('dialog', { name: 'Jira query' })
+    await expect(queryDialog.getByRole('textbox')).toHaveValue(fullJql)
+    await expect(queryDialog.getByRole('link', { name: 'Open Jira advanced search' })).toHaveAttribute('href', 'https://jira.example.test/issues/')
+    await queryDialog.getByRole('button', { name: 'Close', exact: true }).click()
+    await expect(largeGroup).toBeFocused()
+    await chart.getByRole('button', { name: 'Show fewer components' }).click()
+    await expect(chart.getByRole('link')).toHaveCount(8)
+    await expect(occurrenceCard.getByText('373', { exact: true })).toBeVisible()
+    await expect(occurrenceCard.getByText('238', { exact: true })).toBeVisible()
+    await expect(occurrenceCard.getByText('135', { exact: true })).toBeVisible()
+    const ticketCard = page.getByRole('region', { name: 'Unique Jira Issues' })
+    for (const value of ['256', '171', '82', '3', '135 open bugs', '116 unassigned', '19 assigned']) {
+      await expect(ticketCard.getByText(value, { exact: true })).toBeVisible()
+    }
+    const expectedSearches = [
+      [occurrenceCard, 'tickets from all occurrences', 373, 1],
+      [occurrenceCard, 'newly filed issues', 238, 2],
+      [occurrenceCard, 'matched existing issues', 135, 3],
+      [ticketCard, 'all unique issues', 256, 11],
+      [ticketCard, 'open issues', 171, 12],
+      [ticketCard, 'closed issues', 82, 13],
+      [ticketCard, 'internal issues', 3, 14],
+      [ticketCard, 'open bugs', 135, 16],
+      [ticketCard, 'unassigned bugs', 116, 17],
+      [ticketCard, 'assigned open bugs', 19, 18]
+    ]
+    for (const [card, label, count, group] of expectedSearches) {
+      const link = card.getByRole('link', { name: `View ${label} in Jira (${count})`, exact: true })
+      await expect(link).toHaveAttribute('href', groupUrl(group, true))
+      await expect(link).toHaveAttribute('target', '_blank')
+    }
+    await expect(blockerLink).toHaveAttribute('href', groupUrl(22, true))
+    const search = page.getByLabel('Search Jira keys, tests, components, or issue details…', { exact: true })
+    await page.clock.install()
+    const searchRequests = value => Promise.all(['bugs', 'bugs/open-priority'].map(endpoint => page.waitForRequest(request => {
+      const { pathname, searchParams } = new URL(request.url())
+      return pathname.endsWith('/workflow-validation/' + endpoint) && searchParams.get('q') === value
+    })))
+    const typed = searchRequests('aramco')
+    await search.pressSequentially('aramco')
+    await page.clock.runFor(400)
+    await expect(page).not.toHaveURL(/q=aramco/)
+    await search.press('Enter')
+    await typed
+    await expect(page).toHaveURL(/q=aramco/)
+    const deleted = searchRequests('aramc')
+    await search.press('Backspace')
+    await page.clock.runFor(400)
+    await expect(page).toHaveURL(/q=aramco/)
+    await search.press('Enter')
+    await deleted
+    const cleared = searchRequests(null)
+    await search.clear()
+    await search.press('Enter')
+    await cleared
+    await expect(search).toBeFocused()
+    await page.getByRole('button', { name: 'How Jira counts are calculated' }).click()
+    await expect(page.getByText(/4 occurrences, 1 new issue, 2 unique issues/)).toBeVisible()
+    await page.getByRole('button', { name: 'fed321' }).click()
+    await expect(page.getByRole('dialog', { name: 'FBC fragment' })).toContainText(reference)
+  })
+
+  test('displays internal Jira bugs only when requested in More filters', async ({ page }) => {
+    const categories = new Map([['RHAI-81', 'Storage'], ['RHAI-82', 'AI Testing + Workflow Validation']])
+    const isInternalEnabled = route => new URL(route.request().url()).searchParams.get('includeInternal') === 'true'
+    const requests = { issues: [], priority: [] }
+    await page.route('**/api/modules/workflow-validation/bugs?**', route => {
+      const includeInternal = isInternalEnabled(route)
+      requests.issues.push(new URL(route.request().url()).searchParams.get('includeInternal'))
+      const keys = includeInternal ? [...categories.keys()] : ['RHAI-81']
+      return route.fulfill({ json: { total: keys.length, kpis: { total: keys.length, opened: 0, distinctJira: keys.length },
+        bugs: keys.map(key => ({ id: key, bug_key: key, category: 'PRODUCT_BUG' })) } })
+    })
+    await page.route('**/api/modules/workflow-validation/bugs/open-priority?**', route => {
+      const includeInternal = isInternalEnabled(route)
+      requests.priority.push(new URL(route.request().url()).searchParams.get('includeInternal'))
+      const names = includeInternal ? [...categories.values()] : ['Storage']
+      const tickets = { total: names.length, open: names.length, closed: 0, internal: Number(includeInternal),
+        openBugs: { total: names.length, unassigned: names.length, assigned: 0 } }
+      return route.fulfill({ json: { total: 0, blocker: 0, critical: 0, issues: [],
+        breakdown: { incomplete: false, tickets, components: names.map(label => ({ label, count: 1 })) } } })
+    })
+    await page.goto('/#/workflow-validation/activity')
+    const filters = page.getByRole('group', { name: 'Jira filters' })
+    const menu = filters.getByText('More filters', { exact: true })
+    const internal = filters.getByRole('checkbox', { name: 'Display internal bugs' })
+    const internalBug = page.getByText('RHAI-82', { exact: true })
+    const internalComponent = page.getByRole('region', { name: 'By Jira component' })
+      .getByText('AI Testing + Workflow Validation', { exact: true })
+    await expect(page.getByText('RHAI-81', { exact: true })).toBeVisible()
+    await expect(internalBug).toHaveCount(0)
+    await menu.click()
+    await expect(internal).not.toBeChecked()
+    expect([requests.issues.at(-1), requests.priority.at(-1)]).toEqual(['false', 'false'])
+
+    await internal.check()
+    await expect(internalBug).toBeVisible()
+    await expect(internalComponent).toBeVisible()
+    await expect(page).toHaveURL(/includeInternal=true/)
+    expect([requests.issues.at(-1), requests.priority.at(-1)]).toEqual(['true', 'true'])
+    await page.reload()
+    await menu.click()
+    await expect(internal).toBeChecked()
+    await internal.uncheck()
+    await expect.poll(() => [requests.issues.at(-1), requests.priority.at(-1)]).toEqual(['false', 'false'])
+    await expect(internalBug).toHaveCount(0)
+    await expect(internalComponent).toHaveCount(0)
+    await expect(page).toHaveURL(/[?&]includeInternal=(?:&|$)/)
+  })
+
   test('updates open priority bugs with the release and recovers independently of the activity list', async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1440, height: 960 })
     await page.emulateMedia({ colorScheme: 'dark' })
     const issue = { key: 'EXAMPLE-101', priority: 'Blocker', workflows: ['Deploy a model'], assignee: 'Release QA',
       createdAt: '2026-11-23T10:00:00Z', url: 'https://jira.example.test/browse/EXAMPLE-101' }
     let state = 'ready'
+    let isInternal = false
     await page.route('**/api/modules/workflow-validation/bugs?**', route => {
-      const scoped = new URL(route.request().url()).searchParams.get('version') === '3.6'
-      const total = scoped ? 1 : 0
+      const scoped = new URL(route.request().url()).searchParams.get('version') === '3.6.0'
+      const total = scoped && !isInternal ? 1 : 0
       return route.fulfill({ json: { total, size: 50, nextCursor: null, kpis: { total, opened: total, distinctJira: total },
-        byAction: [], byCategory: [], bugs: scoped ? [{ id: 'example-101', bug_key: issue.key, jira_url: issue.url,
+        byAction: [], byCategory: [], bugs: total ? [{ id: 'example-101', bug_key: issue.key, jira_url: issue.url,
           workflow: 'Deploy a model', category: 'PRODUCT_BUG', action: 'FILED', opened: true,
           error_summary: 'The model deployment did not complete.' }] : [] } })
     })
     await page.route('**/api/modules/workflow-validation/bugs/open-priority?**', route => {
       const params = new URL(route.request().url()).searchParams
       if (state === 'failed') return route.fulfill({ status: 502, json: { error: 'OpenSearch unavailable' } })
-      const scoped = params.get('version') === '3.6'
-      const issues = scoped ? [issue] : []
+      if (state === 'internal' && params.get('refresh') === 'true') isInternal = true
+      const scoped = params.get('version') === '3.6.0'
+      const issues = scoped && !isInternal ? [issue] : []
       return route.fulfill({ json: { total: issues.length, blocker: issues.length, critical: 0,
         incomplete: state === 'partial', issues } })
     })
@@ -2313,8 +2571,13 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(panel.getByRole('link', { name: /EXAMPLE-101/ })).toHaveCount(0)
 
     state = 'partial'
-    await page.getByLabel('RHOAI Version').selectOption('3.6')
+    await page.getByLabel('RHOAI Version').selectOption('3.6.0')
     await expect(panel.getByText('1 verified')).toBeVisible()
+    state = 'internal'
+    await panel.getByRole('button', { name: /Refresh high-priority Jira bugs/ }).click()
+    await expect(panel.getByText('No open Blocker or Critical bugs match these filters.')).toBeVisible()
+    await expect(page.getByText('The model deployment did not complete.')).toHaveCount(0)
+    await expect(page.getByText('No Jira issues match the current filters')).toBeVisible()
     state = 'failed'
     await panel.getByRole('button', { name: /Refresh high-priority Jira bugs/ }).click()
     await expect(panel.getByText('Count unavailable. Use Refresh to retry.')).toBeVisible()
@@ -2482,8 +2745,8 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(page.getByText('RHAI-123')).toBeVisible()
     await expect(page.getByText('Run link unavailable', { exact: true })).toHaveCount(1)
     await expect(page.getByRole('button', { name: 'View test execution →' })).toBeVisible()
-    await expect(page.getByText('Category: FEATURE REQUEST')).toBeVisible()
-    await expect(page.getByText('Category: FUTURE CATEGORY')).toBeVisible()
+    await expect(page.getByText('Finding category: FEATURE REQUEST')).toBeVisible()
+    await expect(page.getByText('Finding category: FUTURE CATEGORY')).toBeVisible()
     await expect(page.getByText('New Jira issue opened')).toBeVisible()
     await expect(page.getByText('Existing Jira issue encountered')).toBeVisible()
   })
@@ -2504,7 +2767,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
       } })
     })
     await page.goto('/#/workflow-validation/activity')
-    const toggle = page.getByRole('checkbox', { name: 'Show distinct issues only' })
+    const toggle = page.getByRole('checkbox', { name: 'Show unique issues only' })
     await expect(toggle).toBeChecked()
     await expect(page.getByRole('heading', { name: 'Jira Issues', exact: true })).toBeVisible()
     await expect(page.getByText('2 occurrences')).toBeVisible()
@@ -2520,6 +2783,49 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await page.reload()
     await expect(toggle).not.toBeChecked()
     await expect(page.getByText('Occurrence older')).toBeVisible()
+  })
+
+  test('applies Test Results search only on Enter even when another filter changes', async ({ page }) => {
+    const requests = []
+    await page.route('**/api/modules/workflow-validation/runs?**', route => {
+      requests.push(new URL(route.request().url()).searchParams)
+      return route.fulfill({ json: { runs: [], total: 0, nextCursor: null } })
+    })
+    await page.goto('/#/workflow-validation/runs')
+    const search = page.getByRole('textbox', { name: 'Search test names…' })
+    await expect.poll(() => requests.length).toBe(1)
+    await search.fill('guardrails')
+    await page.getByRole('combobox', { name: 'Verdict', exact: true }).selectOption('PASS')
+    await expect.poll(() => requests.at(-1).get('verdict')).toBe('PASS')
+    expect(requests.every(request => !request.has('q'))).toBe(true)
+    await expect(search).toHaveValue('guardrails')
+    await search.press('Enter')
+    await expect.poll(() => requests.at(-1).get('q')).toBe('guardrails')
+  })
+
+  test('shows Jira creation dates across issue pages', async ({ page }) => {
+    const order = []
+    await page.route('**/api/modules/workflow-validation/bugs?**', route => {
+      const params = new URL(route.request().url()).searchParams
+      order.push(params.get('sortBy'))
+      const secondPage = params.has('cursor')
+      const bug = (key, jiraCreatedAt) => ({ id: key, bug_key: key, category: 'PRODUCT_BUG', jiraCreatedAt })
+      return route.fulfill({ json: {
+        total: 3, kpis: { total: 3, opened: 0, distinctJira: 3 },
+        nextCursor: secondPage ? null : 'older-dates',
+        bugs: secondPage ? [bug('RHAI-2', '2026-12-02T14:00:00.000Z'), bug('RHAI-3', null)]
+          : [bug('RHAI-1', '2026-12-19T17:00:00.000Z')]
+      } })
+    })
+    await page.goto('/#/workflow-validation/activity')
+    await expect(page.getByRole('columnheader', { name: 'Jira Created' })).toHaveAttribute('aria-sort', 'descending')
+    await expect(page.getByRole('row', { name: /RHAI-1/ }).locator('time')).toHaveText('19 Dec 2026')
+    await page.getByRole('button', { name: 'Next', exact: true }).click()
+    await expect(page.getByRole('row', { name: /RHAI-2/ }).locator('time')).toHaveText('2 Dec 2026')
+    await expect(page.getByRole('row', { name: /RHAI-3/ }).getByLabel('Jira creation date unavailable')).toBeVisible()
+    await page.getByRole('button', { name: 'Prev', exact: true }).click()
+    await expect(page.getByRole('row', { name: /RHAI-1/ })).toBeVisible()
+    expect(order).toEqual(['jiraCreated', 'jiraCreated', 'jiraCreated'])
   })
 
   test('is visible in navigation and all primary views render', async ({ page }) => {
@@ -2545,7 +2851,11 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     ]) {
       await page.goto(`/#/workflow-validation/${view}`)
       await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible()
+      await expect(page.getByRole('main').getByRole('link', { name: 'Workflow Catalog', exact: true })).toHaveCount(0)
     }
+
+    await page.locator('aside nav').getByRole('button', { name: 'Workflow Catalog', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'Workflow Catalog', exact: true })).toBeVisible()
 
     await page.goto('/#/workflow-validation/workflows')
     await expect(page.getByRole('heading', { name: 'Pass Rate and Test Volume' })).toBeVisible()
@@ -2604,7 +2914,8 @@ test('catalog loads results below the filters and preserves the branch and verdi
   const example = {
     workflow_id: 'sample', title: 'Sample workflow', summary: 'Deploy a model and check its endpoint.',
     description: 'Validate the response from a sample model.', has_committed_plan: true,
-    tasks_total: 2, plans_total: 1, primary_area: 'Model serving', suites: ['aramco'],
+    tasks_total: 2, plans_total: 1, primary_area: 'Model serving', suites: ['release_gate'], release_gate: true,
+    requirements: ['GPU nodes'],
     tasks: [
       { plan: 'Inference', ordinal: '01', title: 'Deploy the model', summary: 'Select the sample model.', role: 'Developer' },
       { plan: 'Inference', ordinal: '02', title: 'Check the endpoint', summary: 'Send a sample request.' }
@@ -2670,6 +2981,7 @@ test('catalog loads results below the filters and preserves the branch and verdi
 
     mainResults.resolve()
     await expect(row.getByText('FAIL', { exact: true })).toBeVisible()
+    await expect(row.getByText('GPU nodes', { exact: true })).toBeVisible()
     await expect(catalog).toHaveAttribute('aria-busy', 'false')
     await expect(progress).toHaveCount(0)
     await expect(versionPicker).toBeEnabled()
@@ -2727,6 +3039,11 @@ test('catalog loads results below the filters and preserves the branch and verdi
     await expect(page.getByRole('heading', { name: 'Sample workflow' })).toBeVisible()
     await expect(workflowProgress).toHaveCount(0)
     await expect(page.getByText('01 · Deploy the model', { exact: true })).toBeVisible()
+    await expect(page.getByText('Requirements', { exact: true })).toHaveCount(0)
+    await expect(page.getByText('GPU nodes', { exact: true })).toHaveCount(0)
+    const info = page.locator('dl').filter({ has: page.getByText('Suites', { exact: true }) })
+    await expect(info.getByText('Release Gate', { exact: true })).toBeVisible()
+    await expect(info.getByText('Release gate', { exact: true })).toHaveCount(0)
     await page.getByRole('button', { name: 'Findings' }).click()
     const findingsProgress = page.getByRole('progressbar', { name: 'Loading findings…' })
     await expect(findingsProgress).toBeVisible()
@@ -2749,6 +3066,7 @@ test('catalog loads results below the filters and preserves the branch and verdi
 })
 
 test('catalog search keeps focus while branch options and results load @workflow-validation', async ({ page }) => {
+  await page.clock.install()
   const branches = Promise.withResolvers()
   const partialResults = Promise.withResolvers()
   const fullResults = Promise.withResolvers()
@@ -2777,6 +3095,9 @@ test('catalog search keeps focus while branch options and results load @workflow
     await page.goto('/#/workflow-validation/catalog')
     await expect(progress).toBeVisible()
     await search.pressSequentially('ara')
+    await page.clock.runFor(400)
+    await expect(page).not.toHaveURL(/search=ara/)
+    await search.press('Enter')
     await expect(page).toHaveURL(/[?&]search=ara(?:&|$)/)
     await expect(search).toBeFocused()
 
@@ -2790,6 +3111,9 @@ test('catalog search keeps focus while branch options and results load @workflow
     await expect(search).toBeFocused()
     await search.pressSequentially('mco')
     await expect(search).toHaveValue('aramco')
+    await page.clock.runFor(400)
+    await expect(page).toHaveURL(/[?&]search=ara(?:&|$)/)
+    await search.press('Enter')
     await expect(page).toHaveURL(/[?&]search=aramco(?:&|$)/)
     await expect(search).toBeFocused()
 
@@ -2857,7 +3181,7 @@ test('catalog defaults to external suites and finds a failure older than the lat
   const moreFilters = page.getByText('More filters', { exact: true })
   const internal = page.getByLabel('Display internal suites', { exact: true })
   const suites = page.getByRole('combobox', { name: 'Test suite', exact: true })
-  const areas = page.getByRole('combobox', { name: 'Product area', exact: true })
+  const areas = page.getByRole('combobox', { name: 'Component', exact: true })
   const search = page.getByRole('searchbox', { name: 'Search workflows' })
   const storage = page.getByRole('row').filter({ hasText: 'Connect storage' })
   await expect(internal).toBeHidden()
@@ -2869,7 +3193,7 @@ test('catalog defaults to external suites and finds a failure older than the lat
   await expect(page.getByRole('link', { name: 'Internal regression' })).toHaveCount(0)
 
   await suites.selectOption('aramco')
-  await expect(areas.locator('option')).toHaveText(['All product areas', 'Model serving', 'Platform', 'Storage'])
+  await expect(areas.locator('option')).toHaveText(['All components', 'Model serving', 'Platform', 'Storage'])
   await areas.selectOption('Model serving')
   const workflowColumn = page.getByRole('columnheader', { name: 'Workflow', exact: true })
   const firstWorkflow = page.getByRole('table').locator('tbody tr').first()
@@ -2885,6 +3209,7 @@ test('catalog defaults to external suites and finds a failure older than the lat
   await expect(storage).toContainText('Test suites: Aramco, Release Gate')
   await expect(page.getByRole('link', { name: 'Release workflow' })).toHaveCount(0)
   await search.fill('guardrails')
+  await search.press('Enter')
   await expect(page.getByRole('row').filter({ hasText: 'MaaS guardrails' })).toContainText('No recorded run')
   await expect(storage).toHaveCount(0)
   await page.getByRole('link', { name: 'MaaS guardrails' }).click()
@@ -2903,6 +3228,7 @@ test('catalog defaults to external suites and finds a failure older than the lat
   await expect(search).toHaveValue('guardrails')
 
   await search.fill('')
+  await search.press('Enter')
   await page.getByRole('button', { name: /1 Failed or errored in run history/ }).click()
   await expect(storage.getByText('PASS', { exact: true })).toBeVisible()
   await expect(page.getByRole('link', { name: 'MaaS guardrails' })).toHaveCount(0)

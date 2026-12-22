@@ -243,15 +243,31 @@ Important rules:
 - No-issue table cells show an em dash. Keyboard focus and hover explain that
   no Jira-linked issue was recorded.
 - Jira opens in All Issues with All versions selected. The RHOAI Version
-  filter matches versions on linked workflow executions for both the issue
+  options are sorted newest first. The filter matches versions on linked workflow executions for both the issue
   list and the open priority bugs panel. View By also supports test suites,
   individual runs, releases, and date ranges. The issue cards display the
   linked execution version when available.
+- Jira charts count unique issues in the selected scope. Issues with more than
+  one Jira component count in each component. Each slice and legend link opens
+  its issue keys in Jira. Large groups show the full query to copy into Jira’s
+  advanced search. Unassigned bugs counts currently open bugs across all
+  priorities. Missing Jira metadata is reported separately.
+- The FBC fragment filter matches the full reference on linked runs. Rows display
+  the final six digest characters, **View tag**, or the recorded fallback.
+  Unique mode uses the latest occurrence that matches the selected fragment.
 - The Jira issue list shows one row per Jira key by default, using the latest
   matching occurrence as its representative and showing the number of matching
-  occurrences. The checkbox switches to every occurrence; its state is shareable
-  in the URL. Distinct pages are ordered by Jira key and use OpenSearch composite
-  aggregation cursors. KPI cards continue to summarize all matching occurrences.
+  occurrences. Renamed keys count under the current Jira ticket. The checkbox
+  switches to every occurrence and its state is shareable in the URL. Both views
+  sort by Jira creation date, newest first, with unavailable dates last. Use the
+  information button above the counts for an example covering new, unique, and
+  existing issue occurrences.
+- **Issue Occurrences** groups findings into new filings, matches to existing
+  issues, and findings with no recorded outcome. **Unique Jira Issues** groups
+  current Jira tickets by open, closed, Internal, and unknown status.
+  The assignment split covers the open Jira bugs within those tickets.
+  Select a count to open its Jira query for the current dashboard filters.
+  Jira lists each matching ticket once, including searches from occurrence counts.
 - Jira filings imported from Jira use `source: jira`. They contribute a filing
   occurrence and show **Run link unavailable** until their test execution is known.
   The open priority bugs panel uses findings with run evidence.
@@ -371,7 +387,7 @@ the description or **Description unavailable**.
 ### Workflow Catalog
 
 The Workflow Catalog starts with definitions from the selected specs branch.
-Use Test suite and Product area to narrow the list. Open **More filters** and
+Use Test suite and Component to narrow the list. Open **More filters** and
 select **Display internal suites** to include additional suites. Each column
 heading sorts its results. The **Failed or errored in run history** filter can
 surface an older failure when the latest result passed. Both the Catalog and

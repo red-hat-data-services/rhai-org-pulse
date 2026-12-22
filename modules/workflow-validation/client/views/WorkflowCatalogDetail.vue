@@ -43,11 +43,9 @@ const fields = computed(() => {
   const suites = (workflow.suites || []).filter(suite =>
     settings.value.externalOnly === 'false' || Object.hasOwn(externalSuiteValues, suite))
   return [
-    ['Product areas', [workflow.primary_area, ...(workflow.areas || [])].filter(Boolean).join(', ')],
+    ['Components', [workflow.primary_area, ...(workflow.areas || [])].filter(Boolean).join(', ')],
     ['Surfaces', workflow.surfaces?.join(', ')],
     ['Suites', suites.map(formatSuiteName).join(', ')],
-    ['Release gate', workflow.release_gate ? 'Included' : workflow.gate_excluded || '—'],
-    ['Requirements', workflow.requirements?.join(', ')],
     ['Target RHOAI version', workflow.target_rhoai_version],
     ['Tags', workflow.tags?.join(', ')],
     ['Folder', workflow.folder]

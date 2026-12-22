@@ -165,7 +165,7 @@ function runFilters(q = {}) {
   return boolQuery(filter, must);
 }
 
-function bugFilters(q = {}) {
+function bugFilters(q = {}, jiraAliases = []) {
   const filter = [];
   const must = [];
   if (q.version) filter.push({ term: { rhoai_version: q.version } });
@@ -189,6 +189,7 @@ function bugFilters(q = {}) {
       { match: { error_summary: q.q } },
       { match: { reasoning: q.q } },
       { wildcard: { bug_key: { value, case_insensitive: true } } },
+      ...(jiraAliases.length ? [{ terms: { bug_key: jiraAliases } }] : []),
       { wildcard: { workflow: { value, case_insensitive: true } } },
       { wildcard: { component: { value, case_insensitive: true } } },
       { wildcard: { rhoaieng_component: { value, case_insensitive: true } } }

@@ -21,16 +21,18 @@ function hit(fragment, overrides = {}) {
   return { _source: { telemetry_suite: suite, invocation_id: invocationId, fbc_fragment: fragment, ...overrides } }
 }
 
-async function recentRuns() {
+async function callRoute(path, query) {
   const routes = new Map()
   registerRoutes({ get(path, ...handlers) { routes.set(path, handlers.at(-1)) }, post() {} }, { requireAuth() {} })
   const res = Object.assign(new EventEmitter(), {
     statusCode: 200, status(code) { this.statusCode = code; return this }, json(body) { this.body = body; return this },
   })
-  await routes.get('/test-suites')({ query: { pageSize: '20', includeBugs: 'false' } }, res)
+  await routes.get(path)({ query }, res)
   expect(res.statusCode, JSON.stringify(res.body)).toBe(200)
-  return res.body.rows
+  return res.body
 }
+
+const recentRuns = async () => (await callRoute('/test-suites', { pageSize: '20', includeBugs: 'false' })).rows
 
 describe('FBC image metadata', () => {
   afterEach(() => vi.unstubAllGlobals())
@@ -84,6 +86,38 @@ describe('FBC image metadata', () => {
     expect(bySuite[suite].fbcFragment).toMatchObject({ status: 'unavailable', reason: 'timeout', reference: null, digest: null })
     expect(bySuite.aramco.fbcFragment).toBeNull()
     expect(bySuite.aramco.rhoaiVersion).toBe('3.6')
+  })
+
+  it('offers only the latest FBC reference for a run and rejects superseded references in Jira', async () => {
+    const old = { ...observed, reference: repo + ':old', observed_at: '2026-11-24T16:00:00Z' }
+    const executions = [hit(old), hit(observed)]
+    let jiraQuery
+    vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+      if (url.includes('/_field_caps?')) return response({ fields: {
+        invocation_id: exact, execution_id: exact, [FBC_RUN_KEY]: exact,
+      } })
+      const body = JSON.parse(options.body)
+      if (url.endsWith('/workflow-root-causes/_search')) {
+        jiraQuery = body.query
+        return response({ hits: { hits: [], total: { value: 0 } } })
+      }
+      if (body.query.term?.['fbc_fragment.reference']) return response({
+        hits: { hits: executions.filter(row => row._source.fbc_fragment.reference === body.query.term['fbc_fragment.reference']) }
+      })
+      const { fragments } = body.aggs
+      expect(fragments.aggs.latest.top_hits.sort[0]).toMatchObject({ 'fbc_fragment.observed_at': { order: 'desc' } })
+      if (fragments.composite) expect(fragments.composite.sources).toEqual([{ run: { terms: { field: FBC_RUN_KEY } } }])
+      return response({ aggregations: {
+        imageBuilds: { builds: { buckets: [] } },
+        fragments: { buckets: [{
+          key: fragments.composite ? { run: key } : key,
+          latest: { hits: { hits: [executions.at(-1)] } }
+        }] }
+      } })
+    }))
+    expect(await callRoute('/bugs/fbc-fragments', {})).toEqual({ references: [observed.reference] })
+    expect(await callRoute('/bugs', { fbc: old.reference })).toMatchObject({ total: 0, bugs: [] })
+    expect(jiraQuery).toEqual({ match_none: {} })
   })
 
   it.each([

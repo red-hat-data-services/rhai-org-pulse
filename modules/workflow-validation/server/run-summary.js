@@ -1,6 +1,6 @@
 /** Project OpenSearch counters without treating missing telemetry as zero. */
 const { RUNS_INDEX, TASKS_INDEX, readAll } = require('./opensearch');
-const { bugSearchUrl } = require('./bug-tickets');
+const { bugSearchUrl, boundedJiraSearch } = require('./bug-tickets');
 const TASK_FIELDS = { tasks: 'tasks_total', passed: 'tasks_passed', failed: 'tasks_failed', skipped: 'tasks_skipped' };
 const VERDICT_OUTCOMES = new Map([
   ['PASS', 'passed'], ['FAIL', 'failed'], ['SKIP', 'skipped'], ['SKIPPED', 'skipped'], ['ERROR', 'errors']
@@ -164,15 +164,9 @@ function summarizeWorkflowCoverage(rows) {
 function summarizeRuns(rows, jiraHost, bugsIncomplete) {
   const sum = key => rows.every(row => isCount(row[key])) ? rows.reduce((total, row) => total + row[key], 0) : null;
   const keys = [...new Set(rows.flatMap(row => row._bugKeys || []))].sort();
-  let bugUrl = bugSearchUrl(jiraHost, keys, { summary: true });
-  let bugJql;
-  // Keep the full query available when it cannot fit through a common 8 KiB gateway limit.
-  if (bugUrl?.length > 8000) {
-    const url = new URL(bugUrl);
-    bugJql = url.searchParams.get('jql');
-    url.search = '';
-    bugUrl = url.href;
-  }
+  const search = boundedJiraSearch(bugSearchUrl(jiraHost, keys, { summary: true }));
+  const bugUrl = typeof search === 'string' ? search : search?.url;
+  const bugJql = search?.jql;
   return { suiteRuns: rows.length, workflows: sum('workflows'), workflowOutcomes: sumWorkflowOutcomes(rows),
     workflowCoverage: summarizeWorkflowCoverage(rows),
     ...Object.fromEntries(Object.keys(TASK_FIELDS).map(key => [key, sum(key)])),

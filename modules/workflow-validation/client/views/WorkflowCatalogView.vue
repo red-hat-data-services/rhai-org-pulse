@@ -22,7 +22,6 @@ const search = ref('')
 const branchController = new AbortController()
 let branchesPending
 let request
-let searchTimer
 const cards = [
   ['defined', 'Workflows defined', ''],
   ['recorded', 'With a recorded run', 'recorded'],
@@ -37,7 +36,7 @@ const extraFilters = [
 const showComparison = computed(() => params.value.compare === 'true' && result.value?.head?.is_default_branch === false)
 const columns = computed(() => [
   { field: 'workflow', label: 'Workflow', firstDirection: 'asc' },
-  { field: 'area', label: 'Product area', firstDirection: 'asc' },
+  { field: 'area', label: 'Component', firstDirection: 'asc' },
   { field: 'tasks', label: 'Tasks', firstDirection: 'desc' },
   { field: 'latest', label: 'Latest result', firstDirection: 'desc' },
   { field: 'duration', label: 'Duration', firstDirection: 'desc' },
@@ -65,10 +64,10 @@ function changeSort({ field, firstDirection }) {
   update({ sort: field, direction })
 }
 
-function updateSearch(value) {
-  search.value = value
-  clearTimeout(searchTimer)
-  searchTimer = setTimeout(() => update({ search: value }), 250)
+function applySearch(event) {
+  if (event.isComposing) return
+  event.preventDefault()
+  update({ search: search.value.trim() })
 }
 
 async function load(filters) {
@@ -110,7 +109,6 @@ watch(params, (next, previous) => {
 onBeforeUnmount(() => {
   branchController.abort()
   request?.abort()
-  clearTimeout(searchTimer)
 })
 
 const currentBranch = computed(() => params.value.branch || result.value?.head?.branch
@@ -165,12 +163,12 @@ const executionHref = (row, execution = row.latest) => catalogHref('run-detail',
         </select>
       </label>
       <label class="grid gap-1 text-sm font-medium">
-        Product area
+        Component
         <select :value="params.area" :disabled="!areaOptions" :class="[catalogControl, 'disabled:opacity-60']"
           @change="update({ area: $event.target.value })">
-          <option v-if="!areaOptions" :value="params.area">{{ loading ? 'Loading product areas…' : 'Product areas unavailable' }}</option>
+          <option v-if="!areaOptions" :value="params.area">{{ loading ? 'Loading components…' : 'Components unavailable' }}</option>
           <template v-else>
-            <option value="">All product areas</option>
+            <option value="">All components</option>
             <option v-for="area in areaOptions" :key="area" :value="area">{{ area }}</option>
           </template>
         </select>
@@ -195,7 +193,7 @@ const executionHref = (row, execution = row.latest) => catalogHref('run-detail',
       </label>
       <label class="grid flex-1 gap-1 text-sm font-medium">
         Search workflows
-        <input type="search" :class="catalogControl" :value="search" placeholder="Title, summary, ID, or tag" @input="updateSearch($event.target.value)">
+        <input v-model="search" type="search" :class="catalogControl" placeholder="Title, summary, ID, or tag" @keydown.enter="applySearch">
       </label>
       <details class="relative ml-auto">
         <summary :class="[catalogControl, 'cursor-pointer']">More filters</summary>

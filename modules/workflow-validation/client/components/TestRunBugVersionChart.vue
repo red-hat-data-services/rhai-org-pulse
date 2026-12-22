@@ -7,11 +7,13 @@
   </div>
 </template>
 <script setup>
+import { useWorkflowColors } from '../composables/useWorkflowColors'
 import { computed } from 'vue'
 import { Bar } from 'vue-chartjs'
 import { BarElement, CategoryScale, Chart as ChartJS, Legend, LinearScale, Tooltip } from 'chart.js'
 import { isVisibleJiraIssue } from '../utils/product-bugs'
 ChartJS.register(CategoryScale, LinearScale, BarElement, Tooltip, Legend)
+const colors = useWorkflowColors()
 const props = defineProps({ runs: { type: Array, default: () => [] } })
 
 const bugs = (run) => (run.productBugs || []).filter(isVisibleJiraIssue)
@@ -29,8 +31,8 @@ const versionRows = computed(() => {
   return [...rows.values()].sort((a, b) => a.version.localeCompare(b.version, undefined, { numeric: true }))
 })
 const chartData = computed(() => ({ labels: versionRows.value.map((row) => row.version), datasets: [
-  { label: 'New issues per run', data: versionRows.value.map((row) => row.newBugs / row.runs), backgroundColor: '#ef4444', borderRadius: 3 },
-  { label: 'Existing issues per run', data: versionRows.value.map((row) => row.knownBugs / row.runs), backgroundColor: '#f59e0b', borderRadius: 3 }
+  { label: 'New issues per run', data: versionRows.value.map((row) => row.newBugs / row.runs), backgroundColor: colors.value.new, borderRadius: 3 },
+  { label: 'Existing issues per run', data: versionRows.value.map((row) => row.knownBugs / row.runs), backgroundColor: colors.value.existing, borderRadius: 3 }
 ]}))
 const chartOptions = computed(() => ({ responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { usePointStyle: true, boxWidth: 10 } }, tooltip: { callbacks: { label: (context) => { const row = versionRows.value[context.dataIndex]; const total = context.datasetIndex === 0 ? row.newBugs : row.knownBugs; return `${context.dataset.label}: ${context.parsed.y.toFixed(2)} (${total} across ${row.runs} run${row.runs === 1 ? '' : 's'})` } } } }, scales: { y: { beginAtZero: true, title: { display: true, text: 'Average occurrences per run' } } } }))
 </script>

@@ -1,0 +1,32 @@
+:root {
+  --wv-pass: #15803d;
+  --wv-fail: #b91c1c;
+  --wv-skip: #a16207;
+  --wv-unknown: #64748b;
+  --wv-new: #1d4ed8;
+  --wv-existing: #0f766e;
+  --wv-error: #9f1239;
+  --wv-info: #0369a1;
+  --wv-purple: #7e22ce;
+  --wv-indigo: #4338ca;
+  --wv-solid-foreground: #ffffff;
+}
+
+:root.dark {
+  --wv-pass: #4ade80;
+  --wv-fail: #f87171;
+  --wv-skip: #fbbf24;
+  --wv-unknown: #94a3b8;
+  --wv-new: #60a5fa;
+  --wv-existing: #2dd4bf;
+  --wv-error: #fb7185;
+  --wv-info: #38bdf8;
+  --wv-purple: #c084fc;
+  --wv-indigo: #a5b4fc;
+  --wv-solid-foreground: #111827;
+}
+
+.wv-tinted-badge {
+  color: var(--wv-tone);
+  background-color: color-mix(in srgb, var(--wv-tone) 12%, transparent);
+}

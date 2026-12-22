@@ -1,7 +1,7 @@
 <template>
   <div>
     <div class="mb-4">
-      <div class="flex flex-wrap items-center gap-3"><h2 class="text-2xl font-bold text-gray-900 dark:text-gray-100">Trends</h2><WorkflowCatalogLink /></div>
+      <h2 class="text-2xl font-bold text-gray-900 dark:text-gray-100">Trends</h2>
       <p class="mt-0.5 text-sm text-gray-500 dark:text-gray-400">Track a test run's health, Jira issues, and release-to-release progress.</p>
     </div>
     <div class="mb-6 rounded-xl border border-gray-100 bg-white p-3 shadow-sm dark:border-gray-700/60 dark:bg-gray-800">
@@ -154,7 +154,6 @@
 </template>
 
 <script setup>
-import WorkflowCatalogLink from '../components/WorkflowCatalogLink.vue'
 import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue'
 import TestRunBugChart from '../components/TestRunBugChart.vue'
 import TestRunBugVersionChart from '../components/TestRunBugVersionChart.vue'

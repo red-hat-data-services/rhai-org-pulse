@@ -263,6 +263,7 @@ export function useWorkflowValidation() {
   const getRuns = (cursor = '', size = 25, sorting = {}) => withFilters('runs', ['version', 'verdict', 'workflow', 'q', 'testSuite', 'invocationId', 'dateFrom', 'dateTo'], { cursor, size, ...sorting })
   const getRun = (executionId, ...options) => request('run-detail', `runs/${encodeURIComponent(executionId)}`, ...options)
   const getBugs = (params, options) => request('bugs', `bugs${buildQuery(params, {})}`, options)
+  const getJiraFbcFragments = (options) => request('jira-fbc-fragments', 'bugs/fbc-fragments', options)
   const getOpenPriorityBugs = (params, options) => request('open-priority-bugs', `bugs/open-priority${buildQuery(params, {})}`, options)
   const getWorkflows = (extra = {}) => withFilters('workflows', ['version', 'q', 'testSuite', 'dateFrom', 'dateTo'], extra)
   const getWorkflowHistory = (workflow, ...options) => withFilters('workflow-history', ['version', 'dateFrom', 'dateTo'], { workflow }, ...options)
@@ -273,7 +274,7 @@ export function useWorkflowValidation() {
 
   return {
     getRecentRuns, getCiStatuses,
-    getFilters, getOverview, getCharts, getRuns, getRun, getBugs, getOpenPriorityBugs,
+    getFilters, getOverview, getCharts, getRuns, getRun, getBugs, getOpenPriorityBugs, getJiraFbcFragments,
     getWorkflows, getWorkflowHistory,
     getCompareRuns, getRunCompare, getTestSuites, getTestSuite
   }

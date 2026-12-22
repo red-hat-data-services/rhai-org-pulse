@@ -1,4 +1,6 @@
 const { BUGS_INDEX, RUNS_INDEX, readAll } = require('./opensearch');
+const { jiraBreakdown } = require('./jira-breakdown');
+const { jiraGroupLinks, isInternalJiraIssue } = require('./bug-tickets');
 
 // Jira-confirmed aliases for historical findings after the RHAI migration.
 const MIGRATED_KEYS = new Map([
@@ -14,6 +16,21 @@ const MIGRATED_KEYS = new Map([
 const OPEN_STATUSES = new Set(['new', 'indeterminate']);
 const PRIORITIES = new Map([['blocker', 'Blocker'], ['critical', 'Critical']]);
 const text = value => typeof value === 'string' ? value.trim() : '';
+const jiraKey = value => {
+  const key = text(value).toUpperCase();
+  return /^[A-Z][A-Z0-9_]*-\d+$/.test(key) ? MIGRATED_KEYS.get(key) ?? key : null;
+};
+
+async function readJiraIssueDecisions(keys, lookup) {
+  const { decisions } = await lookup([...new Set(keys.map(jiraKey).filter(Boolean))].sort());
+  return new Map(keys.map(key => [key, decisions.get(jiraKey(key))]));
+}
+
+function matchingJiraAliases(query) {
+  const search = text(query).toUpperCase();
+  return search ? [...MIGRATED_KEYS].flatMap(([previous, current]) =>
+    previous.includes(search) || current.includes(search) ? [previous, current] : []) : [];
+}
 
 function issueUrl(host, key) {
   try {
@@ -42,7 +59,9 @@ async function readScopedWorkflows(search, executionQuery, findings, isClosed) {
 }
 
 /** Select currently open, high-priority bugs linked to executions in the current view. */
-async function readOpenPriorityBugs(search, { findingQuery, executionQuery, lookup, refresh, isClosed }) {
+async function readOpenPriorityBugs(search, {
+  findingQuery, executionQuery, lookup, refresh, isClosed, issueKeys, occurrenceKeys, jiraHost, includeInternal
+}) {
   const findings = await readAll(search, BUGS_INDEX, {
     query: findingQuery, sort: [{ timestamp: 'desc' }, { root_cause_id: 'asc' }],
     _source: ['bug_key', 'run_id', 'workflow', 'impacted_workflows', 'source']
@@ -62,19 +81,20 @@ async function readOpenPriorityBugs(search, { findingQuery, executionQuery, look
     if (!workflows.length || scope.has(undefined) || scope.has(null) || scope.has('')) incomplete = true;
     const labels = workflows.map(workflow => scope.get(workflow)).filter(Boolean);
     if (!labels.length) continue;
-    const recorded = text(finding.bug_key).toUpperCase();
-    if (!/^[A-Z][A-Z0-9_]*-\d+$/.test(recorded)) { incomplete = true; continue; }
-    const key = MIGRATED_KEYS.get(recorded) ?? recorded;
+    const key = jiraKey(finding.bug_key);
+    if (!key) { incomplete = true; continue; }
     if (!workflowsByKey.has(key)) workflowsByKey.set(key, new Set());
     for (const label of labels) workflowsByKey.get(key).add(label);
   }
 
-  const { decisions, host } = await lookup([...workflowsByKey.keys()], refresh);
-  const issues = [];
-  for (const [key, workflows] of workflowsByKey) {
-    const decision = decisions.get(key);
+  const breakdownKeys = issueKeys && [...new Set(issueKeys.map(jiraKey).filter(Boolean))].sort();
+  const { decisions, host } = await lookup([...new Set([...workflowsByKey.keys(), ...(breakdownKeys || [])])], refresh);
+  const linkHost = host || jiraHost;
+  const issuesByKey = new Map();
+  for (const [recordedKey, workflows] of workflowsByKey) {
+    const decision = decisions.get(recordedKey);
     if (!decision) { incomplete = true; continue; }
-    if (!decision.eligible) continue;
+    if (includeInternal === undefined ? !decision.eligible : !includeInternal && isInternalJiraIssue(decision)) continue;
     const issue = decision.details;
     const type = text(issue?.type).toLowerCase();
     if (!type) { incomplete = true; continue; }
@@ -85,17 +105,39 @@ async function readOpenPriorityBugs(search, { findingQuery, executionQuery, look
       continue;
     }
     if (!OPEN_STATUSES.has(issue.status)) { incomplete = true; continue; }
+    const key = decision.jiraKey || recordedKey;
+    const previous = issuesByKey.get(key);
+    if (previous) {
+      previous.workflows = [...new Set([...previous.workflows, ...workflows])].sort((a, b) => a.localeCompare(b, 'en'));
+      continue;
+    }
     const created = Date.parse(text(issue.created));
-    issues.push({ key, priority, workflows: [...workflows].sort((a, b) => a.localeCompare(b, 'en')),
+    issuesByKey.set(key, { key, priority, workflows: [...workflows].sort((a, b) => a.localeCompare(b, 'en')),
       assignee: issue.assignee === null ? 'Unassigned' : text(issue.assignee) || 'Unavailable',
-      createdAt: Number.isFinite(created) ? new Date(created).toISOString() : null, url: issueUrl(host, key) });
+      createdAt: Number.isFinite(created) ? new Date(created).toISOString() : null, url: issueUrl(linkHost, key) });
   }
+  const issues = [...issuesByKey.values()];
   const oldestFirst = issue => issue.createdAt ? Date.parse(issue.createdAt) : Infinity;
   issues.sort((a, b) => a.priority.localeCompare(b.priority, 'en') || oldestFirst(a) - oldestFirst(b) || a.key.localeCompare(b.key, 'en'));
   const unavailable = incomplete && !issues.length;
-  const blocker = issues.filter(issue => issue.priority === 'Blocker').length;
-  return { total: unavailable ? null : issues.length, blocker: unavailable ? null : blocker,
-    critical: unavailable ? null : issues.length - blocker, incomplete, issues };
+  const blockers = issues.filter(issue => issue.priority === 'Blocker').map(issue => issue.key);
+  const criticals = issues.filter(issue => issue.priority === 'Critical').map(issue => issue.key);
+  const result = { total: unavailable ? null : issues.length, blocker: unavailable ? null : blockers.length,
+    critical: unavailable ? null : criticals.length, incomplete, issues };
+  if (!breakdownKeys) return result;
+
+  const breakdown = jiraBreakdown(breakdownKeys, decisions, linkHost, includeInternal);
+  if (occurrenceKeys) {
+    const currentKeys = Object.fromEntries(Object.entries(occurrenceKeys).map(([group, keys]) => [group, keys.flatMap(raw => {
+      const recorded = jiraKey(raw);
+      const decision = decisions.get(recorded);
+      return includeInternal === false && isInternalJiraIssue(decision) ? [] : [decision?.jiraKey || recorded];
+    })]));
+    breakdown.occurrenceLinks = jiraGroupLinks(linkHost, currentKeys);
+  }
+  return { ...result, breakdown, links: jiraGroupLinks(linkHost, {
+    total: issues.map(issue => issue.key), blocker: blockers, critical: criticals
+  }) };
 }
 
-module.exports = { readOpenPriorityBugs };
+module.exports = { readOpenPriorityBugs, readJiraIssueDecisions, jiraKey, matchingJiraAliases, issueUrl };

@@ -1,7 +1,7 @@
 <template>
   <div>
     <div class="mb-4">
-      <div class="flex flex-wrap items-center gap-3"><h2 class="text-2xl font-bold text-gray-900 dark:text-gray-100">Compare Test Runs</h2><WorkflowCatalogLink /></div>
+      <h2 class="text-2xl font-bold text-gray-900 dark:text-gray-100">Compare Test Runs</h2>
       <p class="text-sm text-gray-500 dark:text-gray-400 mt-0.5">Compare test results from two runs of the same test suite.</p>
     </div>
 
@@ -97,7 +97,6 @@
 </template>
 
 <script setup>
-import WorkflowCatalogLink from '../components/WorkflowCatalogLink.vue'
 import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ServerCrash as ServerCrashIcon } from 'lucide-vue-next'
 import MetricCard from '../components/MetricCard.vue'

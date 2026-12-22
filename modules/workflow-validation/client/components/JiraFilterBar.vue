@@ -1,5 +1,5 @@
 <template>
-  <div class="mb-6 rounded-xl border border-gray-100 bg-white p-3 shadow-sm dark:border-gray-700/60 dark:bg-gray-800">
+  <div class="mb-4 rounded-xl border border-gray-100 bg-white p-3 shadow-sm dark:border-gray-700/60 dark:bg-gray-800">
     <fieldset aria-label="Jira filters" :disabled="!initialized" class="grid min-w-0 grid-cols-2 items-end gap-3 sm:flex sm:flex-wrap">
       <label :class="labelClass">View By
         <select v-model="filters.jiraScope" aria-label="View By" :class="inputClass" @change="changeScope">
@@ -60,18 +60,40 @@
         </select>
       </label>
 
+      <label :class="labelClass" class="col-span-2 sm:max-w-60">FBC fragment
+        <select v-model="filters.fbc" aria-label="FBC fragment" :class="inputClass" @change="emitChange">
+          <option value="">All fragments</option>
+          <option v-if="filters.fbc && !fragmentReferences.includes(filters.fbc)" :value="filters.fbc">{{ fragmentOptionLabel(filters.fbc) }}</option>
+          <option v-for="reference in fragmentReferences" :key="reference" :value="reference">{{ fragmentOptionLabel(reference) }}</option>
+        </select>
+      </label>
+
       <label :class="labelClass" class="col-span-2 flex-1 sm:min-w-[15rem]">Search
         <span class="relative">
           <SearchIcon :size="15" class="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
-          <input v-model="filters.q" type="text" aria-label="Search Jira keys, tests, components, or issue details…" placeholder="Search issues" :class="[inputClass, 'w-full pl-8']" @keyup.enter="emitChange" />
+          <input v-model="search" type="text" aria-label="Search Jira keys, tests, components, or issue details…" placeholder="Search issues"
+            :class="[inputClass, 'w-full pl-8']" @keydown.enter="applySearch" />
         </span>
       </label>
+      <details class="relative col-span-2 ml-auto">
+        <summary :class="[inputClass, 'cursor-pointer']">More filters</summary>
+        <div class="absolute right-0 z-30 mt-1 w-56 rounded-md border border-gray-200 bg-white p-3 shadow-lg dark:border-gray-700 dark:bg-gray-800">
+          <label class="flex cursor-pointer items-center gap-2 text-sm">
+            <input v-model="filters.includeInternal" type="checkbox" class="accent-primary-600" @change="emitChange">
+            Display internal bugs
+          </label>
+        </div>
+      </details>
     </fieldset>
     <p v-if="loading" role="status" class="mt-3 text-sm text-gray-500 dark:text-gray-400">Loading Jira filters…</p>
     <div v-else-if="loadError" role="alert" class="mt-3 text-sm text-amber-800 dark:text-amber-300">
       Could not load Jira filters.
       <button type="button" class="ml-1 font-semibold underline" @click="retry">Retry</button>
     </div>
+    <p v-if="fragmentsError" role="status" class="mt-3 text-xs text-gray-600 dark:text-gray-300">
+      FBC fragment options unavailable.
+      <button type="button" class="ml-1 font-semibold underline" @click="loadFragments">Retry</button>
+    </p>
   </div>
 </template>
 
@@ -79,23 +101,41 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { Search as SearchIcon } from 'lucide-vue-next'
 import { defaultDateRange, formatDate, formatSuiteName, highestNumberedVersion, useWorkflowValidation } from '../composables/useWorkflowValidation'
+import { fbcFragmentLabel } from '../utils/fbc-reference'
+import { compareVersions } from '../../lib/versions'
 
 const filters = defineModel('filters', { type: Object, required: true })
+const search = ref(filters.value.q)
 const emit = defineEmits(['change'])
 const ready = defineModel('ready', { type: Boolean, default: false })
 const loading = defineModel('loading', { type: Boolean, default: true })
-const { getFilters, getTestSuite, getTestSuites, getWorkflows } = useWorkflowValidation()
+const { getFilters, getTestSuite, getTestSuites, getWorkflows, getJiraFbcFragments } = useWorkflowValidation()
 const options = ref({ versions: [], workflows: [], testSuites: [] })
 const workflows = ref([])
 const suiteRuns = ref([])
 const initialized = ref(false)
 const loadError = ref(false)
+const fragmentReferences = ref([])
+const fragmentsError = ref(false)
+let fragmentsRequest
 let selectionRequest = 0
 const inputClass = 'min-w-0 max-w-full text-sm font-normal rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100 px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-red-500/40'
 const labelClass = 'flex min-w-0 max-w-full flex-col gap-1 text-xs font-semibold text-gray-500 dark:text-gray-400'
 
+function fragmentOptionLabel(reference) {
+  const digest = reference.match(/(?:^|@)(sha256:[a-f0-9]{64})$/i)?.[1]
+  return digest ? fbcFragmentLabel({ digest }) : reference
+}
+
 function emitChange() {
   if (ready.value) emit('change')
+}
+
+function applySearch(event) {
+  if (event.isComposing) return
+  event.preventDefault()
+  filters.value.q = search.value.trim()
+  emitChange()
 }
 
 function setWorkflows(rows) {
@@ -206,7 +246,9 @@ async function initialize() {
   try {
     const response = await getFilters({ requireOptions: true })
     if (request !== selectionRequest) return
-    options.value = response
+    const versions = new Set(response.versions.map(({ value }) => value === '3.6' ? '3.6.0' : value))
+    options.value = { ...response, versions: [...versions].sort((a, b) => compareVersions(b, a)).map(value => ({ value })) }
+    if (filters.value.version === '3.6') filters.value.version = '3.6.0'
   } catch {
     if (request === selectionRequest) {
       loadError.value = true
@@ -249,6 +291,19 @@ function retry() {
   else initialize()
 }
 
-onMounted(initialize)
-onBeforeUnmount(() => { selectionRequest += 1 })
+async function loadFragments() {
+  fragmentsRequest?.abort()
+  const controller = new AbortController()
+  fragmentsRequest = controller
+  fragmentsError.value = false
+  try {
+    const { references } = await getJiraFbcFragments({ signal: controller.signal })
+    if (!controller.signal.aborted) fragmentReferences.value = references || []
+  } catch {
+    if (!controller.signal.aborted) fragmentsError.value = true
+  }
+}
+
+onMounted(() => { initialize(); loadFragments() })
+onBeforeUnmount(() => { selectionRequest += 1; fragmentsRequest?.abort() })
 </script>
