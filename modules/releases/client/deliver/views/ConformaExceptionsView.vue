@@ -307,6 +307,13 @@
             </span>
           </div>
 
+          <p
+            v-if="filterRestoreError"
+            class="text-xs text-amber-700 dark:text-amber-300"
+          >
+            {{ filterRestoreError }}
+          </p>
+
           <!-- Search + filters -->
           <div class="flex flex-wrap items-center gap-2">
             <!-- Actionable toggle -->
@@ -379,6 +386,7 @@
             <select
               v-if="activeTeams.length"
               v-model="tableFilterTeam"
+              aria-label="Team"
               class="text-xs rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
               <option value="">All Teams</option>
@@ -656,6 +664,11 @@
 
 <script setup>
 import { computed, inject, nextTick, ref, watch } from 'vue'
+import {
+  buildConformaInsightsUrlPatch,
+  hydrateConformaInsightsFromParams,
+  syncConformaInsightsUrlParams
+} from '../utils/conforma-insights-url-filters.js'
 import { Bar, Doughnut, Line, Scatter } from 'vue-chartjs'
 import {
   Chart as ChartJS,
@@ -898,6 +911,50 @@ const tableFilterPolicyMapped = ref('')
 const tableFilterTeam = ref('')
 const tableSortKey = ref('')
 const tableSortDir = ref('asc')
+const filterRestoreError = ref('')
+let applyingFiltersFromUrl = false
+
+function applyFiltersFromUrl() {
+  applyingFiltersFromUrl = true
+  const hydrated = hydrateConformaInsightsFromParams(moduleNav?.params?.value || {})
+  filterRestoreError.value = hydrated.error || ''
+  tableSearch.value = hydrated.search
+  tableFilterPolicy.value = hydrated.policy
+  tableFilterType.value = hydrated.type
+  tableFilterCategory.value = hydrated.category
+  tableFilterAiCategory.value = hydrated.aiCategory
+  tableFilterTeam.value = hydrated.team
+  tableFilterTargetRelease.value = hydrated.targetRelease
+  tableFilterPolicyMapped.value = hydrated.policyMapped
+  actionableOnly.value = hydrated.actionableOnly
+  tableSortKey.value = hydrated.sort
+  tableSortDir.value = hydrated.sortDir
+  nextTick(() => {
+    applyingFiltersFromUrl = false
+  })
+}
+
+function syncFiltersToUrl() {
+  if (applyingFiltersFromUrl || !moduleNav?.updateParams) return
+  syncConformaInsightsUrlParams(
+    moduleNav,
+    buildConformaInsightsUrlPatch({
+      search: tableSearch.value,
+      policy: tableFilterPolicy.value,
+      type: tableFilterType.value,
+      category: tableFilterCategory.value,
+      aiCategory: tableFilterAiCategory.value,
+      team: tableFilterTeam.value,
+      targetRelease: tableFilterTargetRelease.value,
+      policyMapped: tableFilterPolicyMapped.value,
+      actionableOnly: actionableOnly.value,
+      sort: tableSortKey.value,
+      sortDir: tableSortDir.value
+    })
+  )
+}
+
+applyFiltersFromUrl()
 
 const displayExceptions = computed(() => {
   if (!tableFilterTeam.value) return flatExceptions.value
@@ -943,6 +1000,7 @@ const availableTargetReleases = computed(() => {
 
 // Reset table controls and force chart remount whenever the selected release changes
 watch(selectedVersion, async () => {
+  if (applyingFiltersFromUrl) return
   tableSearch.value = ''
   tableFilterPolicy.value = ''
   tableFilterType.value = ''
@@ -954,6 +1012,7 @@ watch(selectedVersion, async () => {
   tableSortKey.value = ''
   tableSortDir.value = 'asc'
   actionableOnly.value = false
+  syncFiltersToUrl()
   await nextTick()
   chartKey.value++
 })
@@ -980,11 +1039,14 @@ function clearTableFilters() {
   tableFilterPolicyMapped.value = ''
   tableFilterTeam.value = ''
   actionableOnly.value = false
+  tableSortKey.value = ''
+  tableSortDir.value = 'asc'
+  syncFiltersToUrl()
 }
 
 function clearTeamFilter() {
   tableFilterTeam.value = ''
-  if (moduleNav) moduleNav.updateParams({ team: '' })
+  syncFiltersToUrl()
 }
 
 function toggleSort(key) {
@@ -994,7 +1056,34 @@ function toggleSort(key) {
     tableSortKey.value = key
     tableSortDir.value = 'asc'
   }
+  syncFiltersToUrl()
 }
+
+watch(
+  () => moduleNav?.params?.value,
+  () => {
+    if (applyingFiltersFromUrl) return
+    applyFiltersFromUrl()
+  },
+  { deep: true }
+)
+
+watch(
+  [
+    tableSearch,
+    tableFilterPolicy,
+    tableFilterType,
+    tableFilterCategory,
+    tableFilterAiCategory,
+    tableFilterTeam,
+    tableFilterTargetRelease,
+    tableFilterPolicyMapped,
+    actionableOnly
+  ],
+  () => {
+    syncFiltersToUrl()
+  }
+)
 
 // Categories present in the current release (for the filter dropdown)
 const activeCategories = computed(() => {
@@ -1170,7 +1259,7 @@ function teamChartOptions() {
       const team = teamChartData.value?.labels?.[idx]
       if (team) {
         tableFilterTeam.value = team
-        if (moduleNav) moduleNav.updateParams({ team })
+        syncFiltersToUrl()
       }
     },
     plugins: {
@@ -1183,10 +1272,6 @@ function teamChartOptions() {
     }
   }
 }
-
-watch(() => moduleNav?.params?.value, (params) => {
-  if (params?.team) tableFilterTeam.value = params.team
-}, { immediate: true })
 
 // ─── Donut charts ────────────────────────────────────────────────────────────
 

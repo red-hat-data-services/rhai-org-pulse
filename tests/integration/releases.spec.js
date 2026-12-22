@@ -4799,7 +4799,7 @@ test.describe('Releases Blockers @releases', () => {
     await expect(page.getByTestId('blocker-summary-rejected')).not.toHaveRole('button');
 
     const awarenessHeaders = await awarenessTable.locator('thead th').evaluateAll(ths =>
-      ths.map(th => th.textContent.replace(/[▲▼⇅]/g, '').trim())
+      ths.map(th => (th.getAttribute('aria-label') || th.textContent).replace(/[▲▼⇅↕↑↓]/g, '').trim())
     );
     expect(awarenessHeaders).toEqual(expectedHeaders);
 
@@ -4821,6 +4821,15 @@ test.describe('Releases Blockers @releases', () => {
     await awarenessSection.getByRole('button', { name: 'Clear' }).click();
     await awarenessSection.getByLabel('Team').selectOption('Gateway');
     await expect(awarenessTable.locator('tbody tr')).toHaveCount(1);
+    await expect.poll(() => {
+      const hash = page.url().split('#')[1] || '';
+      const query = hash.includes('?') ? hash.split('?')[1] : '';
+      return new URLSearchParams(query).get('rbTeam');
+    }).toBe('Gateway');
+    await page.reload();
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+    await expect(awarenessSection.getByLabel('Team')).toHaveValue('Gateway');
     await awarenessSection.getByRole('button', { name: 'Clear' }).click();
     await awarenessSection.getByLabel('Component').selectOption('TrustyAI');
     await expect(awarenessTable.locator('tbody tr')).toHaveCount(1);
@@ -4862,12 +4871,70 @@ test.describe('Releases Blockers @releases', () => {
     await expect(analysisSection.locator('tbody tr')).toHaveCount(1);
     await expect(analysisSection).toContainText('Existing Jira issue data');
     await analysisSection.getByPlaceholder('Key or summary').fill('Approved release blocker');
+    await expect.poll(() => {
+      const hash = page.url().split('#')[1] || '';
+      const query = hash.includes('?') ? hash.split('?')[1] : '';
+      return new URLSearchParams(query).get('rbaSearch');
+    }).toBe('Approved release blocker');
     await expect(analysisSection.locator('tbody tr')).toHaveCount(1);
     await analysisSection.locator('tbody tr').first().click();
     await expect(analysisSection).toContainText('Unknown — no qualifying comment response was found.');
     await expect(analysisSection).toContainText('Jira evidence');
     await analysisSection.getByRole('button', { name: 'By Component', exact: true }).click();
     await expect(analysisSection).toContainText('TrustyAI');
+
+    expect(page.errors).toHaveLength(0);
+  });
+
+  test('Conforma Insights All Exceptions syncs team filter to URL', async ({ page }) => {
+    await page.route('**/api/modules/releases/delivery/conforma/releases', route => route.fulfill({
+      json: {
+        releases: [{
+          version: 'rhoai-3.4',
+          gaDate: '2027-06-01',
+          codeFreezeDate: '2027-05-01',
+          exceptions: {
+            fbc: {
+              configExcludes: ['cve.static'],
+              volatileExcludes: [
+                {
+                  value: 'test.rule_a:fbc',
+                  team: 'Gateway',
+                  effectiveUntil: '2027-08-01T00:00:00Z',
+                  imageUrl: null
+                },
+                {
+                  value: 'test.rule_b:fbc',
+                  team: 'Platform',
+                  effectiveUntil: '2027-08-01T00:00:00Z',
+                  imageUrl: null
+                }
+              ]
+            }
+          }
+        }],
+        fetchedAt: '2026-11-24T12:00:00.000Z',
+        minDate: null,
+        count: 1
+      }
+    }));
+
+    await page.goto('/#/releases/deliver?tab=conforma-insights');
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    await expect(page.getByRole('heading', { name: /All Exceptions for/ })).toBeVisible({ timeout: 10000 });
+    await page.getByLabel('Team').selectOption('Gateway');
+    await expect.poll(() => {
+      const hash = page.url().split('#')[1] || '';
+      const query = hash.includes('?') ? hash.split('?')[1] : '';
+      return new URLSearchParams(query).get('confTeam');
+    }).toBe('Gateway');
+
+    await page.reload();
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+    await expect(page.getByLabel('Team')).toHaveValue('Gateway');
 
     expect(page.errors).toHaveLength(0);
   });
