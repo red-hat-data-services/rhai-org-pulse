@@ -2442,6 +2442,31 @@ test.describe('Releases PM Hub @releases', () => {
     expect(page.errors).toHaveLength(0);
   });
 
+  test('auto-loads Component Release Load from URL version param', async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.removeItem('pm-hub-filters');
+    });
+
+    var loadRequests = [];
+    page.on('request', function(req) {
+      if (req.url().includes('/pm-hub/component-release-load')) loadRequests.push(req.url());
+    });
+
+    await page.goto('/#/releases/plan?tab=pm-hub&report=component-release-load&crlVersions=3.5');
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    await expect(page.getByRole('heading', { name: 'Component Release Load Tracking' })).toBeVisible();
+    expect(loadRequests.length).toBeGreaterThan(0);
+    await expect.poll(() => {
+      const hash = page.url().split('#')[1] || '';
+      const query = hash.includes('?') ? hash.split('?')[1] : '';
+      return new URLSearchParams(query).get('crlVersions');
+    }).toBe('3.5');
+
+    expect(page.errors).toHaveLength(0);
+  });
+
   test('auto-loads data on mount when version filter is saved in localStorage', async ({ page }) => {
     // Seed a version filter. Version labels map directly to PORTFOLIO_VERSIONS so the
     // watcher fires as soon as selectedVersions is restored — no component list needed.
