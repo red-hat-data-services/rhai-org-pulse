@@ -1,7 +1,12 @@
 <script setup>
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, inject, nextTick } from 'vue'
 import DecomposerMetricsRow from './DecomposerMetricsRow.vue'
 import DecomposerCharts from './DecomposerCharts.vue'
+import {
+  buildFeatureDecomposerUrlPatch,
+  hydrateFeatureDecomposerFromParams,
+  syncFeatureDecomposerUrlParams
+} from '../utils/feature-decomposer-url-filters.js'
 
 const props = defineProps({
   snapshot: { type: Object, default: null },
@@ -13,9 +18,78 @@ defineEmits(['retry', 'selectStrategy'])
 
 const PAGE_SIZE = 10
 
+const moduleNav = inject('moduleNav', null)
 const searchQuery = ref('')
 const timeWindow = ref('month') // all | week | month | 3months
 const currentPage = ref(1)
+const sortKey = ref('strategy')
+const sortDir = ref('asc')
+const filterRestoreError = ref('')
+let applyingFiltersFromUrl = false
+
+function applyFiltersFromUrl() {
+  applyingFiltersFromUrl = true
+  const hydrated = hydrateFeatureDecomposerFromParams(moduleNav?.params?.value || {})
+  filterRestoreError.value = hydrated.error || ''
+  timeWindow.value = hydrated.timeWindow
+  searchQuery.value = hydrated.search
+  sortKey.value = hydrated.sort
+  sortDir.value = hydrated.sortDir
+  nextTick(() => {
+    applyingFiltersFromUrl = false
+  })
+}
+
+function syncFiltersToUrl() {
+  if (applyingFiltersFromUrl || !moduleNav?.updateParams) return
+  syncFeatureDecomposerUrlParams(
+    moduleNav,
+    buildFeatureDecomposerUrlPatch({
+      timeWindow: timeWindow.value,
+      search: searchQuery.value,
+      sort: sortKey.value,
+      sortDir: sortDir.value
+    })
+  )
+}
+
+const NUMERIC_SORT_KEYS = new Set(['epics', 'criticalPath', 'score'])
+
+function setSort(key) {
+  if (sortKey.value === key) {
+    sortDir.value = sortDir.value === 'asc' ? 'desc' : 'asc'
+  } else {
+    sortKey.value = key
+    sortDir.value = NUMERIC_SORT_KEYS.has(key) ? 'desc' : 'asc'
+  }
+}
+
+function sortIcon(key) {
+  if (sortKey.value !== key) return '↕'
+  return sortDir.value === 'asc' ? '↑' : '↓'
+}
+
+function reviewSortKey(s) {
+  const pass = s.review?.pass ? '1' : '0'
+  const rec = s.review?.recommendation || ''
+  return `${pass}-${rec}`
+}
+
+applyFiltersFromUrl()
+
+watch(
+  () => moduleNav?.params?.value,
+  () => {
+    if (applyingFiltersFromUrl) return
+    applyFiltersFromUrl()
+  },
+  { deep: true }
+)
+
+watch([searchQuery, timeWindow, sortKey, sortDir], () => {
+  currentPage.value = 1
+  syncFiltersToUrl()
+})
 
 const WINDOW_DAYS = { week: 7, month: 30, '3months': 90 }
 
@@ -77,13 +151,32 @@ function browseUrl(key) {
 const filteredStrategies = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
   const cut = cutoff.value
-  return allStrategies.value.filter(s => {
+  const list = allStrategies.value.filter(s => {
     if (cut != null) {
       const d = strategyDateMs(s)
       if (!d || d < cut) return false
     }
     if (q && !((s.strat_id || '').toLowerCase().includes(q) || (s.title || '').toLowerCase().includes(q))) return false
     return true
+  })
+
+  const dir = sortDir.value === 'asc' ? 1 : -1
+  return [...list].sort((a, b) => {
+    switch (sortKey.value) {
+      case 'title':
+        return dir * (a.title || '').localeCompare(b.title || '')
+      case 'epics':
+        return dir * ((a.epic_count ?? 0) - (b.epic_count ?? 0))
+      case 'criticalPath':
+        return dir * ((a.critical_path_length ?? 0) - (b.critical_path_length ?? 0))
+      case 'score':
+        return dir * ((a.review?.score ?? -1) - (b.review?.score ?? -1))
+      case 'review':
+        return dir * reviewSortKey(a).localeCompare(reviewSortKey(b))
+      case 'strategy':
+      default:
+        return dir * (a.strat_id || '').localeCompare(b.strat_id || '')
+    }
   })
 })
 
@@ -93,8 +186,6 @@ const pagedStrategies = computed(() => {
   const start = (currentPage.value - 1) * PAGE_SIZE
   return filteredStrategies.value.slice(start, start + PAGE_SIZE)
 })
-
-watch([searchQuery, timeWindow], () => { currentPage.value = 1 })
 
 function goToPage(p) {
   currentPage.value = Math.min(Math.max(1, p), totalPages.value)
@@ -149,6 +240,13 @@ function recClass(rec) {
     </div>
 
     <template v-else>
+      <p
+        v-if="filterRestoreError"
+        class="mx-6 mt-3 text-sm text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-md px-3 py-2"
+        role="alert"
+      >
+        {{ filterRestoreError }}
+      </p>
       <DecomposerMetricsRow :aggregates="snapshot.aggregates" :counts="snapshot.counts" :volume="volume" />
       <DecomposerCharts
         :runs="snapshot.runs"
@@ -181,12 +279,30 @@ function recClass(rec) {
             <thead class="bg-gray-50 dark:bg-gray-800 text-gray-500 dark:text-gray-400">
               <tr>
                 <th class="w-8 px-2 py-2"></th>
-                <th class="text-left font-medium px-4 py-2">Strategy</th>
-                <th class="text-left font-medium px-4 py-2">Title</th>
-                <th class="text-right font-medium px-4 py-2">Epics</th>
-                <th class="text-right font-medium px-4 py-2">Crit. path</th>
-                <th class="text-right font-medium px-4 py-2">Score</th>
-                <th class="text-left font-medium px-4 py-2">Review</th>
+                <th
+                  class="text-left font-medium px-4 py-2 cursor-pointer select-none hover:text-gray-700 dark:hover:text-gray-200"
+                  @click="setSort('strategy')"
+                >Strategy <span class="ml-1 opacity-60">{{ sortIcon('strategy') }}</span></th>
+                <th
+                  class="text-left font-medium px-4 py-2 cursor-pointer select-none hover:text-gray-700 dark:hover:text-gray-200"
+                  @click="setSort('title')"
+                >Title <span class="ml-1 opacity-60">{{ sortIcon('title') }}</span></th>
+                <th
+                  class="text-right font-medium px-4 py-2 cursor-pointer select-none hover:text-gray-700 dark:hover:text-gray-200"
+                  @click="setSort('epics')"
+                >Epics <span class="ml-1 opacity-60">{{ sortIcon('epics') }}</span></th>
+                <th
+                  class="text-right font-medium px-4 py-2 cursor-pointer select-none hover:text-gray-700 dark:hover:text-gray-200"
+                  @click="setSort('criticalPath')"
+                >Crit. path <span class="ml-1 opacity-60">{{ sortIcon('criticalPath') }}</span></th>
+                <th
+                  class="text-right font-medium px-4 py-2 cursor-pointer select-none hover:text-gray-700 dark:hover:text-gray-200"
+                  @click="setSort('score')"
+                >Score <span class="ml-1 opacity-60">{{ sortIcon('score') }}</span></th>
+                <th
+                  class="text-left font-medium px-4 py-2 cursor-pointer select-none hover:text-gray-700 dark:hover:text-gray-200"
+                  @click="setSort('review')"
+                >Review <span class="ml-1 opacity-60">{{ sortIcon('review') }}</span></th>
               </tr>
             </thead>
             <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
