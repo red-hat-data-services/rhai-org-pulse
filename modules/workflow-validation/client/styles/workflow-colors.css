@@ -26,11 +26,7 @@
   --wv-solid-foreground: #111827;
 }
 
-.wv-tinted-badge,
-.wv-tinted-background {
-  background-color: color-mix(in srgb, var(--wv-tone) 12%, transparent);
-}
-
 .wv-tinted-badge {
   color: var(--wv-tone);
+  background-color: color-mix(in srgb, var(--wv-tone) 12%, transparent);
 }

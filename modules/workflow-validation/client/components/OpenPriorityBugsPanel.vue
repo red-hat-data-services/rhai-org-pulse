@@ -10,12 +10,12 @@
       <template v-else-if="hasCount">
         <div class="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-0.5" aria-live="polite">
           <p class="text-2xl font-bold leading-tight tracking-tight tabular-nums" :class="summary.total > 0 ? 'text-red-800 dark:text-red-300' : 'text-gray-900 dark:text-gray-100'">
-            <JiraCountLink :value="summary.total" :url="summary.links?.total" label="open blocker and critical bugs" tone="error" />
+            <JiraCountLink :value="summary.total" :url="summary.links?.total" label="open blocker and critical bugs" />
             <span v-if="summary.incomplete" class="text-sm font-medium">&nbsp;verified</span>
           </p>
           <p v-if="summary.blocker != null && summary.critical != null" class="text-sm tabular-nums text-gray-700 dark:text-gray-200">
-            <JiraCountLink :value="summary.blocker" :url="summary.links?.blocker" label="open blocker bugs" suffix="Blocker" tone="error" />
-            · <JiraCountLink :value="summary.critical" :url="summary.links?.critical" label="open critical bugs" suffix="Critical" tone="fail" />
+            <JiraCountLink :value="summary.blocker" :url="summary.links?.blocker" label="open blocker bugs" suffix="Blocker" />
+            · <JiraCountLink :value="summary.critical" :url="summary.links?.critical" label="open critical bugs" suffix="Critical" />
           </p>
         </div>
         <p v-if="summary.incomplete" role="status" class="mt-1.5 text-sm text-amber-800 dark:text-amber-200">Some linked Jira bugs could not be verified. Use Refresh to retry.</p>

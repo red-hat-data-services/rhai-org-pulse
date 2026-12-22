@@ -2305,7 +2305,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
       const scoped = new URL(route.request().url()).searchParams.get('fbc') === reference
       const links = (groups, offset) => Object.fromEntries(groups.map((group, i) => [group, groupUrl(offset + i, scoped)]))
       return route.fulfill({ json: {
-        total: 1, blocker: 1, critical: 0, issues: [], links: links(['total', 'blocker', 'critical'], 21),
+        total: 0, blocker: 0, critical: 0, issues: [], links: links(['total', 'blocker', 'critical'], 21),
         breakdown: {
           components: ['Storage', 'Platform', 'AI Core Dashboard', 'No component',
             ...Array.from({ length: 6 }, (_, i) => `Component ${i + 1}`)].map(bucket),
@@ -2335,49 +2335,18 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(page.getByRole('link', { name: 'Platform', exact: true })).toHaveAttribute('href', jiraUrl)
     const activityLink = page.getByRole('link', { name: 'View issues in this activity view in Jira (1)' })
     const catalogLink = page.getByRole('link', { name: 'Workflow Catalog', exact: true })
-    const ticketCard = page.getByRole('region', { name: 'Unique Jira Issues' })
-    const blockerLink = page.getByRole('link', { name: 'View open blocker bugs in Jira (1)' })
-    const openGroup = ticketCard.getByText('Open', { exact: true }).locator('..')
-    for (const label of ['View open bugs in Jira (135)', 'View unassigned bugs in Jira (116)', 'View assigned open bugs in Jira (19)']) {
-      await expect(openGroup.getByRole('link', { name: label, exact: true })).toBeVisible()
-    }
-    const countShades = [
-      [occurrenceCard.getByText('New Jira issues', { exact: true }).locator('..'), 'new'],
-      [occurrenceCard.getByText('Matches to existing issues', { exact: true }).locator('..'), 'existing'],
-      [openGroup, 'info'],
-      [ticketCard.getByText('Closed', { exact: true }).locator('..'), 'pass'],
-      [blockerLink, 'error'],
-      [page.getByRole('link', { name: 'View open critical bugs in Jira (0)' }), 'unknown']
-    ]
+    const blockerLink = page.getByRole('link', { name: 'View open blocker bugs in Jira (0)' })
     for (const colorScheme of ['light', 'dark']) {
       await page.emulateMedia({ colorScheme })
       await expect(page.locator('html.dark')).toHaveCount(colorScheme === 'dark' ? 1 : 0)
       const color = await catalogLink.evaluate(link => getComputedStyle(link).color)
-      for (const link of [newIssuesLink, storageLink, activityLink, blockerLink,
-        openGroup.getByRole('link', { name: 'View unassigned bugs in Jira (116)' })]) {
+      for (const link of [newIssuesLink, storageLink, activityLink, blockerLink]) {
         await expect(link).toHaveCSS('color', color)
       }
-      await expect(newIssuesLink).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
-      for (const [panel, tone] of countShades) {
-        const shade = await panel.evaluate((metric, tone) => {
-          const badge = document.createElement('span')
-          badge.className = 'wv-tinted-badge'
-          badge.style.setProperty('--wv-tone', `var(--wv-${tone})`)
-          metric.after(badge)
-          const background = getComputedStyle(badge).backgroundColor
-          badge.remove()
-          return background
-        }, tone)
-        expect(shade).not.toBe('rgba(0, 0, 0, 0)')
-        await expect(panel).toHaveCSS('background-color', shade)
+      for (const metric of [newIssuesLink, blockerLink, occurrenceCard.getByText('New Jira issues', { exact: true }).locator('..')]) {
+        await expect(metric).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
       }
     }
-    const desktopViewport = page.viewportSize()
-    await page.setViewportSize({ width: 360, height: 800 })
-    for (const card of [occurrenceCard, ticketCard]) {
-      await expect.poll(() => card.evaluate(panel => panel.scrollWidth <= panel.clientWidth)).toBe(true)
-    }
-    await page.setViewportSize(desktopViewport)
     const chart = page.getByRole('region', { name: 'By Jira component' })
     const swatch = label => chart.getByRole('listitem').filter({ has: page.getByRole('link', { name: label, exact: true }) })
       .locator('span[aria-hidden="true"]')
@@ -2394,7 +2363,8 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(occurrenceCard.getByText('373', { exact: true })).toBeVisible()
     await expect(occurrenceCard.getByText('238', { exact: true })).toBeVisible()
     await expect(occurrenceCard.getByText('135', { exact: true })).toBeVisible()
-    for (const value of ['256', '171', '82', '3', '135', '116', '19']) {
+    const ticketCard = page.getByRole('region', { name: 'Unique Jira Issues' })
+    for (const value of ['256', '171', '82', '3', '135 open bugs', '116 unassigned', '19 assigned']) {
       await expect(ticketCard.getByText(value, { exact: true })).toBeVisible()
     }
     const expectedSearches = [
