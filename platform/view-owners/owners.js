@@ -142,7 +142,6 @@ export const viewOwners = {
   'releases/reports/cve-action-report':            'Doug Hellmann',
   'releases/reports/cve-sustaining':               'Saiesh Prabhu',
   'releases/reports/cve-upstream-components':      'Doug Hellmann',
-  'releases/reports/image-cc-list':                'Saiesh Prabhu',
   'releases/reports/pre-release-cve':              'Moulali Shikalwadi',
   'releases/reports/release-readiness':            'Arthy Loganathan',
   'releases/reports/rhoai-component-architectures': 'Waldemar Znoinski',
