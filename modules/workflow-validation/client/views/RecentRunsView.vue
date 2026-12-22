@@ -205,7 +205,7 @@ const countColumns = [
   { key: 'skipped', label: 'Skipped', tone: 'text-[color:var(--wv-skip)]' },
   { key: 'bugs', label: 'Bugs' }
 ]
-const columnWidths = [25.5, 8, 11.5, 11.5, 10, 8, 5, 5, 5, 5.5, 5]
+const columnWidths = [24.5, 8, 12, 12, 10, 8, 5, 5, 5, 5.5, 5]
 const fields = { runQuery: 'recentRun', datePreset: 'recentDatePreset', dateFrom: 'recentFrom', dateTo: 'recentTo', sortField: 'recentSortField', sortDir: 'recentSort', cursor: 'recentCursor', bugsOnly: 'recentBugsOnly', suiteRunsOnly: 'recentSuiteRunsOnly' }
 const toggleFields = ['bugsOnly', 'suiteRunsOnly']
 const legacyFilters = ['recentVersion', 'recentVersions', 'recentExternalOnly', ...Object.values(fields)]
@@ -482,6 +482,9 @@ onBeforeUnmount(() => { active = false; sequence += 1; controller?.abort(); page
 }
 .compact-summary :is(td, th:not(.p-0)) {
   padding-inline: 0.625rem;
+}
+.compact-summary td:first-child {
+  padding-inline-end: 0.25rem;
 }
 .compact-summary th button {
   padding-inline: 0.625rem;

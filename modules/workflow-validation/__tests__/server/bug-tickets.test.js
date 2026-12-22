@@ -97,6 +97,20 @@ describe('recent-run bug ticket links', () => {
     expect(test.search.mock.calls[0][1].query.bool.should).toHaveLength(2)
   })
 
+  it('counts cached historical and current Jira keys once in a run and its summary', async () => {
+    const oldKey = 'RHOAIENG-1'
+    const currentKey = 'RHAI-1'
+    const test = setup({ findings: [finding, { ...finding, bug_key: currentKey }], issues: [issue(currentKey)] })
+    test.client.jiraRequest.mockResolvedValueOnce({ issues: [issue(currentKey)], isLast: true })
+      .mockResolvedValueOnce(issue(currentKey))
+    await test.enrich.lookupPriorityIssues([oldKey, currentKey])
+
+    const [rowWithBugs] = await test.enrich([row], { ...test, includeKeys: true })
+    expect(rowWithBugs).toMatchObject({ bugs: 1, hasBugs: true, _bugKeys: [currentKey], bugTickets: { status: 'ready' } })
+    expect(new URL(rowWithBugs.bugTickets.url).searchParams.get('jql')).toMatch(/^key IN \(RHAI-1\)/)
+    expect(test.client.jiraRequest).toHaveBeenCalledTimes(2)
+  })
+
   it('returns empty for an Internal-only run and for a run with no recorded tickets', async () => {
     const internal = setup({ issues: [issue('RHOAIENG-1', ['rca-scope-internal'])] })
     expect((await internal.enrich([row], internal))[0].bugTickets).toEqual({ status: 'empty' })

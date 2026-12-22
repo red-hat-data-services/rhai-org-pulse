@@ -243,12 +243,21 @@ function createBugTickets({ getJiraClient }) {
       return rows.map(row => {
         if (row.hasExecutions === false) return unavailable(row);
         const scope = scopes.get(identity(row));
-        const eligible = [...scope.keys].filter(key => decisions.get(key)?.eligible).sort();
-        if (!scope.workflows.size || scope.unknown || [...scope.keys].some(key => !decisions.has(key))) return unavailable(row, eligible, decisions);
+        const currentIssues = new Map();
+        for (const recordedKey of scope.keys) {
+          const decision = decisions.get(recordedKey);
+          if (decision && (recordedKey === decision.jiraKey || !currentIssues.has(decision.jiraKey))) {
+            currentIssues.set(decision.jiraKey, decision);
+          }
+        }
+        const eligible = [...currentIssues].filter(([, decision]) => decision.eligible).map(([key]) => key).sort();
+        if (!scope.workflows.size || scope.unknown || [...scope.keys].some(key => !decisions.has(key))) {
+          return unavailable(row, eligible, currentIssues);
+        }
         if (!eligible.length) return result(row, { status: 'empty' }, []);
         const url = bugSearchUrl(host, eligible);
         if (!url) return unavailable(row);
-        return result(row, { status: 'ready', url }, eligible, decisions);
+        return result(row, { status: 'ready', url }, eligible, currentIssues);
       });
     } catch {
       failed = true;
