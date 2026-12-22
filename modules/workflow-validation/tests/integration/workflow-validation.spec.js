@@ -2836,17 +2836,63 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await page.goto('/#/workflow-validation/activity')
     const pages = page.getByRole('navigation', { name: 'Jira issue pages' })
     await expect(page.getByRole('columnheader', { name: 'Jira Created' })).toHaveAttribute('aria-sort', 'descending')
-    await expect(page.getByRole('row', { name: /RHAI-1/ }).locator('time')).toHaveText('19 Dec 2026')
+    await expect(page.getByRole('row', { name: /RHAI-1/ }).locator('time:visible')).toHaveText('19 Dec 2026')
     await expect(pages).toContainText('Showing 1–1 of 3 issues')
     await expect(pages.getByRole('button', { name: 'Previous page' })).toBeDisabled()
     await pages.getByRole('button', { name: 'Next page' }).click()
-    await expect(page.getByRole('row', { name: /RHAI-2/ }).locator('time')).toHaveText('2 Dec 2026')
-    await expect(page.getByRole('row', { name: /RHAI-3/ }).getByLabel('Jira creation date unavailable')).toBeVisible()
+    await expect(page.getByRole('row', { name: /RHAI-2/ }).locator('time:visible')).toHaveText('2 Dec 2026')
+    await expect(page.getByRole('row', { name: /RHAI-3/ }).getByLabel('Jira creation date unavailable').filter({ visible: true })).toBeVisible()
     await expect(pages).toContainText('Showing 2–3 of 3 issues')
     await expect(pages.getByRole('button', { name: 'Next page' })).toBeDisabled()
     await pages.getByRole('button', { name: 'Previous page' }).click()
     await expect(page.getByRole('row', { name: /RHAI-1/ })).toBeVisible()
     expect(order).toEqual(['jiraCreated', 'jiraCreated', 'jiraCreated'])
+  })
+
+  test('aligns Jira ticket status, assignee and date on desktop and keeps the fields readable on mobile', async ({ page }, testInfo) => {
+    const issues = [
+      { id: 'review', bug_key: 'DEMO-104', category: 'PRODUCT_BUG', action: 'EXISTING',
+        error_summary: 'A model endpoint returns an error after updating its serving configuration.',
+        jira_url: 'https://jira.example.test/browse/DEMO-104', execution_id: 'sample-execution',
+        workflow: 'Validate model endpoint after updating permissions', confidence: 'HIGH',
+        jiraCreatedAt: '2026-12-19T17:00:00Z', jiraDetails: { status: 'In Review', assignee: 'Test Reviewer' } },
+      { id: 'unassigned', bug_key: 'DEMO-103', category: 'UX_DEFECT', action: 'FILED',
+        error_summary: 'The deployment form closes without saving the selected runtime.',
+        jiraCreatedAt: '2026-12-17T12:30:00Z', jiraDetails: { status: 'To Do', assignee: null } },
+      { id: 'unknown', bug_key: 'DEMO-102', category: 'PRODUCT_BUG',
+        error_summary: 'Permission changes take effect only after reloading the workbench.',
+        jiraDetails: { status: null } }
+    ]
+    await page.route('**/api/modules/workflow-validation/bugs?**', route => route.fulfill({ json: {
+      total: issues.length, bugs: issues, nextCursor: null, kpis: { total: issues.length, opened: 1, distinctJira: issues.length }
+    } }))
+    await page.setViewportSize({ width: 1440, height: 960 })
+    await page.emulateMedia({ colorScheme: 'light' })
+    await page.goto('/#/workflow-validation/activity')
+    const table = page.getByRole('table', { name: 'Jira tickets' })
+    await expect(table.getByRole('columnheader')).toHaveText(['Issue', 'Jira status', 'Assignee', 'Jira Created'])
+    const row = key => table.getByRole('row', { name: new RegExp(key) })
+    await expect(row('DEMO-104').getByRole('cell', { name: 'In Review', exact: true })).toBeVisible()
+    await expect(row('DEMO-104').getByRole('cell', { name: 'Test Reviewer', exact: true })).toBeVisible()
+    await expect(row('DEMO-103').getByRole('cell', { name: 'Unassigned', exact: true })).toBeVisible()
+    await expect(row('DEMO-102').getByRole('cell', { name: 'Unavailable', exact: true })).toHaveCount(2)
+    await expect(row('DEMO-104').getByRole('link', { name: 'DEMO-104' })).toHaveAttribute('href', issues[0].jira_url)
+    await row('DEMO-104').getByText('Finding details', { exact: true }).press('Enter')
+    await expect(row('DEMO-104').getByText(issues[0].workflow, { exact: true })).toBeVisible()
+    await row('DEMO-104').getByText('Finding details', { exact: true }).press('Enter')
+    await row('DEMO-104').getByText('Finding details', { exact: true }).blur()
+    await table.screenshot({ path: testInfo.outputPath('jira-tickets-desktop.png'), animations: 'disabled' })
+
+    await page.setViewportSize({ width: 375, height: 900 })
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await expect(table.getByRole('columnheader')).toHaveText(['Issue'])
+    await expect(row('DEMO-104').getByText('In Review', { exact: true }).filter({ visible: true })).toBeVisible()
+    await expect(row('DEMO-104').getByText('Test Reviewer', { exact: true }).filter({ visible: true })).toBeVisible()
+    await expect(row('DEMO-103').getByText('Unassigned', { exact: true }).filter({ visible: true })).toBeVisible()
+    await expect(row('DEMO-104').locator('time:visible')).toHaveText('19 Dec 2026')
+    await expect(table).toBeVisible()
+    await expect.poll(() => table.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true)
+    await table.screenshot({ path: testInfo.outputPath('jira-tickets-mobile.png'), animations: 'disabled' })
   })
 
   test('pages Compare results after sorting while counting all matching tests', async ({ page }) => {

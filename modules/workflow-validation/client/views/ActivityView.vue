@@ -39,28 +39,7 @@
               Show unique issues only
             </label>
           </div>
-          <table v-if="bugs.length" class="w-full table-fixed text-left">
-            <thead class="border-b border-gray-100 text-xs font-semibold text-gray-600 dark:border-gray-700/60 dark:text-gray-300">
-              <tr>
-                <th scope="col" class="px-4 py-2 sm:px-6">Issue details</th>
-                <th scope="col" aria-sort="descending" class="w-24 px-2 py-2 sm:w-32 sm:px-4">
-                  <span class="inline-flex items-center gap-1">Jira Created <ArrowDownIcon :size="12" aria-hidden="true" /></span>
-                </th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-gray-50 dark:divide-gray-700/40">
-              <tr v-for="b in bugs" :key="b.id">
-                <td class="align-top">
-                  <BugRow :bug="b" show-fbc class="max-sm:px-3" @open-test="openTest" />
-                </td>
-                <td class="px-2 py-4 align-top text-xs tabular-nums text-gray-600 dark:text-gray-300 sm:px-4 sm:text-sm">
-                  <time v-if="b.jiraCreatedAt" :datetime="b.jiraCreatedAt" :title="b.jiraCreatedAt">{{ jiraDate.format(new Date(b.jiraCreatedAt)) }}</time>
-                  <span v-else aria-label="Jira creation date unavailable">—</span>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-          <p v-else-if="!loading" class="px-6 py-10 text-center text-sm text-gray-400 dark:text-gray-500">No Jira issues match the current filters</p>
+          <JiraIssueTable :label="distinct ? 'Jira tickets' : 'Jira ticket occurrences'" :issues="bugs" :loading="loading" @open-test="openTest" />
 
           <WorkflowPagination label="Jira issue pages" :items="distinct ? 'issues' : 'occurrences'" :page="page"
             :loading="loading" @previous="load(paging.previous())" @next="load(paging.next())" />
@@ -72,11 +51,11 @@
 
 <script setup>
 import { computed, inject, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { ArrowDown as ArrowDownIcon, ServerCrash as ServerCrashIcon } from 'lucide-vue-next'
+import { ServerCrash as ServerCrashIcon } from 'lucide-vue-next'
 import JiraFilterBar from '../components/JiraFilterBar.vue'
 import JiraIssueCounts from '../components/JiraIssueCounts.vue'
 import JiraCountLink from '../components/JiraCountLink.vue'
-import BugRow from '../components/BugRow.vue'
+import JiraIssueTable from '../components/JiraIssueTable.vue'
 import OpenPriorityBugsPanel from '../components/OpenPriorityBugsPanel.vue'
 import JiraBreakdownCharts from '../components/JiraBreakdownCharts.vue'
 import WorkflowLoadingResults from '../components/WorkflowLoadingResults.vue'
@@ -86,7 +65,6 @@ import { useCursorPagination } from '../composables/useWorkflowPagination'
 import { syncQueryParams, useWorkflowValidation } from '../composables/useWorkflowValidation'
 
 const { getBugs, getOpenPriorityBugs } = useWorkflowValidation()
-const jiraDate = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeZone: 'UTC' })
 const nav = inject('moduleNav')
 const initialParams = nav?.params?.value || {}
 function filtersFromParams(params) {
