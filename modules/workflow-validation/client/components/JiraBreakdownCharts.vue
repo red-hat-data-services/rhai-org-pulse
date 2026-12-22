@@ -14,17 +14,16 @@
           <ul :id="`${legendId}-${chart.group}`" class="mt-2 text-sm">
             <li v-for="(slice, index) in (expanded[chart.group] ? chart.slices : chart.slices.slice(0, legendLimit))"
               :key="slice.label">
-              <component :is="slice.url ? 'a' : 'span'" :href="slice.url || undefined"
-                :target="slice.url ? '_blank' : undefined" :rel="slice.url ? 'noopener noreferrer' : undefined"
-                :aria-label="slice.url ? slice.label : undefined" :aria-description="slice.url ? `${slice.count} Jira issues` : undefined"
-                class="flex items-center justify-between gap-3 rounded py-1"
-                :class="{ 'text-blue-700 underline hover:text-blue-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 dark:text-blue-400 dark:hover:text-blue-300': slice.url }">
+              <JiraSearchLink :url="slice.url"
+                :aria-label="slice.url?.jql ? `Show Jira query for ${slice.label}` : slice.label"
+                :aria-description="slice.url ? `${slice.count} Jira issues` : undefined"
+                class="flex w-full items-center justify-between gap-3 rounded py-1 text-left">
                 <span class="flex min-w-0 items-center gap-2">
                   <span class="size-2 shrink-0 rounded-full" :style="{ backgroundColor: chart.data.datasets[0].backgroundColor[index] }" aria-hidden="true" />
                   <span class="break-words">{{ slice.label }}</span>
                 </span>
                 <span class="tabular-nums">{{ slice.count }}</span>
-              </component>
+              </JiraSearchLink>
             </li>
           </ul>
           <button v-if="chart.slices.length > legendLimit" type="button"
@@ -37,15 +36,18 @@
         <p v-else class="mt-3 text-sm text-gray-500 dark:text-gray-400">No matching Jira details.</p>
       </section>
     </div>
+    <JiraQueryDialog v-if="selectedQuery" :search="selectedQuery" @close="selectedQuery = null" />
   </div>
 </template>
 
 <script setup>
-import { computed, reactive, useId } from 'vue'
+import { computed, reactive, ref, useId } from 'vue'
 import { ArcElement, Chart as ChartJS, Tooltip } from 'chart.js'
 import { Pie } from 'vue-chartjs'
 import { useWorkflowColors } from '../composables/useWorkflowColors'
 import { safeExternalUrl } from '../utils/external-url'
+import JiraQueryDialog from './JiraQueryDialog.vue'
+import JiraSearchLink from './JiraSearchLink.vue'
 
 ChartJS.register(ArcElement, Tooltip)
 const props = defineProps({ breakdown: { type: Object, default: null } })
@@ -53,6 +55,7 @@ const colors = useWorkflowColors()
 const legendId = useId()
 const legendLimit = 8
 const expanded = reactive({})
+const selectedQuery = ref(null)
 const categoryTones = ['new', 'existing', 'skip', 'purple', 'info', 'error', 'indigo', 'pass', 'fail']
 const knownTones = {
   blocker: 'error', critical: 'fail', major: 'skip', normal: 'new', minor: 'existing', trivial: 'unknown',
@@ -71,7 +74,7 @@ function sliceColor(group, label) {
 const charts = computed(() => Object.entries({
   components: 'By Jira component', priorities: 'By priority', statuses: 'By status'
 }).map(([group, label]) => {
-  const slices = (props.breakdown?.[group] || []).map(slice => ({ ...slice, url: safeExternalUrl(slice.url) }))
+  const slices = props.breakdown?.[group] || []
   return {
     group, label, slices,
     data: {
@@ -91,7 +94,12 @@ const charts = computed(() => Object.entries({
         if (event.native?.target) event.native.target.style.cursor = slices[elements[0]?.index]?.url ? 'pointer' : 'default'
       },
       onClick(_event, elements) {
-        const url = slices[elements[0]?.index]?.url
+        const search = slices[elements[0]?.index]?.url
+        if (search?.jql) {
+          selectedQuery.value = search
+          return
+        }
+        const url = safeExternalUrl(search)
         if (url) window.open(url, '_blank', 'noopener,noreferrer')
       }
     }

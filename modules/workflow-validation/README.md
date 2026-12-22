@@ -249,17 +249,19 @@ Important rules:
   linked execution version when available.
 - Jira charts count unique issues in the selected scope. Issues with more than
   one Jira component count in each component. Each slice and legend link opens
-  its issue keys in Jira. Unassigned bugs counts currently open bugs across all
+  its issue keys in Jira. Large groups show the full query to copy into Jira’s
+  advanced search. Unassigned bugs counts currently open bugs across all
   priorities. Missing Jira metadata is reported separately.
 - The FBC fragment filter matches the full reference on linked runs. Rows display
   the final six digest characters, **View tag**, or the recorded fallback.
   Unique mode uses the latest occurrence that matches the selected fragment.
 - The Jira issue list shows one row per Jira key by default, using the latest
   matching occurrence as its representative and showing the number of matching
-  occurrences. The checkbox switches to every occurrence; its state is shareable
-  in the URL. Distinct pages are ordered by Jira key and use OpenSearch composite
-  aggregation cursors. Use the information button above the counts for definitions
-  and an example covering new, unique, and existing issue occurrences.
+  occurrences. Renamed keys count under the current Jira ticket. The checkbox
+  switches to every occurrence and its state is shareable in the URL. Both views
+  sort by Jira creation date, newest first, with unavailable dates last. Use the
+  information button above the counts for an example covering new, unique, and
+  existing issue occurrences.
 - **Issue Occurrences** groups findings into new filings, matches to existing
   issues, and findings with no recorded outcome. **Unique Jira Issues** groups
   current Jira tickets by open, closed, Internal, and unknown status.

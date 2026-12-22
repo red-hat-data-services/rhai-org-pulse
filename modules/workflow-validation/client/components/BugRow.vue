@@ -86,7 +86,7 @@ const issueOutcome = computed(() => {
       SPEC_DEFECT: 'Test specification defect'
     }[props.bug.category] || 'Root-cause finding',
     detail: 'This finding has no linked Jira issue.',
-    tone: 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200'
+    tone: 'unknown'
   }
   if (props.bug.action === 'FILED' || props.bug.opened) return {
     label: 'New Jira issue opened',

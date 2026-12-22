@@ -34,8 +34,17 @@ function jiraKeySearchUrl(host, keys, conditions = []) {
   } catch { return null; }
 }
 
+/** Keep the full JQL available when its URL would exceed the Jira gateway limit. */
+function boundedJiraSearch(url) {
+  if (!url || url.length <= 8000) return url;
+  const location = new URL(url);
+  const jql = location.searchParams.get('jql');
+  location.search = '';
+  return { url: location.href, jql };
+}
+
 function jiraGroupLinks(host, groups) {
-  return Object.fromEntries(Object.entries(groups).map(([group, keys]) => [group, jiraKeySearchUrl(host, keys)]));
+  return Object.fromEntries(Object.entries(groups).map(([group, keys]) => [group, boundedJiraSearch(jiraKeySearchUrl(host, keys))]));
 }
 
 /** Bound the page's wait for Jira, including shared-client retries. */
@@ -80,6 +89,7 @@ function isInternalJiraIssue(decision) {
 function createBugTickets({ getJiraClient }) {
   const cache = new Map();
   const pendingPriority = new WeakMap();
+  const refreshingPriority = new WeakMap();
   let cachedClient;
   let generation = 0;
 
@@ -92,19 +102,25 @@ function createBugTickets({ getJiraClient }) {
     const pending = [];
     for (const key of keys) {
       const entry = !refresh && cache.get(key);
-      if (entry && entry.expiresAt > Date.now() && (!includeDetails || entry.details)) decisions.set(key, entry);
-      else pending.push(key);
+      if (entry && entry.expiresAt > Date.now() && (!includeDetails || !entry.decision || entry.decision.details)) {
+        if (entry.decision) decisions.set(key, entry.decision);
+      } else pending.push(key);
     }
     const current = ++generation;
-    function remember(key, decision) {
-      if (!decision || lookup.stopped) return;
-      decisions.set(key, decision);
+    function cacheDecision(key, decision) {
       if ((cache.get(key)?.generation || 0) <= current && cachedClient === client) {
         cache.delete(key);
-        cache.set(key, { ...decision, generation: current, expiresAt: Date.now() + CACHE_MS });
+        cache.set(key, { decision, generation: current, expiresAt: Date.now() + CACHE_MS });
         if (cache.size > MAX_CACHE_KEYS) cache.delete(cache.keys().next().value);
       }
     }
+    function remember(key, decision) {
+      if (!decision || lookup.stopped) return;
+      decisions.set(key, decision);
+      cacheDecision(key, decision);
+    }
+    // Both Jira views treat keys that this refresh cannot verify as unknown.
+    if (refresh && includeDetails) for (const key of pending) cacheDecision(key, null);
     for (let offset = 0; offset < pending.length; offset += JIRA_BATCH_SIZE) {
       if (lookup.stopped) return;
       const batch = pending.slice(offset, offset + JIRA_BATCH_SIZE);
@@ -240,11 +256,21 @@ function createBugTickets({ getJiraClient }) {
       return rows.map(row => unavailable(row));
     }
   }
-  bugTickets.lookupPriorityIssues = (keys, refresh) => {
-    if (refresh || !keys.length) return lookupKeys(keys, { refresh, includeDetails: true });
+  bugTickets.lookupPriorityIssues = async (keys, refresh) => {
+    if (!keys.length) return lookupKeys(keys, { includeDetails: true });
     let client;
     try { client = getJiraClient(); }
     catch { return lookupKeys(keys, { includeDetails: true }); }
+    if (refresh) {
+      pendingPriority.delete(client);
+      const result = lookupKeys(keys, { refresh, includeDetails: true });
+      refreshingPriority.set(client, result);
+      try { return await result; }
+      finally {
+        if (refreshingPriority.get(client) === result) refreshingPriority.delete(client);
+      }
+    }
+    while (refreshingPriority.has(client)) await refreshingPriority.get(client);
     if (!pendingPriority.has(client)) pendingPriority.set(client, new Map());
     const pending = pendingPriority.get(client);
     const scope = JSON.stringify([...new Set(keys)].sort());
@@ -256,4 +282,4 @@ function createBugTickets({ getJiraClient }) {
   return bugTickets;
 }
 
-module.exports = { createBugTickets, bugSearchUrl, jiraGroupLinks, isInternalJiraIssue };
+module.exports = { createBugTickets, bugSearchUrl, boundedJiraSearch, jiraGroupLinks, isInternalJiraIssue };

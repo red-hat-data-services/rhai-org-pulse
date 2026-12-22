@@ -10,7 +10,7 @@
     <JiraFilterBar :key="filterRevision" v-model:ready="filtersReady" v-model:loading="filtersLoading"
       v-model:filters="filters" @change="reload" />
     <WorkflowLoadingResults label="Loading Jira issues…" :loading="loadingResults" :placeholder="!hasLoaded || !filtersReady">
-      <OpenPriorityBugsPanel v-if="filtersReady" :summary="openPriority" :loading="priorityLoading" @refresh="loadPriority(true)" />
+      <OpenPriorityBugsPanel v-if="filtersReady" :summary="openPriority" :loading="priorityLoading" @refresh="refreshJira" />
 
       <div v-if="filtersReady && unreachable" class="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-xl p-10 text-center">
         <ServerCrashIcon :size="28" class="mx-auto mb-3 text-amber-500" />
@@ -199,7 +199,9 @@ async function loadPriority(refresh = false) {
     const data = await getOpenPriorityBugs({
       ...issueScope(filters.value), includeBreakdown: true, ...(refresh ? { refresh: true } : {})
     }, { signal: request.signal })
-    if (!request.signal.aborted) openPriority.value = data
+    if (request.signal.aborted) return false
+    openPriority.value = data
+    return true
   } catch {
     // The panel reports an unavailable count while the activity feed stays visible.
   } finally {
@@ -208,6 +210,10 @@ async function loadPriority(refresh = false) {
       waitingForPriority.value = false
     }
   }
+}
+
+async function refreshJira() {
+  if (await loadPriority(true)) await load()
 }
 
 function reload() { cursor.value = ''; cursorHistory.value = []; load(); loadPriority() }

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-const { createBugTickets } = require('../../server/bug-tickets')
+const { createBugTickets, jiraGroupLinks } = require('../../server/bug-tickets')
 const row = { suite: 'release_gate', invocationId: 'run-1', rhoaiVersion: '3.6', timestamp: '2026-11-01T00:00:00Z' }
 const execution = { telemetry_suite: row.suite, invocation_id: row.invocationId, workflow: 'workflow-a' }
 const finding = { run_id: row.invocationId, workflow: 'workflow-a', bug_key: 'RHOAIENG-1' }
@@ -47,6 +47,14 @@ function expectPartialCounts(results) {
 afterEach(() => vi.useRealTimers())
 
 describe('recent-run bug ticket links', () => {
+  it('keeps the full JQL when a dashboard group exceeds the Jira URL limit', () => {
+    const keys = Array.from({ length: 550 }, (_, index) => `RHOAIENG-${1000000 + index}`)
+    const host = 'https://jira.example.test'
+    const links = jiraGroupLinks(host, { small: keys.slice(0, 1), large: keys })
+    expect(new URL(links.small).searchParams.get('jql')).toBe(`key IN (${keys[0]}) ORDER BY created DESC`)
+    expect(links.large).toEqual({ url: `${host}/issues/`, jql: `key IN (${keys.join(', ')}) ORDER BY created DESC` })
+  })
+
   it('keeps existing and new tickets of every RCA category and excludes only the Jira label', async () => {
     const test = setup({ findings: [
       { ...finding, category: 'PRODUCT_BUG', action: 'FILED', opened: true },
@@ -212,6 +220,43 @@ describe('recent-run bug ticket links', () => {
     await vi.advanceTimersByTimeAsync(60_001)
     await test.enrich([row], test)
     expect(test.client.jiraRequest).toHaveBeenCalledTimes(3)
+  })
+
+  it('keeps a failed priority refresh unknown when the issue feed reloads', async () => {
+    const key = 'RHOAIENG-1'
+    const test = setup({ issues: [issue(key, ['rca-scope-internal'])] })
+    const lookup = test.enrich.lookupPriorityIssues
+    expect((await lookup([key])).decisions.get(key).eligible).toBe(false)
+
+    test.client.jiraRequest.mockResolvedValueOnce({ issues: [], isLast: true })
+      .mockRejectedValueOnce(new Error('Issue details unavailable'))
+    expect((await lookup([key], true)).decisions.has(key)).toBe(false)
+    expect((await lookup([key])).decisions.has(key)).toBe(false)
+    expect(test.client.jiraRequest).toHaveBeenCalledTimes(3)
+
+    test.client.jiraRequest.mockResolvedValue({ issues: [issue(key)], isLast: true })
+    expect((await lookup([key], true)).decisions.get(key).eligible).toBe(true)
+    expect((await lookup([key])).decisions.get(key).eligible).toBe(true)
+  })
+
+  it('serves refreshed Jira metadata to feed requests while an older lookup is still pending', async () => {
+    const key = 'RHOAIENG-1'
+    const test = setup({ issues: [issue(key, ['rca-scope-internal'])] })
+    const delayed = Promise.withResolvers()
+    test.client.jiraRequest.mockReturnValueOnce(delayed.promise)
+    const lookup = test.enrich.lookupPriorityIssues
+    const older = lookup([key])
+    const refresh = lookup([key], true)
+    const duringRefresh = lookup([key])
+    expect((await refresh).decisions.get(key).eligible).toBe(false)
+    const afterRefresh = lookup([key])
+    delayed.resolve({ issues: [issue(key)], isLast: true })
+    await older
+    for (const feed of [duringRefresh, afterRefresh]) {
+      expect((await feed).decisions.get(key).eligible).toBe(false)
+    }
+    expect((await lookup([key])).decisions.get(key).eligible).toBe(false)
+    expect(test.client.jiraRequest).toHaveBeenCalledTimes(2)
   })
 
   it('bounds the wait for an unresponsive Jira service', async () => {

@@ -378,9 +378,12 @@ describe('workflow-validation live schema routes', () => {
       bugs: [{ id: 'latest', bug_key: 'RHOAIENG-1', occurrenceCount: 3 }] })
     expect(first.body.nextCursor).toBeTruthy()
     expect(requests[0]).toMatchObject({ size: 0, aggs: { issues: { composite: { size: 1 } } } })
+    expect(requests[0].aggs.opened.filter).toEqual({
+      bool: { should: [{ term: { opened: true } }, { term: { action: 'FILED' } }], minimum_should_match: 1 }
+    })
     expect(requests[0].aggs.matched.filter.bool).toEqual({
       filter: [{ terms: { action: ['EXISTING', 'MATCH'] } }],
-      must_not: [{ term: { opened: true } }]
+      must_not: [requests[0].aggs.opened.filter]
     })
     expect(requests[0].aggs.issues.aggs.latest.top_hits.sort).toEqual([
       { timestamp: 'desc' }, { root_cause_id: 'asc' }
@@ -393,6 +396,95 @@ describe('workflow-validation live schema routes', () => {
     expect(second.body).toMatchObject({ total: 2,
       bugs: [{ id: 'second', bug_key: 'RHOAIENG-2', occurrenceCount: 1 }] })
     expect(second.body.nextCursor).toBeNull()
+  })
+
+  it('reconciles Jira aliases before counting and paging distinct issues with the same creation date', async () => {
+    const previousKey = 'AIPCC-27925'
+    const currentKey = 'RHAI-43677'
+    const nextKey = 'RHAI-43678'
+    const keys = [previousKey, currentKey, nextKey]
+    const created = '2026-12-20T14:00:00.000Z'
+    const jiraCreated = Date.parse(created)
+    const requests = []
+    vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+      const body = JSON.parse(options.body)
+      if (url.endsWith('/rest/api/3/search/jql')) return jsonResponse({
+        isLast: true, issues: [currentKey, nextKey].map(key => ({ key, fields: { labels: [], components: [], created } }))
+      })
+      if (body.aggs.keys) return jsonResponse({ aggregations: { keys: { buckets: keys.map(key => ({
+        key: { key }, occurred: { doc_count: 1, outcomes: { buckets: {
+          opened: { doc_count: 1 }, existing: { doc_count: 0 }, outcomeUnknown: { doc_count: 0 }
+        } } }
+      })) } } })
+      requests.push(body)
+      const bucket = (jiraKey, recorded, doc_count) => ({
+        key: { jiraKey, jiraCreated }, doc_count,
+        latest: { hits: { hits: [{ _id: recorded, _source: { bug_key: recorded } }] } }
+      })
+      const next = bucket(nextKey, nextKey, 1)
+      return jsonResponse({ aggregations: { issues: { buckets: body.aggs.issues.composite.after
+        ? [next] : [bucket(currentKey, previousKey, 2), next] } } })
+    }))
+    const route = register({ JIRA_EMAIL: 'demo@example.test', JIRA_TOKEN: 'synthetic-test-token' })['/bugs'].at(-1)
+    const query = { distinct: 'true', size: '1', sortBy: 'jiraCreated', q: 'RHAI-4367' }
+    const first = makeResponse()
+    await route({ query }, first)
+    expect(first.body).toMatchObject({ total: 2, kpis: { distinctJira: 2 },
+      bugs: [{ bug_key: currentKey, occurrenceCount: 2, jiraCreatedAt: created }] })
+    expect(new URL(first.body.bugs[0].jira_url).pathname).toBe('/browse/' + currentKey)
+    expect(requests[0].aggs.issues.composite.sources).toMatchObject([
+      { jiraCreated: { terms: { script: { params: { dates: Object.fromEntries(keys.map(key => [key, jiraCreated])) } } } } },
+      { jiraKey: { terms: { script: { params: { aliases: { [previousKey]: currentKey } } } } } }
+    ])
+    expect(requests[0].query.bool.must[0].bool.should).toContainEqual({ terms: { bug_key: [previousKey, currentKey] } })
+
+    const second = makeResponse()
+    await route({ query: { ...query, cursor: first.body.nextCursor } }, second)
+    expect(requests[1].aggs.issues.composite.after).toEqual({ jiraCreated, jiraKey: currentKey })
+    expect(second.body).toMatchObject({ total: 2, nextCursor: null, bugs: [{ bug_key: nextKey }] })
+  })
+
+  it('matches priority findings stored under an old Jira key when searching by the current key', async () => {
+    const oldKey = 'AIPCC-27925'
+    const currentKey = 'RHAI-43677'
+    const run = { invocation_id: 'run-a', workflow: 'workflow-a' }
+    vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+      if (url.endsWith('/rest/api/3/search/jql')) return jsonResponse({ isLast: true, issues: [{
+        key: currentKey, fields: { labels: [], components: [], issuetype: { name: 'Bug' },
+          status: { statusCategory: { key: 'new' } }, priority: { name: 'Blocker' } }
+      }] })
+      if (url.endsWith(`/${RUNS_INDEX}/_search`)) return jsonResponse({ hits: { hits: [{ _source: run }] } })
+      const { query } = JSON.parse(options.body)
+      expect(query.bool.must[0].bool.should).toContainEqual({ terms: { bug_key: [oldKey, currentKey] } })
+      return jsonResponse({ hits: { hits: [{ _source: { run_id: run.invocation_id, workflow: run.workflow, bug_key: oldKey } }] } })
+    }))
+    const result = makeResponse()
+    const routes = register({ JIRA_EMAIL: 'demo@example.test', JIRA_TOKEN: 'synthetic-test-token' })
+    await routes['/bugs/open-priority'].at(-1)({ query: { q: currentKey } }, result)
+    expect(result.body).toMatchObject({ total: 1, blocker: 1, issues: [{ key: currentKey, workflows: [run.workflow] }] })
+  })
+
+  it('keeps invocation and workflow together when finding Jira issues for a suite', async () => {
+    let findingQuery
+    vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+      if (url.endsWith(`/${RUNS_INDEX}/_search`)) return jsonResponse({ hits: { hits: [
+        { _source: { invocation_id: 'run-a', workflow: 'workflow-a' } },
+        { _source: { invocation_id: 'run-b', workflow: 'workflow-b' } }
+      ] } })
+      findingQuery = JSON.parse(options.body).query
+      return jsonResponse({ hits: { hits: [], total: { value: 0 } } })
+    }))
+    const result = makeResponse()
+    await register()['/bugs'].at(-1)({ query: { testSuite: 'release_gate' } }, result)
+    expect(result.statusCode).toBe(200)
+    expect(findingQuery.bool.filter).toContainEqual({ bool: {
+      should: ['a', 'b'].map(suffix => ({ bool: {
+        filter: [{ terms: { run_id: [`run-${suffix}`] } }],
+        should: [{ term: { workflow: `workflow-${suffix}` } }, { term: { impacted_workflows: `workflow-${suffix}` } }],
+        minimum_should_match: 1
+      } })),
+      minimum_should_match: 1
+    } })
   })
 
   it.each(['true', 'false'])('pages Jira creation dates newest first with distinct=%s', async (distinct) => {

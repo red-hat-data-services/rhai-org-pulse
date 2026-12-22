@@ -1,7 +1,7 @@
-const { bugSearchUrl, jiraGroupLinks, isInternalJiraIssue } = require('./bug-tickets');
+const { bugSearchUrl, boundedJiraSearch, jiraGroupLinks, isInternalJiraIssue } = require('./bug-tickets');
 const { BUGS_INDEX } = require('./opensearch');
 
-const opened = { term: { opened: true } };
+const opened = { bool: { should: [{ term: { opened: true } }, { term: { action: 'FILED' } }], minimum_should_match: 1 } };
 const existingAction = { terms: { action: ['EXISTING', 'MATCH'] } };
 const occurrenceFilters = {
   opened,
@@ -112,10 +112,10 @@ function jiraBreakdown(keys, decisions, host, includeInternal) {
   const counts = groups => Object.fromEntries(Object.entries(groups).map(([key, members]) => [key, members.length]));
   return {
     ...Object.fromEntries(Object.entries(groups).map(([group, buckets]) => [group, [...buckets]
-      .map(([label, members]) => ({ label, count: members.length, url: bugSearchUrl(host, members, { includeInternal }) }))
+      .map(([label, members]) => ({ label, count: members.length, url: boundedJiraSearch(bugSearchUrl(host, members, { includeInternal })) }))
       .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, 'en'))])),
     unassigned: !hasVerifiedIssues && incomplete ? null : bugKeys.unassigned.length,
-    unassignedUrl: bugSearchUrl(host, bugKeys.unassigned, { includeInternal }),
+    unassignedUrl: boundedJiraSearch(bugSearchUrl(host, bugKeys.unassigned, { includeInternal })),
     tickets: {
       ...counts(ticketKeys),
       total: seen.size,

@@ -10,6 +10,15 @@ function fbcRunKey(suite, invocationId) {
   return createHash('sha256').update(JSON.stringify([suite, invocationId]), 'utf8').digest('hex');
 }
 
+function latestFbcObservation(executionField) {
+  return { top_hits: {
+    size: 1,
+    sort: [{ 'fbc_fragment.observed_at': { order: 'desc', missing: '_last', unmapped_type: 'date' } },
+      { [executionField]: 'asc' }],
+    _source: ['telemetry_suite', 'invocation_id', 'fbc_fragment']
+  } };
+}
+
 function exactKeyword(fields, name) {
   return [`${name}.keyword`, name].find(field => {
     const keyword = fields?.[field]?.keyword;
@@ -52,4 +61,4 @@ function readFbcFragment(hit, row, key) {
   return verified || observed ? { status, reference, digest: refDigest, provenance, reason, observedAt } : invalid();
 }
 
-module.exports = { FBC_RUN_KEY, fbcRunKey, exactKeyword, normalizeImageTimestamp, readFbcFragment };
+module.exports = { FBC_RUN_KEY, fbcRunKey, latestFbcObservation, exactKeyword, normalizeImageTimestamp, readFbcFragment };

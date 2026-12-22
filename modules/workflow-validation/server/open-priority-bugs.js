@@ -26,6 +26,12 @@ async function readJiraIssueDecisions(keys, lookup) {
   return new Map(keys.map(key => [key, decisions.get(jiraKey(key))]));
 }
 
+function matchingJiraAliases(query) {
+  const search = text(query).toUpperCase();
+  return search ? [...MIGRATED_KEYS].flatMap(([previous, current]) =>
+    previous.includes(search) || current.includes(search) ? [previous, current] : []) : [];
+}
+
 function issueUrl(host, key) {
   try {
     const url = new URL(`/browse/${encodeURIComponent(key)}`, host);
@@ -134,4 +140,4 @@ async function readOpenPriorityBugs(search, {
   }) };
 }
 
-module.exports = { readOpenPriorityBugs, readJiraIssueDecisions };
+module.exports = { readOpenPriorityBugs, readJiraIssueDecisions, jiraKey, matchingJiraAliases, issueUrl };

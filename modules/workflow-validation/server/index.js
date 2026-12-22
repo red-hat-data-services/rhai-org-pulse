@@ -21,9 +21,9 @@ const {
 const { getEffectiveSettings, getSavedSettings, saveSettings } = require('./config');
 const { createJiraClient, JIRA_HOST } = require('../../../shared/server/jira');
 const { createBugTickets, isInternalJiraIssue } = require('./bug-tickets');
-const { FBC_RUN_KEY, fbcRunKey, exactKeyword, normalizeImageTimestamp, readFbcFragment } = require('./fbc-image');
+const { FBC_RUN_KEY, fbcRunKey, latestFbcObservation, exactKeyword, normalizeImageTimestamp, readFbcFragment } = require('./fbc-image');
 const { taskAggregations, workflowVerdictAggregation, recoverSkipped, groupCounts, emptyExecutionCounts } = require('./run-summary');
-const { readOpenPriorityBugs, readJiraIssueDecisions } = require('./open-priority-bugs');
+const { readOpenPriorityBugs, readJiraIssueDecisions, jiraKey, matchingJiraAliases, issueUrl } = require('./open-priority-bugs');
 const { readJiraIssueGroups, occurrenceFilters } = require('./jira-breakdown');
 const { markSuiteRuns, addCoverage, suiteRunDetail, readCiJobReferences } = require('./suite-runs');
 const { registerCatalog } = require('./catalog');
@@ -81,13 +81,18 @@ function paginationSize(value, fallback) {
 const encodeCursor = (sort) => sort ? Buffer.from(JSON.stringify(sort)).toString('base64url') : null;
 
 /** Reuse the verified Jira dates for a stable OpenSearch sort before paging. */
-function jiraCreatedOrder({ keys, decisions, query, distinct, size, cursor }) {
-  const dates = Object.fromEntries(keys.flatMap(key => {
+function jiraCreatedOrder({ keys, aliases, decisions, query, distinct, size, cursor }) {
+  const datesByIssue = new Map();
+  for (const key of keys) {
     const created = decisions.get(key)?.details?.created;
     const time = typeof created === 'string' ? Date.parse(created) : NaN;
+    if (Number.isFinite(time)) datesByIssue.set(aliases.get(key) ?? key, time);
+  }
+  const dates = Object.fromEntries(keys.flatMap(key => {
+    const time = datesByIssue.get(aliases.get(key) ?? key);
     return Number.isFinite(time) ? [[key, time]] : [];
   }));
-  const snapshot = createHash('sha256').update(JSON.stringify([query, distinct, size, keys, dates])).digest('hex');
+  const snapshot = createHash('sha256').update(JSON.stringify([query, distinct, size, keys, dates, [...aliases]])).digest('hex');
   if (cursor) {
     if (cursor.length !== (distinct ? 3 : 4) || typeof cursor[0] !== 'string' || !Number.isSafeInteger(cursor[1])
       || (distinct && typeof cursor[2] !== 'string')) {
@@ -238,12 +243,7 @@ async function addImageMetadata(rows, search, { invocationField, fbcExecutionFie
         imageBuilds: { filter: invocations, aggs: { builds } },
         fragments: {
           terms: { field: FBC_RUN_KEY, include: keys, size: batchSize },
-          aggs: { latest: { top_hits: {
-            size: 1,
-            sort: [{ 'fbc_fragment.observed_at': { order: 'desc', missing: '_last', unmapped_type: 'date' } },
-              { [fbcExecutionField]: 'asc' }],
-            _source: ['telemetry_suite', 'invocation_id', 'fbc_fragment']
-          } } }
+          aggs: { latest: latestFbcObservation(fbcExecutionField) }
         }
       };
     }
@@ -561,10 +561,16 @@ module.exports = function registerRoutes(router, context) {
     return addFilter(runFilters({ ...q, version: '' }), { terms: { rhoai_version: ['3.6', '3.6.0'] } });
   }
 
+  function jiraFindingFilters(q) {
+    return bugFilters({ ...q, version: '', testSuite: '' }, matchingJiraAliases(q.q));
+  }
+
   async function jiraIssueQuery(q, executionQuery) {
-    if (!q.version && !q.fbc) return rootCauseQuery(q);
-    // The Jira dropdown lists execution versions. Match each finding by the
-    // linked invocation and workflow, since a finding can store a shorter version.
+    if (executionQuery?.match_none) return executionQuery;
+    const query = jiraFindingFilters(q);
+    if (![q.version, q.fbc, q.testSuite, q.invocationId, q.verdict, q.provider, q.model].some(Boolean)) return query;
+    // Keep invocation and workflow paired for each finding. The same invocation
+    // can appear in more than one suite, and findings can store shorter versions.
     const runsByWorkflow = new Map();
     const runScope = { ...q, q: '' };
     for (const { invocation_id, workflow } of await executionLinks(runScope, executionQuery ?? jiraRunFilters(runScope))) {
@@ -578,8 +584,7 @@ module.exports = function registerRoutes(router, context) {
       should: [{ term: { workflow } }, { term: { impacted_workflows: workflow } }],
       minimum_should_match: 1
     } }));
-    return addFilter(bugFilters({ ...q, version: '', testSuite: '' }),
-      { bool: { should: matches, minimum_should_match: 1 } });
+    return addFilter(query, { bool: { should: matches, minimum_should_match: 1 } });
   }
 
   async function jiraFbcRows(rows, isClosed) {
@@ -1461,7 +1466,7 @@ module.exports = function registerRoutes(router, context) {
       ? visibleJiraIssues(await jiraIssueQuery(q, executionQuery)) : null;
     const groups = q.includeBreakdown === 'true' ? await readJiraIssueGroups(osSearch, scopedFindings, isClosed) : undefined;
     const summary = await readOpenPriorityBugs(osSearch, {
-      findingQuery: q.fbc ? scopedFindings : visibleJiraIssues(bugFilters({ ...q, version: '', testSuite: '' })),
+      findingQuery: q.fbc ? scopedFindings : visibleJiraIssues(jiraFindingFilters(q)),
       executionQuery, issueKeys: groups?.keys, occurrenceKeys: groups?.occurrences, jiraHost,
       lookup: enrichBugTickets.lookupPriorityIssues,
       refresh: q.refresh === 'true', isClosed,
@@ -1480,29 +1485,41 @@ module.exports = function registerRoutes(router, context) {
    *       200: { description: Recorded fragment filter options }
    */
   router.get('/bugs/fbc-fragments', requireAuth, safe(async function (_req, res) {
-    const references = [];
+    const { client } = await getRuntimeClient();
+    const { fbcExecutionField } = await imageMetadataFields(client);
+    if (!fbcExecutionField) return res.json({ references: [] });
+    const references = new Set();
     let after;
     do {
       if (res.destroyed) return;
       const result = await osSearch(IMAGES_INDEX, {
         size: 0,
         query: { exists: { field: FBC_RUN_KEY } },
-        aggs: { references: { composite: {
-          size: 250,
-          sources: [{ reference: { terms: { field: 'fbc_fragment.reference' } } }],
-          ...(after ? { after } : {})
-        } } }
+        aggs: { fragments: {
+          composite: {
+            size: 250,
+            sources: [{ run: { terms: { field: FBC_RUN_KEY } } }],
+            ...(after ? { after } : {})
+          },
+          aggs: { latest: latestFbcObservation(fbcExecutionField) }
+        } }
       });
-      const page = result.aggregations?.references;
+      const page = result.aggregations?.fragments;
       if (result.timed_out || result._shards?.failed || !Array.isArray(page?.buckets)) {
         throw new Error('Incomplete FBC fragment options');
       }
       if (!page.buckets.length) break;
-      references.push(...page.buckets.map(bucket => bucket.key.reference));
-      if (page.after_key && page.after_key.reference === after?.reference) throw new Error('Repeated FBC fragment cursor');
+      for (const bucket of page.buckets) {
+        const hit = bucket.latest?.hits?.hits?.[0];
+        const { telemetry_suite: suite, invocation_id: invocationId } = hit?._source || {};
+        if (!suite || !invocationId || fbcRunKey(suite, invocationId) !== bucket.key.run) continue;
+        const fragment = readFbcFragment(hit, { suite, invocationId }, bucket.key.run);
+        if (fragment.reference) references.add(fragment.reference);
+      }
+      if (page.after_key && page.after_key.run === after?.run) throw new Error('Repeated FBC fragment cursor');
       after = page.after_key;
     } while (after);
-    res.json({ references });
+    res.json({ references: [...references].sort() });
   }));
 
   /**
@@ -1524,7 +1541,7 @@ module.exports = function registerRoutes(router, context) {
    *       - { in: query, name: fbc, schema: { type: string }, description: Match the exact FBC fragment reference. }
    *       - { in: query, name: includeInternal, schema: { type: boolean }, description: Set to false to exclude Jira-confirmed internal issues before counting and paging. }
    *       - { in: query, name: includeFbc, schema: { type: boolean }, description: Include fragment metadata on linked occurrences. }
-   *       - { in: query, name: distinct, schema: { type: boolean, default: false }, description: Group by Jira key and return the latest matching occurrence per issue }
+   *       - { in: query, name: distinct, schema: { type: boolean, default: false }, description: Group by Jira key and return the latest matching occurrence per issue. Jira creation date sorting groups renamed issues under the current key. }
    *       - { in: query, name: sortBy, schema: { type: string, enum: [jiraCreated] }, description: Order by Jira creation date newest first and put unavailable dates last. }
    *       - { in: query, name: cursor, schema: { type: string }, description: Opaque pagination cursor for the selected mode }
    *       - { in: query, name: size, schema: { type: integer, default: 50 } }
@@ -1546,6 +1563,8 @@ module.exports = function registerRoutes(router, context) {
     const executionQuery = q.fbc ? await jiraExecutionQuery(q, isClosed) : undefined;
     let query = visibleJiraIssues(await jiraIssueQuery(q, executionQuery));
     let createdOrder;
+    let distinctCount;
+    const aliases = new Map();
     if (byCreated || q.includeInternal === 'false') {
       const { keys } = await readJiraIssueGroups(osSearch, query, isClosed);
       if (isClosed()) return;
@@ -1553,11 +1572,24 @@ module.exports = function registerRoutes(router, context) {
       if (isClosed()) return;
       const hidden = q.includeInternal === 'false' ? new Set(keys.filter(key => isInternalJiraIssue(decisions.get(key)))) : new Set();
       if (hidden.size) query = addFilter(query, { bool: { must_not: [{ terms: { bug_key: [...hidden] } }] } });
-      if (byCreated) createdOrder = jiraCreatedOrder({ keys: keys.filter(key => !hidden.has(key)), decisions, query, distinct, size, cursor });
+      const visibleKeys = keys.filter(key => !hidden.has(key));
+      for (const key of visibleKeys) {
+        const current = jiraKey(decisions.get(key)?.jiraKey) || jiraKey(key);
+        if (current && current !== key) aliases.set(key, current);
+      }
+      distinctCount = new Set(visibleKeys.map(key => aliases.get(key) ?? key)).size;
+      if (byCreated) createdOrder = jiraCreatedOrder({ keys: visibleKeys, aliases, decisions, query, distinct, size, cursor });
     }
     const after = createdOrder ? cursor?.slice(1) : cursor;
     const sort = [{ timestamp: 'desc' }, { root_cause_id: 'asc' }];
-    const sources = [{ jiraKey: { terms: { field: 'bug_key' } } }];
+    const jiraKeys = aliases.size ? {
+      script: {
+        lang: 'painless',
+        source: "String key = doc['bug_key'].value; return params.aliases.getOrDefault(key, key);",
+        params: { aliases: Object.fromEntries(aliases) }
+      }
+    } : { field: 'bug_key' };
+    const sources = [{ jiraKey: { terms: jiraKeys } }];
     if (createdOrder) {
       sort.unshift({ _script: { type: 'number', script: createdOrder.script, order: 'desc' } });
       sources.unshift({ jiraCreated: { terms: { script: createdOrder.script, value_type: 'long', order: 'desc' } } });
@@ -1575,7 +1607,7 @@ module.exports = function registerRoutes(router, context) {
         total: occurred,
         opened: { filter: occurrenceFilters.opened, aggs: { count: occurred } },
         matched: { filter: occurrenceFilters.existing, aggs: { count: occurred } },
-        distinct_jira: { cardinality: { field: 'bug_key', precision_threshold: 40000 } },
+        ...(distinctCount === undefined ? { distinct_jira: { cardinality: { field: 'bug_key', precision_threshold: 40000 } } } : {}),
         by_category: { terms: { field: 'category', size: 20 } },
         by_action: { terms: { field: 'action', size: 20 } },
         ...(distinct ? { issues: {
@@ -1594,6 +1626,7 @@ module.exports = function registerRoutes(router, context) {
     const r = await osSearch(BUGS_INDEX, body);
     if (createdOrder && (r.timed_out || r._shards?.failed)) throw new Error('Incomplete Jira results');
     const a = r.aggregations || {};
+    const distinctJira = distinctCount ?? a.distinct_jira?.value ?? 0;
     const buckets = bucketList(a.issues);
     const pageBuckets = createdOrder ? buckets.slice(0, size) : buckets;
     const hits = distinct
@@ -1633,14 +1666,14 @@ module.exports = function registerRoutes(router, context) {
       });
     }
     res.json({
-      total: distinct ? (a.distinct_jira?.value || 0) : (r.hits?.total?.value || 0),
+      total: distinct ? distinctJira : (r.hits?.total?.value || 0),
       size,
       nextCursor: encodeCursor(nextSort && createdOrder ? [createdOrder.snapshot, ...nextSort] : nextSort),
       kpis: {
         total: a.total?.value || 0,
         opened: a.opened?.count?.value ?? a.opened?.doc_count ?? 0,
         existing: a.matched?.count?.value ?? a.matched?.doc_count ?? 0,
-        distinctJira: a.distinct_jira?.value || 0
+        distinctJira
       },
       byCategory: bucketList(a.by_category).map((b) => ({ category: b.key, count: b.doc_count })),
       byAction: bucketList(a.by_action).map((b) => ({ action: b.key, count: b.doc_count })),
@@ -1651,7 +1684,9 @@ module.exports = function registerRoutes(router, context) {
           .map((workflow) => executionByOccurrence.get(`${bug.run_id || ''}\u0000${workflow}`))
           .find(Boolean);
         const jiraCreated = createdOrder?.dates[bug.bug_key];
+        const currentKey = aliases.get(bug.bug_key);
         return { id: h._id, ...bug, ...(distinct ? { occurrenceCount: h.occurrenceCount } : {}),
+          ...(currentKey ? { bug_key: currentKey, jira_url: issueUrl(jiraHost, currentKey) } : {}),
           ...(createdOrder ? { jiraCreatedAt: Number.isFinite(jiraCreated) ? new Date(jiraCreated).toISOString() : null } : {}),
           ...(execution?.execution_id ? execution : {}) };
       })

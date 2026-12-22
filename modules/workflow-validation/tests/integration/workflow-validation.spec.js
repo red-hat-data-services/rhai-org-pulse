@@ -2334,7 +2334,10 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     const occurrenceGroups = ['total', 'opened', 'existing', 'outcomeUnknown']
     const issueGroups = ['total', 'open', 'closed', 'internal', 'statusUnknown', 'openBugs',
       'unassigned', 'assigned', 'assignmentUnknown']
-    const bucket = label => ({ label, count: 1, url: jiraUrl })
+    const fullJql = `key IN (${Array.from({ length: 550 }, (_, i) => `EXAMPLE-${1000000 + i}`).join(', ')}) ORDER BY created DESC`
+    const bucket = label => label === 'Component 5'
+      ? { label, count: 550, url: { url: 'https://jira.example.test/issues/', jql: fullJql } }
+      : { label, count: 1, url: jiraUrl }
     await page.route('**/api/modules/workflow-validation/filters', route => route.fulfill({ json: {
       versions: ['3.4', '3.6.0-ea.1', '3.6', '3.6.0', '3.6.0-ea.2', '3.7.0-ea.1'].map(value => ({ value })),
       workflows: [], testSuites: []
@@ -2407,8 +2410,15 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     }).toBe(true)
     await expect(chart.getByRole('link')).toHaveCount(8)
     await chart.getByRole('button', { name: 'Show all 10 components' }).click()
-    await expect(chart.getByRole('link')).toHaveCount(10)
+    await expect(chart.getByRole('link')).toHaveCount(9)
     await expect(chart.getByRole('link', { name: 'Component 6', exact: true })).toHaveAttribute('href', jiraUrl)
+    const largeGroup = chart.getByRole('button', { name: 'Show Jira query for Component 5', exact: true })
+    await largeGroup.click()
+    const queryDialog = page.getByRole('dialog', { name: 'Jira query' })
+    await expect(queryDialog.getByRole('textbox')).toHaveValue(fullJql)
+    await expect(queryDialog.getByRole('link', { name: 'Open Jira advanced search' })).toHaveAttribute('href', 'https://jira.example.test/issues/')
+    await queryDialog.getByRole('button', { name: 'Close', exact: true }).click()
+    await expect(largeGroup).toBeFocused()
     await chart.getByRole('button', { name: 'Show fewer components' }).click()
     await expect(chart.getByRole('link')).toHaveCount(8)
     await expect(occurrenceCard.getByText('373', { exact: true })).toBeVisible()
@@ -2520,19 +2530,21 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     const issue = { key: 'EXAMPLE-101', priority: 'Blocker', workflows: ['Deploy a model'], assignee: 'Release QA',
       createdAt: '2026-11-23T10:00:00Z', url: 'https://jira.example.test/browse/EXAMPLE-101' }
     let state = 'ready'
+    let isInternal = false
     await page.route('**/api/modules/workflow-validation/bugs?**', route => {
       const scoped = new URL(route.request().url()).searchParams.get('version') === '3.6.0'
-      const total = scoped ? 1 : 0
+      const total = scoped && !isInternal ? 1 : 0
       return route.fulfill({ json: { total, size: 50, nextCursor: null, kpis: { total, opened: total, distinctJira: total },
-        byAction: [], byCategory: [], bugs: scoped ? [{ id: 'example-101', bug_key: issue.key, jira_url: issue.url,
+        byAction: [], byCategory: [], bugs: total ? [{ id: 'example-101', bug_key: issue.key, jira_url: issue.url,
           workflow: 'Deploy a model', category: 'PRODUCT_BUG', action: 'FILED', opened: true,
           error_summary: 'The model deployment did not complete.' }] : [] } })
     })
     await page.route('**/api/modules/workflow-validation/bugs/open-priority?**', route => {
       const params = new URL(route.request().url()).searchParams
       if (state === 'failed') return route.fulfill({ status: 502, json: { error: 'OpenSearch unavailable' } })
+      if (state === 'internal' && params.get('refresh') === 'true') isInternal = true
       const scoped = params.get('version') === '3.6.0'
-      const issues = scoped ? [issue] : []
+      const issues = scoped && !isInternal ? [issue] : []
       return route.fulfill({ json: { total: issues.length, blocker: issues.length, critical: 0,
         incomplete: state === 'partial', issues } })
     })
@@ -2553,6 +2565,11 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     state = 'partial'
     await page.getByLabel('RHOAI Version').selectOption('3.6.0')
     await expect(panel.getByText('1 verified')).toBeVisible()
+    state = 'internal'
+    await panel.getByRole('button', { name: /Refresh high-priority Jira bugs/ }).click()
+    await expect(panel.getByText('No open Blocker or Critical bugs match these filters.')).toBeVisible()
+    await expect(page.getByText('The model deployment did not complete.')).toHaveCount(0)
+    await expect(page.getByText('No Jira issues match the current filters')).toBeVisible()
     state = 'failed'
     await panel.getByRole('button', { name: /Refresh high-priority Jira bugs/ }).click()
     await expect(panel.getByText('Count unavailable. Use Refresh to retry.')).toBeVisible()
