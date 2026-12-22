@@ -2,7 +2,7 @@
   <div class="min-w-0" data-wv-mobile-menu>
     <div class="mb-5 flex flex-wrap items-start justify-between gap-4">
       <div class="min-w-0">
-        <div class="flex flex-wrap items-center gap-3"><h2 class="text-2xl font-bold text-gray-900 dark:text-gray-100">Recent Runs</h2><WorkflowCatalogLink /></div>
+        <h2 class="text-2xl font-bold text-gray-900 dark:text-gray-100">Recent Runs</h2>
         <p class="mt-2 max-w-3xl text-sm leading-6 text-gray-600 dark:text-gray-300">
           Select a run for its results. Use <strong class="font-medium">Jira issues</strong> to open its linked bugs and RFEs. All dates are UTC.
           A <strong class="font-medium">suite run</strong> has a recorded plan. Other runs are <strong class="font-medium">ad hoc</strong>.
@@ -168,7 +168,6 @@
   </div>
 </template>
 <script setup>
-import WorkflowCatalogLink from '../components/WorkflowCatalogLink.vue'
 import externalSuiteValues from '../../lib/external-suites.json'
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { X } from 'lucide-vue-next'

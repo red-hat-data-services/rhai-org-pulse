@@ -2379,12 +2379,18 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(storageLink).toHaveAttribute('href', jiraUrl)
     await expect(page.getByRole('link', { name: 'Platform', exact: true })).toHaveAttribute('href', jiraUrl)
     const activityLink = page.getByRole('link', { name: 'View issues in this activity view in Jira (1)' })
-    const catalogLink = page.getByRole('link', { name: 'Workflow Catalog', exact: true })
     const blockerLink = page.getByRole('link', { name: 'View open blocker bugs in Jira (0)' })
     for (const colorScheme of ['light', 'dark']) {
       await page.emulateMedia({ colorScheme })
       await expect(page.locator('html.dark')).toHaveCount(colorScheme === 'dark' ? 1 : 0)
-      const color = await catalogLink.evaluate(link => getComputedStyle(link).color)
+      const color = await page.evaluate(() => {
+        const reference = document.createElement('span')
+        reference.className = 'text-blue-700 dark:text-blue-400'
+        document.body.append(reference)
+        const value = getComputedStyle(reference).color
+        reference.remove()
+        return value
+      })
       for (const link of [newIssuesLink, storageLink, activityLink, blockerLink]) {
         await expect(link).toHaveCSS('color', color)
       }
@@ -2820,7 +2826,11 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     ]) {
       await page.goto(`/#/workflow-validation/${view}`)
       await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible()
+      await expect(page.getByRole('main').getByRole('link', { name: 'Workflow Catalog', exact: true })).toHaveCount(0)
     }
+
+    await page.locator('aside nav').getByRole('button', { name: 'Workflow Catalog', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'Workflow Catalog', exact: true })).toBeVisible()
 
     await page.goto('/#/workflow-validation/workflows')
     await expect(page.getByRole('heading', { name: 'Pass Rate and Test Volume' })).toBeVisible()
