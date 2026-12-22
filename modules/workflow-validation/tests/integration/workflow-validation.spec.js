@@ -827,6 +827,12 @@ test.describe('Workflow Validation module @workflow-validation', () => {
       if (path.endsWith('/workflows')) {
         body = { tags: [], workflows: [{ workflow: 'live-workflow', workflowLabel: 'Live workflow', tags: [], runs: 1, passRate: 1, aiCost: 1, avgDuration: 3, productBugs: [], latestVerdict: 'PASS' }] }
       }
+      if (path.endsWith('/catalog/branches')) {
+        body = { branches: [{ branch: 'main', is_default_branch: true }] }
+      }
+      if (path.endsWith('/catalog/workflows')) {
+        body = { head: { branch: 'main', is_default_branch: true }, entries: [], counts: {}, comparisons: [], total: 0 }
+      }
       if (path.includes('/compare-runs')) {
         body = { runs: [{ invocationId: 'invocation-1', version: '3.6', latestTimestamp: '2026-09-15T10:00:00Z', tests: 1, executions: 1 }, { invocationId: 'invocation-0', version: '3.5', latestTimestamp: '2026-09-01T10:00:00Z', tests: 1, executions: 1 }] }
       }
@@ -1636,10 +1642,17 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(details.getByText('Issues Opened', { exact: true }).locator('..')).toHaveText('Issues Opened0')
     await expect(details.getByText('Existing Issues Encountered', { exact: true }).locator('..')).toHaveText('Existing Issues Encountered0')
     const results = page.getByRole('table').locator('tbody')
-    await expect(results.getByRole('row')).toHaveCount(22)
+    const pages = page.getByRole('navigation', { name: 'Run test result pages' })
+    await expect(pages).toContainText('Showing 1–20 of 22 tests')
+    await expect(results.getByRole('row')).toHaveCount(20)
     await expect(results.getByRole('cell', { name: 'FAIL', exact: true })).toHaveCount(2)
     await expect(results.getByRole('cell', { name: 'ERROR', exact: true })).toHaveCount(2)
     await expect(results.getByRole('cell', { name: 'SKIP', exact: true })).toHaveCount(0)
+    await pages.getByRole('button', { name: 'Next page' }).click()
+    await expect(pages).toContainText('Showing 21–22 of 22 tests')
+    await expect(results.getByRole('cell', { name: 'PASS', exact: true })).toHaveCount(2)
+    await expect(chart).toHaveText('82% passed')
+    await pages.getByRole('button', { name: 'Previous page' }).click()
     const screenshot = testInfo.outputPath('recorded-verdicts.png')
     await page.screenshot({ path: screenshot, animations: 'disabled' })
     await testInfo.attach('recorded-verdicts', { path: screenshot, contentType: 'image/png' })
@@ -1709,6 +1722,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect.poll(() => existing.evaluate(panel => panel.offsetWidth === panel.parentElement.clientWidth)).toBe(true)
     await page.screenshot({ path: testInfo.outputPath('run-overview-with-jira.png'), animations: 'disabled' })
 
+    await page.getByRole('navigation', { name: 'Run test result pages' }).getByRole('button', { name: 'Next page' }).click()
     const failed = page.getByRole('row').filter({ hasText: 'Sample workflow 24' })
     await expect(failed.getByRole('cell', { name: 'FAIL', exact: true })).toBeVisible()
     await failed.getByRole('button', { name: 'Sample workflow 24', exact: true }).press('Enter')
@@ -2818,14 +2832,68 @@ test.describe('Workflow Validation module @workflow-validation', () => {
       } })
     })
     await page.goto('/#/workflow-validation/activity')
+    const pages = page.getByRole('navigation', { name: 'Jira issue pages' })
     await expect(page.getByRole('columnheader', { name: 'Jira Created' })).toHaveAttribute('aria-sort', 'descending')
     await expect(page.getByRole('row', { name: /RHAI-1/ }).locator('time')).toHaveText('19 Dec 2026')
-    await page.getByRole('button', { name: 'Next', exact: true }).click()
+    await expect(pages).toContainText('Showing 1–1 of 3 issues')
+    await expect(pages.getByRole('button', { name: 'Previous page' })).toBeDisabled()
+    await pages.getByRole('button', { name: 'Next page' }).click()
     await expect(page.getByRole('row', { name: /RHAI-2/ }).locator('time')).toHaveText('2 Dec 2026')
     await expect(page.getByRole('row', { name: /RHAI-3/ }).getByLabel('Jira creation date unavailable')).toBeVisible()
-    await page.getByRole('button', { name: 'Prev', exact: true }).click()
+    await expect(pages).toContainText('Showing 2–3 of 3 issues')
+    await expect(pages.getByRole('button', { name: 'Next page' })).toBeDisabled()
+    await pages.getByRole('button', { name: 'Previous page' }).click()
     await expect(page.getByRole('row', { name: /RHAI-1/ })).toBeVisible()
     expect(order).toEqual(['jiraCreated', 'jiraCreated', 'jiraCreated'])
+  })
+
+  test('pages Compare results after sorting while counting all matching tests', async ({ page }) => {
+    const runs = ['target', 'baseline'].map((invocationId, index) => ({
+      invocationId, latestTimestamp: new Date(Date.UTC(2026, 10, 19 - index)).toISOString()
+    }))
+    const rows = Array.from({ length: 21 }, (_, index) => ({
+      workflow: `test-${index + 1}`, workflowLabel: `Comparison ${String(index + 1).padStart(2, '0')}`, change: 'higher'
+    }))
+    await page.route('**/api/modules/workflow-validation/filters', route =>
+      route.fulfill({ json: { testSuites: [{ value: 'release_gate', count: 2 }] } }))
+    await page.route(url => url.pathname.endsWith('/workflow-validation/compare-runs'), route => route.fulfill({ json: { runs } }))
+    await page.route(url => url.pathname.endsWith('/workflow-validation/run-compare'), route => route.fulfill({ json: { rows } }))
+    await page.goto('/#/workflow-validation/compare?testRun=release_gate')
+
+    const pages = page.getByRole('navigation', { name: 'Comparison pages' })
+    const fixed = page.getByText('Tests Fixed', { exact: true }).locator('..')
+    await expect(pages).toContainText('Showing 1–20 of 21 tests')
+    await expect(fixed).toContainText('21')
+    await pages.getByRole('button', { name: 'Next page' }).click()
+    await expect(pages).toContainText('Showing 21–21 of 21 tests')
+    await expect(page.getByRole('button', { name: 'Comparison 21', exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Comparison 01', exact: true })).toHaveCount(0)
+    await expect(fixed).toContainText('21')
+    await page.getByRole('button', { name: 'Test', exact: true }).click()
+    await expect(pages).toContainText('Showing 1–20 of 21 tests')
+    await expect(pages.getByRole('button', { name: 'Previous page' })).toBeDisabled()
+  })
+
+  test('pages tasks and findings independently within one test execution', async ({ page }) => {
+    const tasks = Array.from({ length: 21 }, (_, index) => ({ id: `task-${index}`, task: `Task ${index + 1}`, status: 'PASS' }))
+    const bugs = Array.from({ length: 21 }, (_, index) => ({
+      id: `finding-${index}`, category: 'PRODUCT_BUG', error_summary: `Finding ${index + 1}`
+    }))
+    await page.route('**/api/modules/workflow-validation/runs/paged-execution', route => route.fulfill({ json: {
+      run: { execution_id: 'paged-execution', workflow: 'Paged workflow', verdict: 'PASS' }, tasks, bugs
+    } }))
+    await page.goto('/#/workflow-validation/run-detail?runKey=paged-execution')
+    const taskPages = page.getByRole('navigation', { name: 'Test task pages' })
+    const findingPages = page.getByRole('navigation', { name: 'Test finding pages' })
+    await expect(taskPages).toContainText('Showing 1–20 of 21 tasks')
+    await expect(findingPages).toContainText('Showing 1–20 of 21 findings')
+    await taskPages.getByRole('button', { name: 'Next page' }).click()
+    await expect(page.getByText('Task 21', { exact: true })).toBeVisible()
+    await expect(page.getByText('Task 1', { exact: true })).toHaveCount(0)
+    await expect(findingPages).toContainText('Showing 1–20 of 21 findings')
+    await findingPages.getByRole('button', { name: 'Next page' }).click()
+    await expect(findingPages).toContainText('Showing 21–21 of 21 findings')
+    await expect(taskPages).toContainText('Showing 21–21 of 21 tasks')
   })
 
   test('is visible in navigation and all primary views render', async ({ page }) => {
@@ -2857,7 +2925,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await page.locator('aside nav').getByRole('button', { name: 'Workflow Catalog', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'Workflow Catalog', exact: true })).toBeVisible()
 
-    await page.goto('/#/workflow-validation/workflows')
+    await page.locator('aside nav').getByRole('button', { name: 'Trends', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'Pass Rate and Test Volume' })).toBeVisible()
     await expect(page.getByRole('heading', { name: 'Jira Issue Occurrences Over Time' })).toBeVisible()
     await expect(page.getByRole('heading', { name: 'Jira Issue Frequency by RHOAI Version' })).toBeVisible()
@@ -2898,6 +2966,43 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(page.getByRole('heading', { name: 'Live workflow' })).toBeVisible()
 
   })
+})
+
+test('restores a paged Catalog link and returns from a drill-down @workflow-validation', async ({ page }) => {
+  const main = { branch: 'main', is_default_branch: true, synced_at: '2026-12-15T10:00:00Z', sync_status: 'ok' }
+  const workflows = Array.from({ length: 27 }, (_, index) => ({
+    workflow_id: `workflow-${index + 1}`, title: `Catalog workflow ${index + 1}`, suites: ['release_gate'], latest: null
+  }))
+  await page.route('**/api/modules/workflow-validation/catalog/**', route => {
+    const url = new URL(route.request().url())
+    if (url.pathname.endsWith('/branches')) return route.fulfill({ json: { branches: [main] } })
+    if (url.pathname.endsWith('/workflows')) {
+      const offset = Number(url.searchParams.get('cursor')) || 0
+      const selected = workflows.filter(row => row.title.includes(url.searchParams.get('search') || ''))
+      return route.fulfill({ json: {
+        head: main, counts: { defined: selected.length }, comparisons: [], versions: [], total: selected.length,
+        entries: selected.slice(offset, offset + 25), nextCursor: offset + 25 < selected.length ? String(offset + 25) : null
+      } })
+    }
+    return route.fulfill({ json: { entry: { ...workflows[25], branch: 'main' }, head: main } })
+  })
+  await page.goto('/#/workflow-validation/catalog?branch=main&cursor=25')
+  const pages = page.getByRole('navigation', { name: 'Catalog pages' })
+  await expect(pages).toContainText('Showing 26–27 of 27 workflows')
+  await expect(pages.getByRole('button', { name: 'Next page' })).toBeDisabled()
+  await pages.getByRole('button', { name: 'Previous page' }).press('Enter')
+  await expect(pages).toContainText('Showing 1–25 of 27 workflows')
+  await pages.getByRole('button', { name: 'Next page' }).click()
+  await page.getByRole('link', { name: 'Catalog workflow 26', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Catalog workflow 26', exact: true })).toBeVisible()
+  await page.goBack()
+  await expect(pages).toContainText('Showing 26–27 of 27 workflows')
+  const search = page.getByRole('searchbox', { name: 'Search workflows' })
+  await search.fill('Catalog workflow 26')
+  await search.press('Enter')
+  await expect(page.getByRole('link', { name: 'Catalog workflow 26', exact: true })).toBeVisible()
+  await expect(pages).toHaveCount(0)
+  await expect(page).not.toHaveURL(/cursor=25/)
 })
 
 test('catalog loads results below the filters and preserves the branch and verdict through a run drill-down @workflow-validation', async ({ page }) => {

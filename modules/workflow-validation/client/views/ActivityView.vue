@@ -29,7 +29,7 @@
             <div>
               <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ distinct ? 'Jira Issues' : 'Jira Issue Occurrences' }}</h3>
               <span v-if="!loading" class="text-xs text-gray-500 dark:text-gray-400">
-                <JiraCountLink :value="total"
+                <JiraCountLink :value="page.total"
                   :url="distinct ? breakdown?.ticketLinks?.total : breakdown?.occurrenceLinks?.total"
                   label="issues in this activity view" :suffix="distinct ? 'issues' : 'occurrences'" />
               </span>
@@ -62,17 +62,8 @@
           </table>
           <p v-else-if="!loading" class="px-6 py-10 text-center text-sm text-gray-400 dark:text-gray-500">No Jira issues match the current filters</p>
 
-          <div class="flex items-center justify-between px-4 py-2 border-t border-gray-100 dark:border-gray-700/60 text-sm">
-            <span class="text-gray-500 dark:text-gray-400">
-              <template v-if="!loading">Showing {{ bugs.length }} of {{ total }}</template>
-            </span>
-            <div class="flex items-center gap-2">
-              <button class="px-3 py-1 rounded-lg border border-gray-200 dark:border-gray-600 text-gray-600 dark:text-gray-300 disabled:opacity-40 hover:bg-gray-50 dark:hover:bg-gray-700"
-                :disabled="!cursorHistory.length || loading" @click="previous">Prev</button>
-              <button class="px-3 py-1 rounded-lg border border-gray-200 dark:border-gray-600 text-gray-600 dark:text-gray-300 disabled:opacity-40 hover:bg-gray-50 dark:hover:bg-gray-700"
-                :disabled="!nextCursor || loading" @click="next">Next</button>
-            </div>
-          </div>
+          <WorkflowPagination label="Jira issue pages" :items="distinct ? 'issues' : 'occurrences'" :page="page"
+            :loading="loading" @previous="load(paging.previous())" @next="load(paging.next())" />
         </div>
       </template>
     </WorkflowLoadingResults>
@@ -89,7 +80,9 @@ import BugRow from '../components/BugRow.vue'
 import OpenPriorityBugsPanel from '../components/OpenPriorityBugsPanel.vue'
 import JiraBreakdownCharts from '../components/JiraBreakdownCharts.vue'
 import WorkflowLoadingResults from '../components/WorkflowLoadingResults.vue'
+import WorkflowPagination from '../components/WorkflowPagination.vue'
 import '../styles/mobile-menu.css'
+import { useCursorPagination } from '../composables/useWorkflowPagination'
 import { syncQueryParams, useWorkflowValidation } from '../composables/useWorkflowValidation'
 
 const { getBugs, getOpenPriorityBugs } = useWorkflowValidation()
@@ -119,11 +112,8 @@ let writingParams = false
 
 const bugs = ref([])
 const distinct = ref(initialParams.distinct !== 'false')
-const total = ref(0)
-const size = ref(50)
-const cursor = ref('')
-const nextCursor = ref(null)
-const cursorHistory = ref([])
+const paging = useCursorPagination()
+const { page } = paging
 const filtersReady = ref(false)
 const filtersLoading = ref(true)
 const loading = ref(false)
@@ -147,8 +137,8 @@ function issueScope({ version, testSuite, invocationId, workflow, q, dateFrom, d
   return { version, testSuite, invocationId, workflow, q, dateFrom, dateTo, fbc, includeInternal }
 }
 
-async function load() {
-  if (!filtersReady.value) return
+async function load(target = paging.current()) {
+  if (!target || !filtersReady.value) return
   issueRequest?.abort()
   const request = new AbortController()
   issueRequest = request
@@ -158,12 +148,11 @@ async function load() {
   unreachable.value = ''
   try {
     const data = await getBugs({
-      ...issueScope(applied), cursor: cursor.value, size: size.value, distinct: useDistinct, includeFbc: true, sortBy: 'jiraCreated'
+      ...issueScope(applied), cursor: target.cursor, size: 50, distinct: useDistinct, includeFbc: true, sortBy: 'jiraCreated'
     }, { signal: request.signal })
     if (request.signal.aborted) return
     bugs.value = data.bugs
-    total.value = data.total
-    nextCursor.value = data.nextCursor
+    paging.accept(target, data.bugs.length, data.total, data.nextCursor)
     Object.assign(kpis, { existing: null }, data.kpis)
     byAction.value = data.byAction || []
     hasLoaded.value = true
@@ -172,9 +161,8 @@ async function load() {
     finally { writingParams = false }
   } catch (err) {
     if (request.signal.aborted) return
-    if (cursor.value && err.data?.code === 'STALE_CURSOR') {
-      cursor.value = ''
-      cursorHistory.value = []
+    if (target.cursor && err.data?.code === 'STALE_CURSOR') {
+      paging.reset()
       return load()
     }
     if (err.status === 503 || err.data?.code === 'OS_UNREACHABLE') {
@@ -216,10 +204,8 @@ async function refreshJira() {
   if (await loadPriority(true)) await load()
 }
 
-function reload() { cursor.value = ''; cursorHistory.value = []; load(); loadPriority() }
+function reload() { paging.reset(); load(); loadPriority() }
 function openTest(executionId) { nav.navigateTo('run-detail', { runKey: executionId }) }
-function next() { cursorHistory.value.push(cursor.value); cursor.value = nextCursor.value; load() }
-function previous() { cursor.value = cursorHistory.value.pop() || ''; load() }
 function abortRequests() {
   priorityRequest?.abort()
   issueRequest?.abort()

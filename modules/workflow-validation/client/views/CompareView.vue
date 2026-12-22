@@ -66,7 +66,7 @@
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="row in sortedRows" :key="row.workflow" class="border-b border-gray-50 dark:border-gray-700/40">
+                <tr v-for="row in visibleRows" :key="row.workflow" class="border-b border-gray-50 dark:border-gray-700/40">
                   <td class="px-5 py-3 font-medium text-gray-800 dark:text-gray-200">
                     <button class="text-left hover:text-blue-600 dark:hover:text-blue-400" @click="openTrend(row)">{{ row.workflowLabel || row.workflow }}</button>
                   </td>
@@ -90,6 +90,8 @@
               </tbody>
             </table>
           </div>
+          <WorkflowPagination label="Comparison pages" items="tests" :page="page" :loading="loading" multiple-only
+            @previous="goToPage" @next="goToPage" />
         </div>
       </template>
     </WorkflowLoadingResults>
@@ -103,6 +105,8 @@ import MetricCard from '../components/MetricCard.vue'
 import ProductBugStatus from '../components/ProductBugStatus.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import WorkflowLoadingResults from '../components/WorkflowLoadingResults.vue'
+import WorkflowPagination from '../components/WorkflowPagination.vue'
+import { useListPagination } from '../composables/useWorkflowPagination'
 import { compareTableValues, recordedTestOutcome, filters, formatDate, formatSuiteName, syncQueryParams, useWorkflowValidation } from '../composables/useWorkflowValidation'
 
 const nav = inject('moduleNav')
@@ -133,6 +137,7 @@ function sortValue(row) {
   return row[sortBy.value]
 }
 const sortedRows = computed(() => [...scopedRows.value].sort((a, b) => compareTableValues(sortValue(a), sortValue(b), sortDir.value)))
+const { rows: visibleRows, page, goTo: goToPage } = useListPagination(sortedRows, [selectedRun, baseline, target, selectedTest, sortBy, sortDir])
 const scopedSummary = computed(() => scopedRows.value.reduce((summary, row) => {
   if (row.change === 'higher') summary.higher += 1
   if (row.change === 'lower') summary.lower += 1

@@ -157,10 +157,8 @@
             </tbody>
           </table>
         </div>
-        <nav aria-label="Recent run pages" class="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
-          <p aria-live="polite" class="text-sm text-gray-600 dark:text-gray-300">Showing {{ page.start }}–{{ page.end }} of {{ page.total }} runs</p>
-          <div class="flex gap-3"><button type="button" aria-label="Previous page" :disabled="loading || page.previousCursor === null" :class="buttonClass" @click="loadPage(page.previousCursor)">Previous</button><button type="button" aria-label="Next page" :disabled="loading || page.nextCursor === null" :class="buttonClass" @click="loadPage(page.nextCursor)">Next</button></div>
-        </nav>
+        <WorkflowPagination label="Recent run pages" items="runs" :page="page" :loading="loading"
+          @previous="loadPage" @next="loadPage" />
         <p class="border-t border-gray-100 px-5 py-3 text-xs text-gray-500 dark:border-gray-700 dark:text-gray-400">— means a count is unavailable. For a suite run, Workflows shows planned workflows with a recorded result / planned workflows. Passed, Failed, and Skipped count tasks.</p>
       </div>
     </WorkflowLoadingResults>
@@ -170,6 +168,7 @@
 <script setup>
 import externalSuiteValues from '../../lib/external-suites.json'
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import WorkflowPagination from '../components/WorkflowPagination.vue'
 import { X } from 'lucide-vue-next'
 import { formatSuiteName, syncQueryParams, useWorkflowValidation } from '../composables/useWorkflowValidation'
 import { useTrackedWorkflowLoad } from '../composables/useWorkflowLoadProgress'

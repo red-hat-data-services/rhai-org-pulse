@@ -25,7 +25,7 @@
     </div>
 
     <ul v-if="issues.length" aria-label="Open high-priority Jira bugs" class="divide-y divide-gray-100 border-t border-gray-100 dark:divide-gray-700 dark:border-gray-700">
-      <li v-for="issue in issues" :key="issue.key" class="grid min-w-0 gap-x-4 gap-y-2 px-4 py-3 text-sm sm:px-5 lg:grid-cols-[10rem_minmax(0,1fr)_minmax(0,10rem)_7rem]">
+      <li v-for="issue in visibleIssues" :key="issue.key" class="grid min-w-0 gap-x-4 gap-y-2 px-4 py-3 text-sm sm:px-5 lg:grid-cols-[10rem_minmax(0,1fr)_minmax(0,10rem)_7rem]">
         <div class="flex flex-wrap items-baseline gap-x-2 gap-y-1 [overflow-wrap:anywhere]">
           <a v-if="issue.url" :href="issue.url" target="_blank" rel="noopener noreferrer"
             class="font-semibold text-primary-700 underline underline-offset-2 hover:text-primary-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:text-primary-300">
@@ -53,12 +53,16 @@
         </dl>
       </li>
     </ul>
+    <WorkflowPagination label="High-priority Jira issue pages" items="issues" :page="page" :loading="loading" multiple-only
+      @previous="goToPage" @next="goToPage" />
   </section>
 </template>
 
 <script setup>
 import { computed } from 'vue'
 import JiraCountLink from './JiraCountLink.vue'
+import WorkflowPagination from './WorkflowPagination.vue'
+import { useListPagination } from '../composables/useWorkflowPagination'
 import { safeExternalUrl } from '../utils/external-url'
 
 const props = defineProps({ summary: { type: Object, default: null }, loading: { type: Boolean, default: false } })
@@ -73,6 +77,7 @@ const issues = computed(() => (props.summary?.issues ?? []).map(issue => ({
   workflowLabel: issue.workflows?.join(', ') || 'Unavailable',
   age: filedAge(issue.createdAt),
 })))
+const { rows: visibleIssues, page, goTo: goToPage } = useListPagination(issues, [() => props.summary])
 
 function filedAge(createdAt) {
   const elapsed = Date.now() - Date.parse(createdAt)

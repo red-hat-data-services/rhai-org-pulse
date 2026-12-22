@@ -63,7 +63,7 @@
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="row in versionRows" :key="row.version" class="border-b border-gray-50 dark:border-gray-700/40">
+                <tr v-for="row in visibleVersions" :key="row.version" class="border-b border-gray-50 dark:border-gray-700/40">
                   <td class="px-5 py-3 font-mono text-xs">{{ row.version }}</td>
                   <td class="px-4 py-3 text-right font-mono">{{ row.runs }}</td>
                   <td class="px-4 py-3 text-right font-mono">{{ row.tests }}</td>
@@ -80,6 +80,8 @@
               </tbody>
             </table>
           </div>
+          <WorkflowPagination label="RHOAI version pages" items="versions" :page="versionPage" :loading="loading" multiple-only
+            @previous="goToVersionPage" @next="goToVersionPage" />
         </div>
         <div class="overflow-hidden rounded-xl border border-gray-100 bg-white shadow-sm dark:border-gray-700/60 dark:bg-gray-800">
           <div class="border-b border-gray-100 px-6 py-4 dark:border-gray-700/60">
@@ -111,7 +113,7 @@
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="run in sortedRuns" :key="run.invocationId" tabindex="0" class="cursor-pointer border-b border-gray-50 hover:bg-gray-50 dark:border-gray-700/40 dark:hover:bg-gray-700/30" @click="openRun(run)" @keydown.enter="openRun(run)">
+                <tr v-for="run in visibleRuns" :key="run.invocationId" tabindex="0" class="cursor-pointer border-b border-gray-50 hover:bg-gray-50 dark:border-gray-700/40 dark:hover:bg-gray-700/30" @click="openRun(run)" @keydown.enter="openRun(run)">
                   <td class="whitespace-nowrap px-5 py-3 text-xs text-gray-500 dark:text-gray-400">
                     {{ formatDate(run.timestamp) }}
                   </td>
@@ -147,6 +149,8 @@
               </tbody>
             </table>
           </div>
+          <WorkflowPagination label="Trend run pages" items="runs" :page="runPage" :loading="loading" multiple-only
+            @previous="goToRunPage" @next="goToRunPage" />
         </div>
       </template>
     </WorkflowLoadingResults>
@@ -159,6 +163,8 @@ import TestRunBugChart from '../components/TestRunBugChart.vue'
 import TestRunBugVersionChart from '../components/TestRunBugVersionChart.vue'
 import TestRunOutcomeChart from '../components/TestRunOutcomeChart.vue'
 import WorkflowLoadingResults from '../components/WorkflowLoadingResults.vue'
+import WorkflowPagination from '../components/WorkflowPagination.vue'
+import { useListPagination } from '../composables/useWorkflowPagination'
 import { isVisibleJiraIssue } from '../utils/product-bugs'
 import { compareTableValues, defaultDateRange, formatBuildId, formatDate, formatDuration, formatPercent, formatSuiteName, runOutcomeCounts, syncQueryParams, useWorkflowValidation } from '../composables/useWorkflowValidation'
 const nav = inject('moduleNav')
@@ -216,6 +222,9 @@ const versionRows = computed(() => {
     }))
     .sort((a, b) => compareTableValues(a.version, b.version, 'desc'))
 })
+const scope = [selectedRun, selectedVersion, datePreset, dateFrom, dateTo]
+const { rows: visibleVersions, page: versionPage, goTo: goToVersionPage } = useListPagination(versionRows, scope)
+const { rows: visibleRuns, page: runPage, goTo: goToRunPage } = useListPagination(sortedRuns, [...scope, sortBy, sortDir])
 function openRun(run) {
   nav.navigateTo('overview', {
     version: run.rhoaiVersion || '',

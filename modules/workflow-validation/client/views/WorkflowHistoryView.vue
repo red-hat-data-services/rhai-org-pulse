@@ -69,7 +69,7 @@
               </thead>
               <tbody>
                 <tr
-                  v-for="r in sortedRuns"
+                  v-for="r in visibleRuns"
                   :key="r.id"
                   class="border-b border-gray-50 dark:border-gray-700/40 hover:bg-gray-50 dark:hover:bg-gray-700/30 cursor-pointer align-top"
                   @click="nav.navigateTo('run-detail', { runKey: r.execution_id || r.id })"
@@ -95,6 +95,8 @@
               </tbody>
             </table>
           </div>
+          <WorkflowPagination label="Workflow execution pages" items="executions" :page="page" :loading="loading" multiple-only
+            @previous="goToPage" @next="goToPage" />
         </div>
       </template>
     </WorkflowLoadingResults>
@@ -112,6 +114,8 @@ import {
 import MetricCard from '../components/MetricCard.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import WorkflowLoadingResults from '../components/WorkflowLoadingResults.vue'
+import WorkflowPagination from '../components/WorkflowPagination.vue'
+import { useListPagination } from '../composables/useWorkflowPagination'
 import { isVisibleJiraIssue, isVisibleFinding } from '../utils/product-bugs'
 import { compareTableValues, displayedOutcomeCounts, recordedTestOutcome, filterQueryValues, hydrateFilters, syncQueryParams, useWorkflowValidation, formatDuration, formatPercent, formatDate, formatRatio } from '../composables/useWorkflowValidation'
 
@@ -141,6 +145,7 @@ const runsWithBugs = computed(() => runs.value.map((run) => ({
 })))
 const sortedRuns = computed(() => [...runsWithBugs.value].sort((a, b) =>
   compareTableValues(a[sortBy.value], b[sortBy.value], sortDir.value)))
+const { rows: visibleRuns, page, goTo: goToPage } = useListPagination(sortedRuns, [workflow, sortBy, sortDir])
 const historyOutcomes = computed(() => displayedOutcomeCounts(runsWithBugs.value, recordedTestOutcome))
 const latestBadge = computed(() => runsWithBugs.value.length ? recordedTestOutcome(runsWithBugs.value[runsWithBugs.value.length - 1]) : '—')
 

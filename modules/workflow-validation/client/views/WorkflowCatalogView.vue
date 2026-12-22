@@ -3,10 +3,12 @@ import { computed, inject, onBeforeUnmount, ref, watch } from 'vue'
 import testSuiteDiagramAsset from '../assets/test-suite-structure-dark.png'
 import StatusBadge from '../components/StatusBadge.vue'
 import WorkflowLoadingResults from '../components/WorkflowLoadingResults.vue'
+import WorkflowPagination from '../components/WorkflowPagination.vue'
 import externalSuiteValues from '../../lib/external-suites.json'
 import { useTrackedWorkflowLoad } from '../composables/useWorkflowLoadProgress'
 import { formatDate, formatDuration, formatSuiteName, recordedTestOutcome } from '../composables/useWorkflowValidation'
-import { catalogControl, catalogFilters, catalogHref, catalogLink, catalogRequest } from '../composables/useWorkflowCatalog'
+import { CATALOG_PAGE_SIZE, catalogControl, catalogFilters, catalogHref, catalogLink, catalogRequest } from '../composables/useWorkflowCatalog'
+import { offsetPagination, useListPagination } from '../composables/useWorkflowPagination'
 
 // A Vite timestamp routes module assets to the frontend in development.
 const testSuiteStructure = import.meta.env.DEV ? `${testSuiteDiagramAsset}?t=0` : testSuiteDiagramAsset
@@ -85,6 +87,7 @@ async function load(filters) {
         .finally(() => { branchesPending = null })
       const data = await branchesPending
       if (signal.aborted) return
+      if (!Array.isArray(data.branches)) throw new Error('Invalid catalog branches response')
       branches.value = data.branches
     }
     if (!branches.value.length) return
@@ -128,7 +131,15 @@ const versionOptions = computed(() => {
   return result.value.versions
 })
 const listSettings = computed(() => ({ ...params.value, branch: currentBranch.value }))
-const pageNumber = computed(() => Math.floor((Number(params.value.cursor) || 0) / 25) + 1)
+const page = computed(() => {
+  const { entries, total, nextCursor, filters } = result.value
+  return offsetPagination(filters.cursor, entries.length, total, CATALOG_PAGE_SIZE, nextCursor)
+})
+const comparisonPage = useListPagination(() => result.value?.comparisons || [], [
+  currentBranch, () => params.value.compare, () => params.value.suite, () => params.value.externalOnly
+])
+const { rows: visibleComparisons, page: comparisonPagination } = comparisonPage
+function changePage(cursor) { update({ cursor }) }
 const detailHref = row => catalogHref('catalog-detail', { ...listSettings.value, workflowId: row.workflow_id })
 const executionHref = (row, execution = row.latest) => catalogHref('run-detail', {
   runKey: execution.execution_id,
@@ -302,18 +313,17 @@ const executionHref = (row, execution = row.latest) => catalogHref('run-detail',
             </tbody>
           </table>
         </div>
-        <nav v-if="result.total > 25 || params.cursor" aria-label="Catalog pages" class="flex items-center justify-end gap-3 text-sm">
-          <button type="button" :class="catalogControl" :disabled="loading || pageNumber === 1" @click="update({ cursor: String(Math.max(0, (Number(params.cursor) || 0) - 25)) })">Previous</button>
-          <span>Page {{ pageNumber }} of {{ Math.max(1, Math.ceil(result.total / 25)) }}</span>
-          <button type="button" :class="catalogControl" :disabled="loading || !result.nextCursor" @click="update({ cursor: result.nextCursor })">Next</button>
-        </nav>
+        <WorkflowPagination label="Catalog pages" items="workflows" :page="page" :loading="loading" multiple-only
+          @previous="changePage" @next="changePage" />
         <details v-if="result.comparisons.length" class="rounded-lg border border-gray-200 p-4 dark:border-gray-700">
           <summary class="cursor-pointer text-sm font-medium">Only on main ({{ result.comparisons.length }})</summary>
           <ul class="mt-2 grid gap-1 text-sm">
-            <li v-for="item in result.comparisons" :key="item.workflow_id">
+            <li v-for="item in visibleComparisons" :key="item.workflow_id">
               <a :href="catalogHref('catalog-detail', { ...listSettings, branch: 'main', workflowId: item.workflow_id })" :class="catalogLink">{{ item.title }}</a>
             </li>
           </ul>
+          <WorkflowPagination label="Catalog comparison pages" items="workflows" :page="comparisonPagination"
+            :loading="loading" multiple-only @previous="comparisonPage.goTo" @next="comparisonPage.goTo" />
         </details>
       </div>
     </WorkflowLoadingResults>

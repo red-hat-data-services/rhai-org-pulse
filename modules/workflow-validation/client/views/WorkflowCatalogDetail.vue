@@ -3,9 +3,11 @@ import { computed, inject, onBeforeUnmount, ref, watch } from 'vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import MarkdownContent from '../components/MarkdownContent.vue'
 import WorkflowLoadingResults from '../components/WorkflowLoadingResults.vue'
+import WorkflowPagination from '../components/WorkflowPagination.vue'
 import externalSuiteValues from '../../lib/external-suites.json'
 import { useTrackedWorkflowLoad } from '../composables/useWorkflowLoadProgress'
-import { catalogControl, catalogFilters, catalogHref, catalogLink, catalogRequest, catalogWorkflowPath } from '../composables/useWorkflowCatalog'
+import { CATALOG_PAGE_SIZE, catalogControl, catalogFilters, catalogHref, catalogLink, catalogRequest, catalogWorkflowPath } from '../composables/useWorkflowCatalog'
+import { offsetPagination, useListPagination } from '../composables/useWorkflowPagination'
 import { formatDate, formatDuration, formatSuiteName, recordedTestOutcome } from '../composables/useWorkflowValidation'
 
 const nav = inject('moduleNav')
@@ -29,14 +31,20 @@ const loadingLabel = computed(() => {
 })
 let detailRequest, pageRequest
 
-const plans = computed(() => {
+function groupPlans(tasks) {
   const grouped = new Map()
-  for (const task of entry.value?.tasks || []) {
+  for (const task of tasks) {
     if (!grouped.has(task.plan)) grouped.set(task.plan, [])
     grouped.get(task.plan).push(task)
   }
   return grouped
-})
+}
+const plans = computed(() => groupPlans(entry.value?.tasks || []))
+const taskPaging = useListPagination(() => [...plans.value.values()].flat(), [path, tab])
+const { page: taskPage } = taskPaging
+const visiblePlans = computed(() => groupPlans(taskPaging.rows.value))
+const detailsPage = computed(() => offsetPagination(params.value.detailCursor, page.value?.entries.length || 0,
+  page.value?.total || 0, CATALOG_PAGE_SIZE, page.value?.nextCursor))
 
 const fields = computed(() => {
   const workflow = entry.value || {}
@@ -60,6 +68,7 @@ function jiraHref(key) {
 }
 function executionHref(id) {
   const back = new URLSearchParams({ ...settings.value, workflowId: params.value.workflowId })
+  if (params.value.detailCursor) back.set('detailCursor', params.value.detailCursor)
   return catalogHref('run-detail', { runKey: id, catalogReturn: back.toString(), catalogTab: tab.value })
 }
 function changeTab(next) {
@@ -141,8 +150,8 @@ onBeforeUnmount(() => { detailRequest?.abort(); pageRequest?.abort() })
           <div class="space-y-3">
             <h3 class="text-lg font-semibold">Committed task plans</h3>
             <p v-if="!plans.size" class="text-sm text-gray-500 dark:text-gray-400">No committed plan</p>
-            <details v-for="[name, tasks] in plans" :key="name" open class="rounded-lg border border-gray-200 p-4 dark:border-gray-700">
-              <summary class="cursor-pointer font-medium">{{ name }} ({{ tasks.length }})</summary>
+            <details v-for="[name, tasks] in visiblePlans" :key="name" open class="rounded-lg border border-gray-200 p-4 dark:border-gray-700">
+              <summary class="cursor-pointer font-medium">{{ name }} ({{ plans.get(name).length }})</summary>
               <ol class="mt-3 divide-y divide-gray-100 dark:divide-gray-700">
                 <li v-for="task in tasks" :key="`${task.ordinal}-${task.title}`" class="space-y-1 py-3 text-sm">
                   <div class="font-medium">{{ task.ordinal }} · {{ task.title }}</div>
@@ -153,6 +162,8 @@ onBeforeUnmount(() => { detailRequest?.abort(); pageRequest?.abort() })
                 </li>
               </ol>
             </details>
+            <WorkflowPagination label="Committed task pages" items="tasks" :page="taskPage" :loading="loading" multiple-only
+              @previous="taskPaging.goTo" @next="taskPaging.goTo" />
           </div>
         </template>
         <p v-else-if="pageError" role="alert" class="text-red-700 dark:text-red-300">{{ pageError }}</p>
@@ -188,10 +199,9 @@ onBeforeUnmount(() => { detailRequest?.abort(); pageRequest?.abort() })
             <p v-else class="text-sm text-gray-500 dark:text-gray-400">No findings on this page.</p>
           </section>
         </div>
-        <nav v-if="tab !== 'definition' && (page?.nextCursor || params.detailCursor)" aria-label="Workflow detail pages" class="flex justify-end gap-3">
-          <button type="button" :class="catalogControl" :disabled="!Number(params.detailCursor)" @click="changePage(String(Math.max(0, Number(params.detailCursor) - 25)))">Previous</button>
-          <button type="button" :class="catalogControl" :disabled="!page?.nextCursor" @click="changePage(page.nextCursor)">Next</button>
-        </nav>
+        <WorkflowPagination v-if="tab !== 'definition' && !pageError" label="Workflow detail pages"
+          :items="tab === 'runs' ? 'runs' : 'findings'" :page="detailsPage" :loading="loadingPage" multiple-only
+          @previous="changePage" @next="changePage" />
       </div>
     </WorkflowLoadingResults>
   </section>

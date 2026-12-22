@@ -2,6 +2,7 @@ import { reactive } from 'vue'
 import { apiRequest } from '@shared/client/services/api'
 import { isVisibleJiraIssue } from '../utils/product-bugs'
 import { useTrackedWorkflowLoad } from './useWorkflowLoadProgress'
+import { WORKFLOW_PAGE_SIZE } from './useWorkflowPagination'
 
 const BASE = '/modules/workflow-validation'
 const EMPTY_FILTER_OPTIONS = { versions: [], providers: [], models: [], workflows: [], testSuites: [] }
@@ -247,7 +248,7 @@ export function runOutcomeCounts(run = {}) {
 
 // ─── API ───
 
-export const RECENT_RUNS_PAGE_SIZE = 20
+export const RECENT_RUNS_PAGE_SIZE = WORKFLOW_PAGE_SIZE
 
 export function useWorkflowValidation() {
   const track = useTrackedWorkflowLoad()
@@ -260,7 +261,7 @@ export function useWorkflowValidation() {
   })
   const getOverview = (extra = {}) => withFilters('overview', ['version', 'dateFrom', 'dateTo', 'testSuite', 'invocationId'], extra)
   const getCharts = (extra = {}) => withFilters('charts', ['version', 'dateFrom', 'dateTo', 'testSuite', 'invocationId'], extra)
-  const getRuns = (cursor = '', size = 25, sorting = {}) => withFilters('runs', ['version', 'verdict', 'workflow', 'q', 'testSuite', 'invocationId', 'dateFrom', 'dateTo'], { cursor, size, ...sorting })
+  const getRuns = (cursor = '', size = 25, sorting = {}, options) => withFilters('runs', ['version', 'verdict', 'workflow', 'q', 'testSuite', 'invocationId', 'dateFrom', 'dateTo'], { cursor, size, ...sorting }, options)
   const getRun = (executionId, ...options) => request('run-detail', `runs/${encodeURIComponent(executionId)}`, ...options)
   const getBugs = (params, options) => request('bugs', `bugs${buildQuery(params, {})}`, options)
   const getJiraFbcFragments = (options) => request('jira-fbc-fragments', 'bugs/fbc-fragments', options)

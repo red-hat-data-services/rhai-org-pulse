@@ -25,6 +25,15 @@ step through each filter edit. Empty values are intentional: they preserve
 explicit choices such as “All versions” and “All time” instead of allowing
 future defaults to change a saved view.
 
+## Pagination
+
+Workflow Validation lists use a shared pager with a row range and Previous and
+Next controls. Each list keeps its own page. Applying filters, search, or sorting
+starts that list at the first page. Lists that load all results display 20 rows
+per page. Runs, Jira, Test Results, and Catalog use the sizes supplied to their
+existing APIs. Runs and Catalog can restore pages from saved links. Totals and
+charts use the full filtered results.
+
 ## Version summary
 
 Recent Runs summarizes workflow executions, task outcomes, and total bugs for

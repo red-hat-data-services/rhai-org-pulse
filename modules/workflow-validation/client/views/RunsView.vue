@@ -75,31 +75,23 @@
           </table>
         </div>
 
-        <!-- Pagination -->
-        <div class="flex items-center justify-between px-5 py-3 border-t border-gray-100 dark:border-gray-700/60 text-sm">
-          <span class="text-gray-500 dark:text-gray-400">
-            Showing {{ runs.length }} of {{ total }}
-          </span>
-          <div class="flex items-center gap-2">
-            <button class="px-3 py-1 rounded-lg border border-gray-200 dark:border-gray-600 text-gray-600 dark:text-gray-300 disabled:opacity-40 hover:bg-gray-50 dark:hover:bg-gray-700"
-              :disabled="!cursorHistory.length || loading" @click="previous">Prev</button>
-            <button class="px-3 py-1 rounded-lg border border-gray-200 dark:border-gray-600 text-gray-600 dark:text-gray-300 disabled:opacity-40 hover:bg-gray-50 dark:hover:bg-gray-700"
-              :disabled="!nextCursor || loading" @click="next">Next</button>
-          </div>
-        </div>
+        <WorkflowPagination label="Test result pages" items="tests" :page="page" :loading="loading"
+          @previous="load(paging.previous())" @next="load(paging.next())" />
       </div>
     </template>
   </div>
 </template>
 
 <script setup>
-import { inject, onMounted, ref } from 'vue'
+import { inject, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ServerCrash as ServerCrashIcon, X as XIcon } from 'lucide-vue-next'
 import FilterBar from '../components/FilterBar.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import WorkflowSummary from '../components/WorkflowSummary.vue'
 import ProductBugStatus from '../components/ProductBugStatus.vue'
+import WorkflowPagination from '../components/WorkflowPagination.vue'
 import { useCostVisibility } from '../composables/useCostVisibility'
+import { useCursorPagination } from '../composables/useWorkflowPagination'
 import {
   recordedTestOutcome, filterQueryValues, filters, hydrateFilters, syncQueryParams, useWorkflowValidation, formatUsd, formatDuration, formatDate, formatRatio
 } from '../composables/useWorkflowValidation'
@@ -111,39 +103,40 @@ const { getRuns } = useWorkflowValidation()
 const costsVisible = useCostVisibility()
 
 const runs = ref([])
-const total = ref(0)
-const size = ref(25)
-const cursor = ref('')
-const nextCursor = ref(null)
-const cursorHistory = ref([])
+const paging = useCursorPagination()
+const { page } = paging
 const loading = ref(false)
 const unreachable = ref('')
 const sortBy = ref('timestamp')
 const sortDir = ref('desc')
+let request
 
-async function load() {
+async function load(target = paging.current()) {
+  if (!target) return
+  request?.abort()
+  request = new AbortController()
+  const { signal } = request
   loading.value = true
   unreachable.value = ''
   try {
-    const data = await getRuns(cursor.value, size.value, { sortBy: sortBy.value, sortDir: sortDir.value })
+    const data = await getRuns(target.cursor, 25, { sortBy: sortBy.value, sortDir: sortDir.value }, { signal })
+    if (signal.aborted) return
     runs.value = data.runs
-    total.value = data.total
-    nextCursor.value = data.nextCursor
+    paging.accept(target, data.runs.length, data.total, data.nextCursor)
     syncQueryParams(nav, filterQueryValues(FILTER_KEYS))
   } catch (err) {
+    if (signal.aborted) return
     if (err.status === 503 || err.data?.code === 'OS_UNREACHABLE') {
       unreachable.value = err.data?.error || err.message
     } else {
       unreachable.value = err.message || 'Failed to load tests'
     }
   } finally {
-    loading.value = false
+    if (!signal.aborted) loading.value = false
   }
 }
 
-function reload() { cursor.value = ''; cursorHistory.value = []; load() }
-function next() { cursorHistory.value.push(cursor.value); cursor.value = nextCursor.value; load() }
-function previous() { cursor.value = cursorHistory.value.pop() || ''; load() }
+function reload() { paging.reset(); load() }
 function clearWorkflow() { filters.workflow = ''; reload() }
 function openRun(r) { nav.navigateTo('run-detail', { runKey: r.execution_id || r.id }) }
 function setSort(column) {
@@ -156,4 +149,5 @@ function sortMark(column) { return sortBy.value === column ? (sortDir.value === 
 onMounted(() => {
   load()
 })
+onBeforeUnmount(() => request?.abort())
 </script>
