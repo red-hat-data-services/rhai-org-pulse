@@ -47,6 +47,7 @@ function mockGitHub(runs = [], jobsById = {}) {
   return { rest: {
     repos: {
       listForOrg: vi.fn(async () => ({ data: [repo('model-registry', 1), repo('unrelated', 2), repo('archived', 3, { archived: true }), repo('pr-only', 4)] })),
+      get: vi.fn(async ({ repo: name }) => ({ data: repo(name, name === 'model-registry' ? 1 : 4, { visibility: 'public' }) })),
       getBranch: vi.fn(async () => ({ data: { commit: { sha: SHA } } })),
       getContent: vi.fn(async ({ repo, ref }) => {
         if (repo === 'pr-only' && ref === SHA) throw notFound();
@@ -122,9 +123,34 @@ describe('component build release check discovery and evidence', () => {
     const time = Date.parse(snapshot.discovery.scannedAt) + 100;
     await fetchFrom(github, snapshot, time);
     expect(github.rest.repos.listForOrg).toHaveBeenCalledTimes(1);
+    expect(github.rest.repos.get).toHaveBeenCalledTimes(2);
     expect(snapshot.repos[0].workflows[0].runs).toHaveLength(HISTORY_LIMIT);
     expect(snapshot.repos[0].workflows[0].runs[0].id).toBe(HISTORY_LIMIT + 2);
     expect(github.rest.actions.listWorkflowRuns).toHaveBeenCalledWith(expect.objectContaining({ per_page: HISTORY_LIMIT, event: 'pull_request' }));
+  });
+
+  it('revalidates visibility before any Actions calls or reuse of cached repository evidence', async () => {
+    const github = mockGitHub([run(1)], { 1: [build(1)] });
+    const initial = await fetchFrom(github);
+    const { repos, actions } = github.rest;
+    const time = Date.parse(initial.discovery.scannedAt) + 100;
+    const get = repos.get.getMockImplementation();
+    repos.get.mockImplementation(async (params) => params.repo === 'model-registry'
+      ? { data: repo(params.repo, 1, { visibility: 'private', private: true }) }
+      : get(params));
+    actions.listWorkflowRuns.mockClear();
+    actions.listJobsForWorkflowRunAttempt.mockClear();
+    actions.listWorkflowRunArtifacts.mockClear();
+
+    const next = await fetchFrom(github, initial, time);
+    expect(next.repos.map(({ repo }) => repo)).toEqual(['opendatahub-io/pr-only']);
+    for (const operation of [actions.listWorkflowRuns, actions.listJobsForWorkflowRunAttempt, actions.listWorkflowRunArtifacts]) {
+      expect(operation).not.toHaveBeenCalledWith(expect.objectContaining({ repo: 'model-registry' }));
+    }
+    repos.get.mockRejectedValue(notFound());
+    expect((await fetchFrom(github, initial, time)).repos).toEqual([]);
+    repos.get.mockRejectedValue(Object.assign(new Error('API unavailable'), { status: 503 }));
+    await expect(fetchFrom(github, initial, time)).rejects.toThrow(/Repository visibility check.*503/);
   });
 
   it('fails a partial org scan, unrelated run or incomplete jobs response rather than publishing partial inventory', async () => {

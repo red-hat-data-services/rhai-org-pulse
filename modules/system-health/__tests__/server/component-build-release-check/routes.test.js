@@ -13,6 +13,7 @@ async function harness({ token = 'test-token', beforeWrite } = {}) {
   const github = vi.fn(async (url) => {
     const path = new URL(url).pathname;
     if (path.startsWith('/orgs/')) return Response.json(org);
+    if (path === '/repos/opendatahub-io/feast') return Response.json({ ...org[0], visibility: 'public' });
     if (path.endsWith('/actions/workflows')) return Response.json({ workflows: [
       { path: '.github/workflows/pr-build-validation.yml', name: 'PR Build Validation', state: 'active', id: 11 }
     ] });

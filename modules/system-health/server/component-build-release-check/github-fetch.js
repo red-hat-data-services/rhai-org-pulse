@@ -232,9 +232,29 @@ function freshInventory(previous, now) {
   })) };
 }
 
+async function isStillPublic(octokit, repo, signal) {
+  try {
+    const { data } = await octokit.rest.repos.get(repoParams(repo.repo));
+    signal.throwIfAborted();
+    if (typeof data?.visibility !== 'string' || typeof data.private !== 'boolean' || !positiveId(data.id)) {
+      throw new Error('Unexpected repository visibility response');
+    }
+    return data.visibility === 'public' && data.private === false && data.id === repo.repoId &&
+      data.full_name === repo.repo && !data.archived && !data.disabled;
+  } catch (error) {
+    signal.throwIfAborted();
+    if (error.status === 404) return false;
+    throw safeError('Repository visibility check', repo.repo, error);
+  }
+}
+
 async function fetchSnapshot(octokit, signal, previous, now = Date.now()) {
-  const inventory = freshInventory(previous, now) || await discover(octokit, signal);
+  const cached = freshInventory(previous, now);
+  const inventory = cached || await discover(octokit, signal);
   const repos = await mapBounded(inventory.repos, async (repo) => {
+    // Discovery caches workflow definitions, not authorization. An App token
+    // may retain access when a repo goes private after a public scan.
+    if (cached && !await isStillPublic(octokit, repo, signal)) return null;
     const workflows = [];
     for (const workflow of repo.workflows) {
       try {
@@ -267,7 +287,7 @@ async function fetchSnapshot(octokit, signal, previous, now = Date.now()) {
     return { ...repo, coverageNote: Object.hasOwn(LIMITATIONS, repo.repo) ? LIMITATIONS[repo.repo] : null, workflows };
   }, signal);
   signal.throwIfAborted();
-  return { schemaVersion: 2, lastSyncedAt: new Date().toISOString(), discovery: inventory.discovery, repos };
+  return { schemaVersion: 2, lastSyncedAt: new Date().toISOString(), discovery: inventory.discovery, repos: repos.filter(Boolean) };
 }
 
 module.exports = { HISTORY_LIMIT, LANES, GitHubEvidenceError, combineStatuses, fetchSnapshot };

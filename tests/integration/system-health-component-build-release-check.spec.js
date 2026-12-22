@@ -119,4 +119,22 @@ test.describe('Component build release checks @system-health', () => {
     await expect(page.getByRole('alert')).toContainText('Showing the last successful snapshot. Could not save fresh evidence.');
     await expect(page.getByRole('table').getByRole('row')).toHaveCount(3);
   });
+
+  test('removes repositories no longer present in the public snapshot after refresh', async ({ page }) => {
+    let snapshot = fixture;
+    await page.route(`${api}/summary`, async (route) => route.fulfill({
+      json: await readSummary({ readFromStorage: async (key) => key === REPORTS_KEY ? snapshot : null })
+    }));
+    await page.route('**/api/whoami', (route) => route.fulfill({ json: { email: 'admin@example.test', isAdmin: true } }));
+    await page.route(`${api}/refresh`, (route) => {
+      snapshot = { ...fixture, repos: fixture.repos.filter(({ repo }) => repo !== 'opendatahub-io/model-registry') };
+      return route.fulfill({ json: { status: 'success' } });
+    });
+    await page.goto(pagePath);
+    const table = page.getByRole('table');
+    await expect(table.getByRole('button', { name: 'model-registry', exact: true })).toBeVisible();
+    await page.getByRole('main').getByRole('button', { name: 'Refresh', exact: true }).click();
+    await expect(table.getByRole('button', { name: 'model-registry', exact: true })).toHaveCount(0);
+    await expect(table.getByRole('button', { name: 'ray-module-operator' })).toBeVisible();
+  });
 });
