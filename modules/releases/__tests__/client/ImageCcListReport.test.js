@@ -11,7 +11,7 @@ import ImageCcListReport from '../../client/reports/ImageCcListReport.vue'
 
 const snapshot = {
   source: { project: 'prodsec/product-definitions', branch: 'master', commitSha: 'abc123def456', fetchedAt: '2026-12-18T10:00:00.000Z' },
-  modules: [{ id: 'openshift-ai', imageCount: 2 }],
+  modules: [{ id: 'openshift-ai', imageCount: 2, wildcardCount: 1 }],
   aliases: {
     '+rhoai': {
       entries: ['jkoehler', 'lphiri', 'ugiordan'],
@@ -24,7 +24,7 @@ const snapshot = {
       sourceLocation: { file: 'data/openshift/cc_lists.json', line: 4, url: 'https://gitlab.example/agentops-alias' }
     }
   },
-  filters: { modules: ['openshift-ai'], jiraComponents: ['Pipelines', 'Serving'] },
+  filters: { modules: ['openshift-ai'], jiraComponents: ['AIPCC Ecosystems', 'Pipelines', 'Serving'] },
   rows: [
     {
       id: 'openshift-ai:image-a', module: 'openshift-ai', image: 'image-a', jiraComponent: 'Pipelines', jiraSubComponent: null, jiraComponentDisplay: 'Pipelines',
@@ -54,6 +54,15 @@ const snapshot = {
   ],
   capabilities: { demoMode: false, canCreateMergeRequest: true }
 }
+
+snapshot.rows.push({
+  ...structuredClone(snapshot.rows[0]),
+  id: 'openshift-ai:rhai/base-image-*-rhel9',
+  image: 'rhai/base-image-*-rhel9',
+  isWildcard: true,
+  jiraComponent: 'AIPCC Ecosystems',
+  jiraComponentDisplay: 'AIPCC Ecosystems'
+})
 
 function mountReport() {
   return mount(ImageCcListReport, { attachTo: document.body })
@@ -88,7 +97,25 @@ describe('ImageCcListReport', () => {
     expect(wrapper.text()).toContain('image-b')
 
     await wrapper.get('input[type="search"]').setValue('missing')
-    expect(wrapper.text()).toContain('No images match these filters')
+    expect(wrapper.text()).toContain('No entries match these filters')
+    wrapper.unmount()
+  })
+
+  it('matches a concrete image search against wildcard entries', async () => {
+    const wrapper = mountReport()
+    await flushPromises()
+
+    await wrapper.get('input[type="search"]').setValue('rhai/base-image-cpu-rhel9')
+    expect(wrapper.text()).toContain('rhai/base-image-*-rhel9')
+    expect(wrapper.text()).toContain('Wildcard')
+    expect(wrapper.text()).not.toContain('image-a')
+
+    await wrapper.findAll('button').find(button => button.text() === 'Edit').trigger('click')
+    expect(wrapper.text()).toContain('This wildcard pattern')
+    await wrapper.get('button[aria-label="Close editor"]').trigger('click')
+
+    await wrapper.get('input[type="search"]').setValue('rhai/unrelated-rhel9')
+    expect(wrapper.text()).toContain('No entries match these filters')
     wrapper.unmount()
   })
 
@@ -104,12 +131,12 @@ describe('ImageCcListReport', () => {
     const wrapper = mountReport()
     await flushPromises()
 
-    expect(wrapper.text()).toContain('Showing 1–25 of 30 images')
+    expect(wrapper.text()).toContain('Showing 1–25 of 30 entries')
     expect(wrapper.text()).toContain('image-25')
     expect(wrapper.text()).not.toContain('image-26')
 
     await wrapper.get('[data-testid="pagination-next-top"]').trigger('click')
-    expect(wrapper.text()).toContain('Showing 26–30 of 30 images')
+    expect(wrapper.text()).toContain('Showing 26–30 of 30 entries')
     expect(wrapper.text()).toContain('image-26')
     expect(wrapper.text()).not.toContain('image-01')
 
@@ -122,7 +149,8 @@ describe('ImageCcListReport', () => {
   it('opens all supported edit scopes and clears the one-time token on close', async () => {
     const wrapper = mountReport()
     await flushPromises()
-    await wrapper.findAll('button').find(button => button.text() === 'Edit').trigger('click')
+    const imageRow = wrapper.findAll('tbody tr').find(row => row.text().includes('image-a'))
+    await imageRow.get('button').trigger('click')
 
     expect(wrapper.text()).toContain('This image')
     expect(wrapper.text()).toContain('This Jira component')
@@ -132,7 +160,7 @@ describe('ImageCcListReport', () => {
     await token.setValue('one-time-token')
     await wrapper.get('button[aria-label="Close editor"]').trigger('click')
 
-    await wrapper.findAll('button').find(button => button.text() === 'Edit').trigger('click')
+    await imageRow.get('button').trigger('click')
     expect(wrapper.get('input[type="password"]').element.value).toBe('')
     wrapper.unmount()
   })

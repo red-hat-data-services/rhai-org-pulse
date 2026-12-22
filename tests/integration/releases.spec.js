@@ -61,7 +61,7 @@ test.describe('Releases Module @releases', () => {
 });
 
 test.describe('Releases Image to CC List report @releases', () => {
-  function imageCcSnapshot(rowCount = 1) {
+  function imageCcSnapshot(rowCount = 1, { includeWildcard = false } = {}) {
     const sourceLocation = (file, line, suffix) => ({
       file,
       line,
@@ -91,20 +91,41 @@ test.describe('Releases Image to CC List report @releases', () => {
         sourceLocation: sourceLocation('data/openshift/ps_modules.json', 24, '/modules/openshift-ai/private_tracker_cc_component_override/rhoai~1odh-agents-operator-rhel9')
       }
     };
-    const firstRow = { id: 'openshift-ai:rhoai/odh-agents-operator-rhel9', module: 'openshift-ai', image: 'rhoai/odh-agents-operator-rhel9', jiraComponent: 'AgentOps', jiraSubComponent: null, jiraComponentDisplay: 'AgentOps', cc };
+    const firstRow = { id: 'openshift-ai:rhoai/odh-agents-operator-rhel9', module: 'openshift-ai', image: 'rhoai/odh-agents-operator-rhel9', isWildcard: false, jiraComponent: 'AgentOps', jiraSubComponent: null, jiraComponentDisplay: 'AgentOps', cc };
     const rows = [firstRow, ...Array.from({ length: rowCount - 1 }, (_, index) => {
       const image = `rhoai/test-image-${String(index + 2).padStart(2, '0')}`;
       return { ...firstRow, id: `openshift-ai:${image}`, image };
     })];
+    if (includeWildcard) {
+      rows.push({
+        ...firstRow,
+        id: 'openshift-ai:rhai/base-image-*-rhel9',
+        image: 'rhai/base-image-*-rhel9',
+        isWildcard: true,
+        jiraComponent: 'AIPCC Ecosystems',
+        jiraComponentDisplay: 'AIPCC Ecosystems',
+        cc: {
+          ...cc,
+          embargoed: {
+            ...cc.embargoed,
+            sourceType: 'wildcard override',
+            sourceKey: 'rhai/base-image-*-rhel9',
+            storedValue: ['lmohanty', 'cheimes'],
+            expandedPeople: ['lmohanty', 'cheimes'],
+            aliasDetails: []
+          }
+        }
+      });
+    }
     return {
       source: { project: 'prodsec/product-definitions', branch: 'master', commitSha: 'abc123', fetchedAt: '2026-12-18T10:00:00.000Z' },
-      modules: [{ id: 'openshift-ai', sourceFile: 'data/openshift/ps_modules.json', aliasesFile: 'data/openshift/cc_lists.json', imageCount: rowCount }],
+      modules: [{ id: 'openshift-ai', sourceFile: 'data/openshift/ps_modules.json', aliasesFile: 'data/openshift/cc_lists.json', imageCount: rowCount, wildcardCount: includeWildcard ? 1 : 0 }],
       rows,
       aliases: {
         '+rhoai': { name: '+rhoai', entries: ['jkoehler', 'lphiri', 'ugiordan'], expandedPeople: ['jkoehler', 'lphiri', 'ugiordan'], sourceLocation: sourceLocation('data/openshift/cc_lists.json', 4, '/cc_list_aliases/+rhoai') },
         '+rhoai-agentops': { name: '+rhoai-agentops', entries: ['dsaridak', 'czaccari', 'ibaranau'], expandedPeople: ['dsaridak', 'czaccari', 'ibaranau'], sourceLocation: sourceLocation('data/openshift/cc_lists.json', 5, '/cc_list_aliases/+rhoai-agentops') }
       },
-      filters: { modules: ['openshift-ai'], jiraComponents: ['AgentOps'] },
+      filters: { modules: ['openshift-ai'], jiraComponents: includeWildcard ? ['AIPCC Ecosystems', 'AgentOps'] : ['AgentOps'] },
       capabilities: { demoMode: false, canCreateMergeRequest: true }
     };
   }
@@ -171,15 +192,28 @@ test.describe('Releases Image to CC List report @releases', () => {
     await expect(page.getByRole('button', { name: 'Edit' })).toBeDisabled();
   });
 
+  test('shows wildcard entries when a concrete image matches their pattern', async ({ page }) => {
+    await page.route('**/api/modules/releases/product-definitions/image-cc', route => route.fulfill({ json: imageCcSnapshot(1, { includeWildcard: true }) }));
+    await page.goto('/#/releases/reports?report=image-cc-list');
+
+    await page.getByRole('searchbox', { name: 'Image name' }).fill('rhai/base-image-cpu-rhel9');
+    const wildcardRow = page.locator('tbody tr').filter({ hasText: 'rhai/base-image-*-rhel9' });
+    await expect(wildcardRow).toBeVisible();
+    await expect(wildcardRow.getByText('Wildcard', { exact: true })).toBeVisible();
+    await expect(wildcardRow.locator('td').nth(4).getByText('lmohanty', { exact: true })).toBeVisible();
+    await wildcardRow.getByRole('button', { name: 'Edit' }).click();
+    await expect(page.getByText('This wildcard pattern', { exact: true })).toBeVisible();
+  });
+
   test('paginates large image lists', async ({ page }) => {
     await page.route('**/api/modules/releases/product-definitions/image-cc', route => route.fulfill({ json: imageCcSnapshot(30) }));
     await page.goto('/#/releases/reports?report=image-cc-list');
 
-    await expect(page.getByText('Showing 1–25 of 30 images')).toBeVisible();
+    await expect(page.getByText('Showing 1–25 of 30 entries')).toBeVisible();
     await expect(page.getByText('rhoai/test-image-25')).toBeVisible();
     await expect(page.getByText('rhoai/test-image-26')).toHaveCount(0);
     await page.getByRole('button', { name: 'Next page' }).click();
-    await expect(page.getByText('Showing 26–30 of 30 images')).toBeVisible();
+    await expect(page.getByText('Showing 26–30 of 30 entries')).toBeVisible();
     await expect(page.getByText('rhoai/test-image-26')).toBeVisible();
   });
 });

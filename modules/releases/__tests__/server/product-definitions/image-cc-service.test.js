@@ -27,7 +27,10 @@ function fixtureFiles() {
             'quay.io/rhoai/b': 'Pipelines',
             'quay.io/rhoai/empty': 'Model Serving',
             'rhoai/odh-agents-operator-rhel9': 'AgentOps',
-            'quay.io/rhoai/*': 'Wildcard Component'
+            'quay.io/rhoai/*': 'Wildcard Component',
+            'rhai/base-image-cpu-rhel9': 'AIPCC Ecosystems',
+            'rhai/base-image-*-rhel9': 'AIPCC Ecosystems',
+            'rhai/base-image-*-rhel10': 'AIPCC Ecosystems'
           }
         },
         default_cc: ['default-owner'],
@@ -40,7 +43,9 @@ function fixtureFiles() {
         private_tracker_cc_component_override: {
           'quay.io/rhoai/a': ['security@example.com'],
           'quay.io/rhoai/empty': [],
-          'rhoai/odh-agents-operator-rhel9': ['+rhoai', '+rhoai-agentops']
+          'rhoai/odh-agents-operator-rhel9': ['+rhoai', '+rhoai-agentops'],
+          'rhai/base-image-*-rhel9': ['lmohanty', 'cheimes', 'emacchi', 'epacific', 'fzatlouk'],
+          'rhai/base-image-*-rhel10': ['lmohanty', 'cheimes', 'emacchi', 'epacific', 'fzatlouk']
         }
       }
     }
@@ -89,19 +94,38 @@ function snapshot() {
 }
 
 describe('Product Definitions image-to-CC source service', () => {
-  it('builds exact, wildcard and module fallback rows without wildcard pseudo-images', () => {
+  it('builds exact, wildcard and module fallback rows with wildcard entries', () => {
     const result = snapshot()
     const a = result.rows.find(row => row.image === 'quay.io/rhoai/a')
     const b = result.rows.find(row => row.image === 'quay.io/rhoai/b')
+    const empty = result.rows.find(row => row.image === 'quay.io/rhoai/empty')
+    const baseRhel9 = result.rows.find(row => row.image === 'rhai/base-image-*-rhel9')
+    const baseRhel10 = result.rows.find(row => row.image === 'rhai/base-image-*-rhel10')
     const model = result.rows.find(row => row.image === 'registry/model')
+    const openshiftModule = result.modules.find(module => module.id === 'openshift-ai')
 
-    expect(result.rows.some(row => row.image.includes('*'))).toBe(false)
+    expect(openshiftModule).toMatchObject({ imageCount: 5, wildcardCount: 3 })
+    expect(result.rows.filter(row => row.image === 'rhai/base-image-*-rhel9')).toHaveLength(1)
+    expect(result.rows.filter(row => row.image === 'rhai/base-image-*-rhel10')).toHaveLength(1)
     expect(a.jiraComponentDisplay).toBe('Pipelines / Runtime')
     expect(a.cc.nonEmbargoed.sourceType).toBe('image override')
     expect(a.cc.nonEmbargoed.expandedPeople).toEqual(['alice', 'carol', 'dave@example.com'])
     expect(a.cc.embargoed.storedValue).toEqual(['security@example.com'])
     expect(b.cc.embargoed.sourceType).toBe('module default')
     expect(b.cc.embargoed.expandedPeople).toEqual(['sec-user'])
+    expect(empty.cc.nonEmbargoed.sourceType).toBe('wildcard quay.io/rhoai/*')
+    expect(baseRhel9).toMatchObject({
+      isWildcard: true,
+      jiraComponentDisplay: 'AIPCC Ecosystems',
+      componentSource: 'wildcard override'
+    })
+    expect(baseRhel9.cc.embargoed.sourceType).toBe('wildcard override')
+    expect(baseRhel9.cc.embargoed.storedValue).toEqual(['lmohanty', 'cheimes', 'emacchi', 'epacific', 'fzatlouk'])
+    expect(baseRhel9.cc.embargoed.expandedPeople).toEqual(['lmohanty', 'cheimes', 'emacchi', 'epacific', 'fzatlouk'])
+    expect(baseRhel9.cc.nonEmbargoed.sourceType).toBe('module default')
+    expect(baseRhel9.cc.nonEmbargoed.storedValue).toEqual(['default-owner'])
+    expect(baseRhel9.cc.embargoed.sourceLocation.url).toContain('/blob/abc123def456/data/openshift/ps_modules.json#L')
+    expect(baseRhel10.isWildcard).toBe(true)
     expect(model.cc.nonEmbargoed.storedValue).toEqual([])
   })
 
@@ -161,16 +185,33 @@ describe('Product Definitions image-to-CC source service', () => {
     expect(change.content).toContain('"quay.io/rhoai/b": [')
   })
 
+  it('minimally updates an existing wildcard override without creating a concrete key', () => {
+    const files = fixtureFiles()
+    const result = createSnapshot(files, 'abc123')
+    const change = applyProposal(result, files, {
+      scope: 'image', mode: 'embargoed', module: 'openshift-ai', image: 'rhai/base-image-*-rhel9',
+      jiraComponent: 'AIPCC Ecosystems', entries: ['new-security-owner']
+    })
+    const updated = JSON.parse(change.content).modules['openshift-ai'].private_tracker_cc_component_override
+
+    expect(updated['rhai/base-image-*-rhel9']).toEqual(['new-security-owner'])
+    expect(updated['rhai/base-image-cpu-rhel9']).toBeUndefined()
+    expect(updated['rhai/base-image-*-rhel10']).toEqual(['lmohanty', 'cheimes', 'emacchi', 'epacific', 'fzatlouk'])
+    expect(change.affectedImages).toEqual(['rhai/base-image-*-rhel9'])
+  })
+
   it('updates all concrete images sharing a Jira component', () => {
     const files = fixtureFiles()
     const result = createSnapshot(files, 'abc123')
     const change = applyProposal(result, files, {
-      scope: 'component', mode: 'embargoed', module: 'openshift-ai', image: 'quay.io/rhoai/b',
-      jiraComponent: 'Pipelines', entries: ['component-security']
+      scope: 'component', mode: 'embargoed', module: 'openshift-ai', image: 'rhai/base-image-cpu-rhel9',
+      jiraComponent: 'AIPCC Ecosystems', entries: ['component-security']
     })
     const updated = JSON.parse(change.content).modules['openshift-ai'].private_tracker_cc_component_override
-    expect(updated['quay.io/rhoai/b']).toEqual(['component-security'])
-    expect(change.affectedImages).toEqual(['quay.io/rhoai/b'])
+    expect(updated['rhai/base-image-cpu-rhel9']).toEqual(['component-security'])
+    expect(updated['rhai/base-image-*-rhel9']).toEqual(['lmohanty', 'cheimes', 'emacchi', 'epacific', 'fzatlouk'])
+    expect(updated['rhai/base-image-*-rhel10']).toEqual(['lmohanty', 'cheimes', 'emacchi', 'epacific', 'fzatlouk'])
+    expect(change.affectedImages).toEqual(['rhai/base-image-cpu-rhel9'])
   })
 
   it('updates module defaults and existing aliases in their owning files', () => {
