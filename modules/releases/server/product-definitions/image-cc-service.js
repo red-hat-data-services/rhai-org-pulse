@@ -138,9 +138,14 @@ function matchingWildcard(map, image) {
 
 function resolveMapValue(map, image, fallback, pointers) {
   if (map && Object.prototype.hasOwnProperty.call(map, image)) {
-    return { value: map[image], key: image, pointer: pointerJoin(pointers.override, image), sourceType: 'image override' }
+    return {
+      value: map[image],
+      key: image,
+      pointer: pointerJoin(pointers.override, image),
+      sourceType: isWildcard(image) ? 'wildcard override' : 'image override'
+    }
   }
-  const wildcard = matchingWildcard(map, image)
+  const wildcard = isWildcard(image) ? null : matchingWildcard(map, image)
   if (wildcard) {
     return { value: map[wildcard], key: wildcard, pointer: pointerJoin(pointers.override, wildcard), sourceType: `wildcard ${wildcard}` }
   }
@@ -270,21 +275,27 @@ function createSnapshot(rawFiles, commitSha, fetchedAt = new Date().toISOString(
       const components = moduleValue.components || {}
       const componentOverrides = components.override || {}
       const concreteImages = new Set()
+      const wildcardImages = new Set()
 
       for (const field of ['override', 'component_cc', 'private_tracker_cc_component_override']) {
         const map = field === 'override' ? componentOverrides : (moduleValue[field] || {})
-        for (const key of Object.keys(map)) if (!isWildcard(key)) concreteImages.add(key)
+        for (const key of Object.keys(map)) {
+          if (isWildcard(key)) wildcardImages.add(key)
+          else concreteImages.add(key)
+        }
       }
 
       const moduleMeta = {
         id: moduleId,
         sourceFile: definition.file,
         aliasesFile: definition.aliasesFile,
-        imageCount: concreteImages.size
+        imageCount: concreteImages.size,
+        wildcardCount: wildcardImages.size
       }
       modules.push(moduleMeta)
 
-      for (const image of [...concreteImages].sort()) {
+      const entries = [...concreteImages, ...wildcardImages].sort()
+      for (const image of entries) {
         const componentResolved = resolveMapValue(
           componentOverrides,
           image,
@@ -325,6 +336,7 @@ function createSnapshot(rawFiles, commitSha, fetchedAt = new Date().toISOString(
           id: `${moduleId}:${image}`,
           module: moduleId,
           image,
+          isWildcard: isWildcard(image),
           jiraComponent: jira.component,
           jiraSubComponent: jira.subComponent,
           jiraComponentDisplay: jira.display,
@@ -535,7 +547,7 @@ function applyProposal(snapshot, rawFiles, rawProposal) {
     if (proposal.scope === 'image') {
       targets = candidates.filter(row => row.image === proposal.image)
     } else if (proposal.scope === 'component') {
-      targets = candidates.filter(row => row.jiraComponentDisplay === proposal.jiraComponent)
+      targets = candidates.filter(row => !row.isWildcard && row.jiraComponentDisplay === proposal.jiraComponent)
     } else {
       targets = []
     }

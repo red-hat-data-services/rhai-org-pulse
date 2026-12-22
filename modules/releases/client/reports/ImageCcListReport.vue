@@ -114,7 +114,7 @@
       <div class="flex flex-wrap items-center justify-between gap-3 text-sm text-gray-500 dark:text-gray-400">
         <div>
           <p>
-            Showing {{ pageStart.toLocaleString() }}–{{ pageEnd.toLocaleString() }} of {{ filteredRows.length.toLocaleString() }} images
+            Showing {{ pageStart.toLocaleString() }}–{{ pageEnd.toLocaleString() }} of {{ filteredRows.length.toLocaleString() }} entries
             · {{ filteredComponentCount.toLocaleString() }} Jira components
           </p>
           <p v-if="selectedRow" class="mt-1">Selected: <span class="font-mono text-gray-700 dark:text-gray-200">{{ selectedRow.image }}</span></p>
@@ -168,7 +168,7 @@
                 <tr class="border-y border-gray-200 bg-gray-50 dark:border-gray-700 dark:bg-gray-900/60">
                   <th colspan="6" class="px-4 py-2 text-sm font-bold text-gray-800 dark:text-gray-100">
                     {{ group.component }}
-                    <span class="ml-2 font-normal text-gray-500 dark:text-gray-400">{{ group.rows.length }} image{{ group.rows.length === 1 ? '' : 's' }} on this page</span>
+                    <span class="ml-2 font-normal text-gray-500 dark:text-gray-400">{{ group.rows.length }} {{ group.rows.length === 1 ? 'entry' : 'entries' }} on this page</span>
                   </th>
                 </tr>
                 <tr
@@ -178,7 +178,10 @@
                   :class="selectedRow?.id === row.id ? 'bg-primary-50 dark:bg-primary-900/20' : ''"
                 >
                   <td class="max-w-sm px-4 py-3">
-                    <p class="break-all font-mono text-xs font-semibold text-gray-900 dark:text-gray-100">{{ row.image }}</p>
+                    <div class="flex flex-wrap items-center gap-2">
+                      <p class="break-all font-mono text-xs font-semibold text-gray-900 dark:text-gray-100">{{ row.image }}</p>
+                      <span v-if="row.isWildcard" class="rounded-full bg-orange-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-orange-800 dark:bg-orange-900/40 dark:text-orange-200">Wildcard</span>
+                    </div>
                     <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ row.module }}</p>
                   </td>
                   <td class="px-4 py-3 text-gray-700 dark:text-gray-200">
@@ -239,7 +242,7 @@
                 </tr>
               </template>
               <tr v-if="!groupedRows.length">
-                <td colspan="6" class="px-4 py-16 text-center text-gray-500 dark:text-gray-400">No images match these filters.</td>
+                <td colspan="6" class="px-4 py-16 text-center text-gray-500 dark:text-gray-400">No entries match these filters.</td>
               </tr>
             </tbody>
           </table>
@@ -323,7 +326,7 @@
             <div class="text-sm text-gray-700 dark:text-gray-200">
               <p><strong>GitLab:</strong> {{ preview.identity.name }} (@{{ preview.identity.username }})</p>
               <p><strong>File:</strong> <code>{{ preview.sourceFile }}</code></p>
-              <p><strong>Affected images:</strong> {{ preview.affectedImages.length || 'alias references below' }}</p>
+              <p><strong>Affected entries:</strong> {{ preview.affectedImages.length || 'alias references below' }}</p>
             </div>
             <ul class="list-disc space-y-1 pl-5 text-sm text-amber-800 dark:text-amber-200"><li v-for="warning in preview.warnings" :key="warning">{{ warning }}</li></ul>
             <details v-if="preview.aliasReferences.length" open>
@@ -399,12 +402,39 @@ const componentOptions = computed(() => {
   return [...new Set(rows.filter(row => !moduleFilter.value || row.module === moduleFilter.value).map(row => row.jiraComponentDisplay))].sort()
 })
 
+function globToRegExp(pattern) {
+  let output = '^'
+  for (let index = 0; index < pattern.length; index++) {
+    const char = pattern[index]
+    if (char === '*') {
+      output += '.*'
+    } else if (char === '?') {
+      output += '.'
+    } else if (char === '[') {
+      const end = pattern.indexOf(']', index + 1)
+      if (end === -1) {
+        output += '\\['
+      } else {
+        let body = pattern.slice(index + 1, end)
+        if (body.startsWith('!')) body = `^${body.slice(1)}`
+        else if (body.startsWith('^')) body = `\\${body}`
+        output += `[${body}]`
+        index = end
+      }
+    } else {
+      output += char.replace(/[\\^$+.|(){}]/g, '\\$&')
+    }
+  }
+  return new RegExp(`${output}$`)
+}
+
 const filteredRows = computed(() => {
   const search = imageSearch.value.toLowerCase()
   return (snapshot.value?.rows || []).filter(row => {
     if (moduleFilter.value && row.module !== moduleFilter.value) return false
     if (componentFilter.value && row.jiraComponentDisplay !== componentFilter.value) return false
-    if (search && !row.image.toLowerCase().includes(search)) return false
+    const image = row.image.toLowerCase()
+    if (search && !image.includes(search) && !(row.isWildcard && globToRegExp(image).test(search))) return false
     return true
   })
 })
@@ -433,7 +463,9 @@ const groupedRows = computed(() => {
 
 const editableAliases = computed(() => editorRow.value?.cc[mode.value].storedValue.filter(entry => entry.startsWith('+')) || [])
 const scopeOptions = computed(() => [
-  { id: 'image', label: 'This image', help: 'Create or replace the exact image override.' },
+  editorRow.value?.isWildcard
+    ? { id: 'image', label: 'This wildcard pattern', help: 'Replace this existing wildcard override.' }
+    : { id: 'image', label: 'This image', help: 'Create or replace the exact image override.' },
   { id: 'component', label: 'This Jira component', help: 'Replace every concrete image in this module with the same Jira component.' },
   { id: 'module', label: 'Whole module', help: 'Replace the module-level default list.' },
   ...(editableAliases.value.length ? [{ id: 'alias', label: 'An alias', help: 'Replace an existing alias and review all repository references.' }] : [])
