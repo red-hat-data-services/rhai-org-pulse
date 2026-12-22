@@ -77,7 +77,7 @@
       <div v-if="hasLoaded" class="overflow-hidden rounded-xl border border-gray-100 bg-white dark:border-gray-700 dark:bg-gray-800">
         <div ref="tableScroll" role="region" aria-label="Recent runs table" tabindex="0" @focusin="revealFocusedRow($event.target)"
           class="table-scroll relative overflow-auto focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-500">
-          <table class="compact-summary w-full min-w-[66rem] table-fixed text-left text-sm">
+          <table class="compact-summary w-full min-w-[69.5rem] table-fixed text-left text-sm">
             <caption class="sr-only">Recent Workflow Validation runs. Select a run to open its details.</caption>
             <colgroup>
               <col v-for="(width, index) in columnWidths" :key="index" :style="{ width: `${width}%` }">
@@ -110,7 +110,7 @@
                       class="ml-1 inline-block whitespace-nowrap rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-600 dark:bg-gray-700 dark:text-gray-300">Ad hoc</span>
                   </div>
                   <p v-if="run.invocationId" class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                    <span class="whitespace-nowrap font-medium">Run ID</span>{{ ' ' }}<code class="select-text [overflow-wrap:anywhere]">{{ run.invocationId }}</code>
+                    <span class="font-medium">ID:</span>{{ ' ' }}<code class="select-text [overflow-wrap:anywhere]">{{ run.invocationId }}</code>
                   </p>
                 </td>
                 <td class="break-words px-5 py-4 font-mono text-xs text-gray-600 dark:text-gray-300">{{ run.rhoaiVersion ? versionLabel(run.rhoaiVersion) : 'Version unavailable' }}</td>
@@ -206,7 +206,7 @@ const countColumns = [
   { key: 'skipped', label: 'Skipped', tone: 'text-[color:var(--wv-skip)]' },
   { key: 'bugs', label: 'Bugs' }
 ]
-const columnWidths = [20, 8, 13, 13, 11, 8, 5, 6, 5, 6, 5]
+const columnWidths = [24.5, 8, 12, 12, 10, 8, 5, 5, 5, 5.5, 5]
 const fields = { runQuery: 'recentRun', datePreset: 'recentDatePreset', dateFrom: 'recentFrom', dateTo: 'recentTo', sortField: 'recentSortField', sortDir: 'recentSort', cursor: 'recentCursor', bugsOnly: 'recentBugsOnly', suiteRunsOnly: 'recentSuiteRunsOnly' }
 const toggleFields = ['bugsOnly', 'suiteRunsOnly']
 const legacyFilters = ['recentVersion', 'recentVersions', 'recentExternalOnly', ...Object.values(fields)]

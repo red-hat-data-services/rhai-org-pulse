@@ -1796,8 +1796,9 @@ test.describe('Workflow Validation module @workflow-validation', () => {
 
   test('shows the full Run ID on desktop and mobile and opens the exact run', async ({ page }) => {
     const invocationId = `release_gate/2026-11-05:run-${'1234567890'.repeat(8)}-single-version`
-    await mockRecentData(page, [{ suite: 'release_gate', invocationId, rhoaiVersion: '3.6.0',
-      timestamp: '2026-11-06T10:00:00Z', buildDate: '2026-11-05T05:14:40Z', buildDateStatus: 'verified' }])
+    const gitlabRunId = '20867501-71223070-single-version'
+    const run = { suite: 'release_gate', rhoaiVersion: '3.6.0', timestamp: '2026-11-06T10:00:00Z' }
+    await mockRecentData(page, [{ ...run, invocationId }, { ...run, invocationId: gitlabRunId }])
     await page.goto('/#/workflow-validation/recent-runs')
     const row = page.getByRole('row', { name: `Open run ${invocationId}` })
     await expect(row.getByRole('cell').nth(3).locator('time')).toHaveText('6 Nov 2026, 10:00:00')
@@ -1805,10 +1806,21 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     const id = suiteCell.getByText(invocationId, { exact: true })
     await expect(id).toHaveText(invocationId)
     await expect(id).toHaveCSS('word-break', 'normal')
-    await expect(suiteCell.getByText('Run ID', { exact: true })).toBeVisible()
+    await expect(suiteCell.getByText('ID:', { exact: true })).toBeVisible()
+    const gitlabId = page.getByRole('row', { name: `Open run ${gitlabRunId}`, exact: true })
+      .getByText(gitlabRunId, { exact: true })
 
     for (const width of [1440, 320]) {
       await page.setViewportSize({ width, height: 900 })
+      await gitlabId.scrollIntoViewIfNeeded()
+      await expect.poll(() => gitlabId.evaluate(element => {
+        const labelAndId = element.parentElement
+        const lineHeight = parseFloat(getComputedStyle(labelAndId).lineHeight)
+        const contentRight = labelAndId.getBoundingClientRect().right
+        const regionRight = element.closest('[aria-label="Recent runs table"]').getBoundingClientRect().right
+        return labelAndId.getBoundingClientRect().height <= lineHeight
+          && element.getBoundingClientRect().right <= Math.min(contentRight, regionRight)
+      })).toBe(true)
       await id.scrollIntoViewIfNeeded()
       await expect.poll(() => id.evaluate(element => {
         const cell = element.closest('td').getBoundingClientRect()
