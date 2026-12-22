@@ -2337,11 +2337,15 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     const catalogLink = page.getByRole('link', { name: 'Workflow Catalog', exact: true })
     const ticketCard = page.getByRole('region', { name: 'Unique Jira Issues' })
     const blockerLink = page.getByRole('link', { name: 'View open blocker bugs in Jira (1)' })
+    const openGroup = ticketCard.getByText('Open', { exact: true }).locator('..')
+    for (const label of ['View open bugs in Jira (135)', 'View unassigned bugs in Jira (116)', 'View assigned open bugs in Jira (19)']) {
+      await expect(openGroup.getByRole('link', { name: label, exact: true })).toBeVisible()
+    }
     const countShades = [
-      [newIssuesLink, 'new'],
-      [occurrenceCard.getByRole('link', { name: 'View matched existing issues in Jira (135)' }), 'existing'],
-      [ticketCard.getByRole('link', { name: 'View closed issues in Jira (82)' }), 'pass'],
-      [ticketCard.getByRole('link', { name: 'View unassigned bugs in Jira (116)' }), 'skip'],
+      [occurrenceCard.getByText('New Jira issues', { exact: true }).locator('..'), 'new'],
+      [occurrenceCard.getByText('Matches to existing issues', { exact: true }).locator('..'), 'existing'],
+      [openGroup, 'info'],
+      [ticketCard.getByText('Closed', { exact: true }).locator('..'), 'pass'],
       [blockerLink, 'error'],
       [page.getByRole('link', { name: 'View open critical bugs in Jira (0)' }), 'unknown']
     ]
@@ -2349,24 +2353,31 @@ test.describe('Workflow Validation module @workflow-validation', () => {
       await page.emulateMedia({ colorScheme })
       await expect(page.locator('html.dark')).toHaveCount(colorScheme === 'dark' ? 1 : 0)
       const color = await catalogLink.evaluate(link => getComputedStyle(link).color)
-      for (const link of [newIssuesLink, storageLink, activityLink]) {
+      for (const link of [newIssuesLink, storageLink, activityLink, blockerLink,
+        openGroup.getByRole('link', { name: 'View unassigned bugs in Jira (116)' })]) {
         await expect(link).toHaveCSS('color', color)
       }
-      for (const [link, tone] of countShades) {
-        const shade = await link.evaluate((count, tone) => {
+      await expect(newIssuesLink).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+      for (const [panel, tone] of countShades) {
+        const shade = await panel.evaluate((metric, tone) => {
           const badge = document.createElement('span')
           badge.className = 'wv-tinted-badge'
           badge.style.setProperty('--wv-tone', `var(--wv-${tone})`)
-          count.after(badge)
+          metric.after(badge)
           const background = getComputedStyle(badge).backgroundColor
           badge.remove()
           return background
         }, tone)
         expect(shade).not.toBe('rgba(0, 0, 0, 0)')
-        await expect(link).toHaveCSS('background-color', shade)
-        await expect(link).toHaveCSS('color', color)
+        await expect(panel).toHaveCSS('background-color', shade)
       }
     }
+    const desktopViewport = page.viewportSize()
+    await page.setViewportSize({ width: 360, height: 800 })
+    for (const card of [occurrenceCard, ticketCard]) {
+      await expect.poll(() => card.evaluate(panel => panel.scrollWidth <= panel.clientWidth)).toBe(true)
+    }
+    await page.setViewportSize(desktopViewport)
     const chart = page.getByRole('region', { name: 'By Jira component' })
     const swatch = label => chart.getByRole('listitem').filter({ has: page.getByRole('link', { name: label, exact: true }) })
       .locator('span[aria-hidden="true"]')
@@ -2383,7 +2394,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(occurrenceCard.getByText('373', { exact: true })).toBeVisible()
     await expect(occurrenceCard.getByText('238', { exact: true })).toBeVisible()
     await expect(occurrenceCard.getByText('135', { exact: true })).toBeVisible()
-    for (const value of ['256', '171', '82', '3', '135 open bugs', '116 unassigned', '19 assigned']) {
+    for (const value of ['256', '171', '82', '3', '135', '116', '19']) {
       await expect(ticketCard.getByText(value, { exact: true })).toBeVisible()
     }
     const expectedSearches = [

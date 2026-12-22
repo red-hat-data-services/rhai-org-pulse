@@ -18,61 +18,74 @@
 
     <div role="group" aria-label="Jira issue counts" class="grid gap-3 lg:grid-cols-2">
       <section :aria-labelledby="`${helpId}-occurrences`" :class="cardClass">
-        <div class="self-center">
-          <p :class="totalClass">
-            <JiraCountLink :value="loading ? null : counts.total" :url="occurrenceLinks?.total" label="tickets from all occurrences" tone="unknown" />
-          </p>
+        <div class="min-w-0">
           <h3 :id="`${helpId}-occurrences`" :class="headingClass">Issue Occurrences</h3>
+          <p :class="totalClass">
+            <JiraCountLink :value="loading ? null : counts.total" :url="occurrenceLinks?.total" label="tickets from all occurrences" />
+          </p>
         </div>
-        <dl class="grid content-center gap-2 text-sm sm:border-l sm:border-gray-100 sm:pl-5 dark:sm:border-gray-700/60">
-          <div :class="rowClass">
+        <dl :class="breakdownClass">
+          <div class="wv-tinted-background" :class="rowClass" style="--wv-tone: var(--wv-new)">
             <dt>New Jira issues</dt>
-            <dd :class="valueClass"><JiraCountLink :value="loading ? null : counts.opened" :url="occurrenceLinks?.opened" label="newly filed issues" tone="new" /></dd>
+            <dd :class="valueClass"><JiraCountLink :value="loading ? null : counts.opened" :url="occurrenceLinks?.opened" label="newly filed issues" /></dd>
           </div>
-          <div :class="rowClass">
+          <div class="wv-tinted-background" :class="rowClass" style="--wv-tone: var(--wv-existing)">
             <dt>Matches to existing issues</dt>
-            <dd :class="valueClass"><JiraCountLink :value="loading ? null : existingCount" :url="occurrenceLinks?.existing" label="matched existing issues" tone="existing" /></dd>
+            <dd :class="valueClass"><JiraCountLink :value="loading ? null : existingCount" :url="occurrenceLinks?.existing" label="matched existing issues" /></dd>
           </div>
           <div v-if="!loading && otherOccurrences > 0" :class="rowClass">
             <dt>Outcome unavailable</dt>
-            <dd :class="valueClass"><JiraCountLink :value="otherOccurrences" :url="occurrenceLinks?.outcomeUnknown" label="issues with an unavailable finding outcome" tone="unknown" /></dd>
+            <dd :class="valueClass"><JiraCountLink :value="otherOccurrences" :url="occurrenceLinks?.outcomeUnknown" label="issues with an unavailable finding outcome" /></dd>
           </div>
         </dl>
       </section>
 
       <section :aria-labelledby="`${helpId}-tickets`" :class="cardClass">
-        <div>
-          <p :class="totalClass">
-            <JiraCountLink :value="loading ? null : tickets?.total ?? counts.distinctJira" :url="ticketLinks?.total" label="all unique issues" tone="unknown" />
-          </p>
+        <div class="min-w-0">
           <h3 :id="`${helpId}-tickets`" :class="headingClass">Unique Jira Issues</h3>
+          <p :class="totalClass">
+            <JiraCountLink :value="loading ? null : tickets?.total ?? counts.distinctJira" :url="ticketLinks?.total" label="all unique issues" />
+          </p>
         </div>
-        <dl v-if="tickets" class="grid content-start gap-2 text-sm sm:border-l sm:border-gray-100 sm:pl-5 dark:sm:border-gray-700/60">
-          <div class="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 text-gray-700 dark:text-gray-200">
-            <dt>Open</dt>
-            <dd :class="valueClass"><JiraCountLink :value="tickets.open" :url="ticketLinks?.open" label="open issues" tone="info" /></dd>
-            <dd class="col-span-2 ml-1 border-l border-gray-200 pl-3 text-xs text-gray-600 dark:border-gray-600 dark:text-gray-300">
-              <p><JiraCountLink :value="tickets.openBugs.total" :url="ticketLinks?.openBugs" label="open bugs" suffix="open bugs" tone="fail" /></p>
-              <div class="mt-0.5 flex flex-wrap gap-x-3 gap-y-1 tabular-nums">
-                <JiraCountLink :value="tickets.openBugs.unassigned" :url="ticketLinks?.unassigned ?? breakdown?.unassignedUrl"
-                  label="unassigned bugs" suffix="unassigned" tone="skip" />
-                <JiraCountLink :value="tickets.openBugs.assigned" :url="ticketLinks?.assigned" label="assigned open bugs" suffix="assigned" tone="info" />
-                <JiraCountLink v-if="tickets.openBugs.assignmentUnknown" :value="tickets.openBugs.assignmentUnknown"
-                  :url="ticketLinks?.assignmentUnknown" label="open bugs with unavailable assignment" suffix="assignment unavailable" tone="unknown" />
-              </div>
+        <dl v-if="tickets" :class="breakdownClass">
+          <div class="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 rounded-md px-2.5 py-1.5 text-gray-700 wv-tinted-background dark:text-gray-200"
+            style="--wv-tone: var(--wv-info)">
+            <dt class="font-medium">Open</dt>
+            <dd :class="valueClass"><JiraCountLink :value="tickets.open" :url="ticketLinks?.open" label="open issues" /></dd>
+            <dd class="col-span-2 mt-1.5 border-t border-gray-300/60 pt-1.5 dark:border-gray-600/60">
+              <dl>
+                <div class="flex items-baseline justify-between gap-3">
+                  <dt>Open bugs</dt>
+                  <dd :class="valueClass"><JiraCountLink :value="tickets.openBugs.total" :url="ticketLinks?.openBugs" label="open bugs" /></dd>
+                </div>
+                <div class="flex items-baseline justify-between gap-3 py-0.5 text-xs">
+                  <dt class="pl-3">Unassigned</dt>
+                  <dd :class="valueClass"><JiraCountLink :value="tickets.openBugs.unassigned"
+                    :url="ticketLinks?.unassigned ?? breakdown?.unassignedUrl" label="unassigned bugs" /></dd>
+                </div>
+                <div class="flex items-baseline justify-between gap-3 py-0.5 text-xs">
+                  <dt class="pl-3">Assigned</dt>
+                  <dd :class="valueClass"><JiraCountLink :value="tickets.openBugs.assigned" :url="ticketLinks?.assigned" label="assigned open bugs" /></dd>
+                </div>
+                <div v-if="tickets.openBugs.assignmentUnknown" class="flex items-baseline justify-between gap-3 py-0.5 text-xs">
+                  <dt class="pl-3">Assignment unavailable</dt>
+                  <dd :class="valueClass"><JiraCountLink :value="tickets.openBugs.assignmentUnknown"
+                    :url="ticketLinks?.assignmentUnknown" label="open bugs with unavailable assignment" /></dd>
+                </div>
+              </dl>
             </dd>
           </div>
-          <div :class="rowClass">
+          <div class="wv-tinted-background" :class="rowClass" style="--wv-tone: var(--wv-pass)">
             <dt>Closed</dt>
-            <dd :class="valueClass"><JiraCountLink :value="tickets.closed" :url="ticketLinks?.closed" label="closed issues" tone="pass" /></dd>
+            <dd :class="valueClass"><JiraCountLink :value="tickets.closed" :url="ticketLinks?.closed" label="closed issues" /></dd>
           </div>
           <div v-if="tickets.statusUnknown" :class="rowClass">
             <dt>Status unavailable</dt>
-            <dd :class="valueClass"><JiraCountLink :value="tickets.statusUnknown" :url="ticketLinks?.statusUnknown" label="issues with unavailable status" tone="unknown" /></dd>
+            <dd :class="valueClass"><JiraCountLink :value="tickets.statusUnknown" :url="ticketLinks?.statusUnknown" label="issues with unavailable status" /></dd>
           </div>
           <div v-if="tickets.internal" :class="rowClass">
             <dt>Of which internal</dt>
-            <dd :class="valueClass"><JiraCountLink :value="tickets.internal" :url="ticketLinks?.internal" label="internal issues" tone="indigo" /></dd>
+            <dd :class="valueClass"><JiraCountLink :value="tickets.internal" :url="ticketLinks?.internal" label="internal issues" /></dd>
           </div>
         </dl>
         <p v-else class="self-center text-sm text-gray-500 sm:border-l sm:border-gray-100 sm:pl-5 dark:text-gray-400 dark:sm:border-gray-700/60">
@@ -96,10 +109,11 @@ const props = defineProps({
   statusLoading: { type: Boolean, default: false }
 })
 
-const cardClass = 'grid gap-3 rounded-xl border border-gray-100 bg-white p-4 shadow-sm sm:grid-cols-[minmax(7rem,0.8fr)_minmax(0,1.2fr)] dark:border-gray-700/60 dark:bg-gray-800'
-const totalClass = 'text-3xl font-bold leading-none tracking-tight tabular-nums text-gray-900 dark:text-gray-100'
-const headingClass = 'mt-2 text-sm font-semibold text-gray-600 dark:text-gray-300'
-const rowClass = 'flex items-baseline justify-between gap-3 text-gray-700 dark:text-gray-200'
+const cardClass = 'grid content-start gap-3 rounded-xl border border-gray-100 bg-white p-4 shadow-sm sm:grid-cols-[minmax(0,0.75fr)_minmax(0,1.25fr)] dark:border-gray-700/60 dark:bg-gray-800'
+const totalClass = 'mt-1.5 text-4xl font-bold leading-none tracking-tight tabular-nums text-gray-900 dark:text-gray-100'
+const headingClass = 'text-sm font-semibold text-gray-700 dark:text-gray-300'
+const breakdownClass = 'grid content-start gap-1 text-sm'
+const rowClass = 'flex items-baseline justify-between gap-3 rounded-md px-2.5 py-1.5 text-gray-700 dark:text-gray-200'
 const valueClass = 'shrink-0 text-right font-semibold tabular-nums text-gray-900 dark:text-gray-100'
 const helpId = useId()
 const showHelp = ref(false)
