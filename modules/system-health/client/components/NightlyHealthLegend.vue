@@ -2,7 +2,11 @@
   <div class="help-box tab-help-box">
     <h4>ℹ️ How to read {{ title }}</h4>
     <ul>
-      <li><strong>Each column</strong> — One day. Cells show the latest run for that day; click the date to see every run, newest first.</li>
+      <template v-if="buildView">
+        <li><strong>Each column</strong> — One nightly build, newest first, grouped by day; click the date to see that day's runs.</li>
+        <li><strong>Component cells</strong> — One slot per quality gate of the build; click a cell for the results of each gate.</li>
+      </template>
+      <li v-else><strong>Each column</strong> — One day. Cells show the latest run for that day; click the date to see every run, newest first.</li>
       <li><strong>Passed</strong> — Tests passed, the component was Ready in the DSC.</li>
       <li><strong>Failed</strong> — Tests failed, the component was not Ready in the DSC.</li>
       <li><strong>Blocked</strong> — Tests did not run: health checks failed first, or the component was not Ready in the DSC.</li>
@@ -30,6 +34,11 @@ defineProps({
   title: {
     type: String,
     required: true
+  },
+  /** The matrix has one column per nightly build instead of one per day. */
+  buildView: {
+    type: Boolean,
+    default: false
   }
 })
 </script>

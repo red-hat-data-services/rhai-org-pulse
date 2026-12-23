@@ -1326,7 +1326,7 @@ test.describe('Test Execution Dashboard @system-health', () => {
     });
 
     // RHOAI Releases: Nightly Build Stability matrix with only the nightly BVT day
-    await expect(releasesTabPanel(page).getByRole('heading', { name: 'RHOAI Nightly Build Stability - DSC Readiness', exact: true })).toBeVisible();
+    await expect(releasesTabPanel(page).getByRole('heading', { name: 'RHOAI Nightly Build Stability', exact: true })).toBeVisible();
     const deployment = releasesTabPanel(page).locator('.rhoai-deployment-section');
     await expect(deployment.locator('.nightly-matrix')).toBeVisible();
     await expect(deployment.locator('.date-header-btn')).toHaveCount(1);
@@ -1453,11 +1453,12 @@ test.describe('Test Execution Dashboard @system-health', () => {
 
     const deployment = releasesTabPanel(page).locator('.rhoai-deployment-section');
     const header = deployment.locator(`.date-header-btn[title="Show all builds on ${bvtDay.date}"]`);
+    const builds = deployment.locator('.build-head-num');
     const dayPanel = page.locator('.nightly-day-popup');
 
-    // Default: newest version (3.6); the column and the day panel show 3.6 runs only (#23 newest, #21)
+    // Default: newest version (3.6); the build columns and the day panel show 3.6 runs only (#23 newest, #21)
     await expect(page.locator('.ver-picker-btn')).toHaveText('3.6');
-    await expect(header).toContainText('#23');
+    await expect(builds).toHaveText(['BVT #23', 'BVT #21']);
     await header.click();
     await expect(dayPanel.locator('.run-list-item')).toHaveCount(2);
     await expect(dayPanel.locator('.run-list-item').first()).toContainText('#23');
@@ -1466,12 +1467,12 @@ test.describe('Test Execution Dashboard @system-health', () => {
     await page.keyboard.press('Escape');
     await expect(dayPanel).toHaveCount(0);
 
-    // Pick 3.5.4: the column and the day panel switch to that version's run (#22)
+    // Pick 3.5.4: the build columns and the day panel switch to that version's run (#22)
     await page.locator('.ver-picker-btn').click();
     await page.locator('.ver-popover button.ver-item', { hasText: /^3\.5$/ }).click();
     await page.locator('.ver-popover button.ver-item', { hasText: /^3\.5\.4$/ }).click();
     await expect(page.locator('.ver-picker-btn')).toHaveText('3.5.4');
-    await expect(header).toContainText('#22');
+    await expect(builds).toHaveText(['BVT #22']);
     await header.click();
     await expect(dayPanel.locator('.run-list-item')).toHaveCount(1);
     await expect(dayPanel.getByRole('link', { name: 'Jenkins run #22' })).toBeVisible();

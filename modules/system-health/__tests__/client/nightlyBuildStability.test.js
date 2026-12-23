@@ -8,6 +8,7 @@ import {
   EMPTY_DAY_REASON,
   calendarDatesDesc,
   collectNightlyVersionReleases,
+  defaultNightlyVersionRelease,
   deploymentReasonTooltip,
   emptyNightlyDayMessage,
   filterNightlyDayByVersionRelease,
@@ -86,6 +87,14 @@ describe('nightly version and date window helpers', () => {
       { version: '3.6', release: 'GA' }
     ])
     expect(collectNightlyVersionReleases(null)).toEqual([])
+  })
+
+  it('opens on the newest version built inside the window, else the newest overall', () => {
+    expect(defaultNightlyVersionRelease(payload, '2026-11-20', '2026-11-24')).toEqual({ version: '3.7', release: 'EA1' })
+    // Nov 23 only has a 3.6 run
+    expect(defaultNightlyVersionRelease(payload, '2026-11-23', '2026-11-23')).toEqual({ version: '3.6', release: 'GA' })
+    expect(defaultNightlyVersionRelease(payload, '2026-12-01', '2026-12-05')).toEqual({ version: '3.7', release: 'EA1' })
+    expect(defaultNightlyVersionRelease(null, '2026-12-01', '2026-12-05')).toBeNull()
   })
 
   it('keeps only the matching runs of a day and re-selects the newest one', () => {

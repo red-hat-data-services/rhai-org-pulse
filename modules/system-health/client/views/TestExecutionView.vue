@@ -82,7 +82,7 @@
               />
 
               <div class="section rhoai-deployment-section">
-                <NightlyHealthLegend :title="NIGHTLY_BUILD_STABILITY_TITLE" />
+                <NightlyHealthLegend :title="NIGHTLY_BUILD_STABILITY_TITLE" build-view />
                 <NightlyHealthTable
                   :payload="rhoaiDeploymentHealth"
                   :heatmap-components="heatmap"
@@ -94,6 +94,7 @@
                   :window-min-date="NIGHTLY_MIN_DATE"
                   show-more-info
                   show-deployment-reason
+                  build-view
                   @step-window="stepNightlyWindow"
                   @component-click="onComponentClick"
                 />
@@ -147,6 +148,7 @@ import NightlyHealthLegend from '../components/NightlyHealthLegend.vue'
 import { cleanVer, compareVersionRelease, isZStream } from '../utils/versionFilter.js'
 import {
   collectNightlyVersionReleases,
+  defaultNightlyVersionRelease,
   filterNightlyHealthByStream,
   shiftDateWindow,
   formatTimestamp,
@@ -169,11 +171,8 @@ const {
   hasNightlyData: hasAnyNightlyData
 } = useTestDashboard()
 
-/**
- * Header of the nightly BVT matrix on the RHOAI Releases tab (RHAI-59088). Says "DSC Readiness" while the matrix
- * shows only the BVT gate's DataScienceCluster readiness, until other quality gates are added (RHAI-137040).
- */
-const NIGHTLY_BUILD_STABILITY_TITLE = 'RHOAI Nightly Build Stability - DSC Readiness'
+/** Header of the nightly build matrix on the RHOAI Releases tab (RHAI-59088, RHAI-59062). */
+const NIGHTLY_BUILD_STABILITY_TITLE = 'RHOAI Nightly Build Stability'
 
 /** First day with nightly BVT results; the date window can't go earlier (RHAI-137039). */
 const NIGHTLY_MIN_DATE = '2026-11-26'
@@ -562,13 +561,14 @@ function newestReleaseFor(version) {
   return nightlyVersionReleases.value.find((vr) => vr.version === version)?.release ?? null
 }
 
-// No "All" (RHAI-59092): default to the newest version/release, and keep the selection valid when data changes.
+// No "All" (RHAI-59092): default to the newest version/release with runs in the window, and keep the selection valid
+// when data changes.
 watch(
   nightlyVersionReleases,
   (pairs) => {
-    const { version, release } = filters.value
+    const { version, release, fromDate, toDate } = filters.value
     if (pairs.some((vr) => vr.version === version && vr.release === release)) return
-    const newest = pairs[0]
+    const newest = defaultNightlyVersionRelease(rhoaiDeploymentHealth.value, fromDate, toDate)
     filters.value = { ...filters.value, version: newest?.version ?? null, release: newest?.release ?? null }
   },
   { immediate: true }

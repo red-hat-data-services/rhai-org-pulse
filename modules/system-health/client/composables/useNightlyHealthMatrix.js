@@ -40,6 +40,21 @@ export function collectNightlyVersionReleases(payload) {
 }
 
 /**
+ * Version/release to show first: the newest one with runs inside the date window, so the matrix does not open empty
+ * when the newest version has not been built lately. Falls back to the newest one overall.
+ *
+ * @param {object|null|undefined} payload nightly_health payload
+ * @param {string} from YYYY-MM-DD
+ * @param {string} to YYYY-MM-DD
+ * @returns {{ version: string, release: string }|null}
+ */
+export function defaultNightlyVersionRelease(payload, from, to) {
+  const days = Array.isArray(payload?.days) ? payload.days : []
+  const inWindow = days.filter((day) => day?.date >= from && day?.date <= to)
+  return collectNightlyVersionReleases({ days: inWindow })[0] ?? collectNightlyVersionReleases(payload)[0] ?? null
+}
+
+/**
  * Copy of a nightly day keeping only the runs of one version/release. The day's selected run stays when it
  * matches; otherwise the newest matching run is selected.
  *
@@ -1285,7 +1300,8 @@ function normalizeStatusToken(value) {
 export function readinessCellTone(cell) {
   if (!cell) return 'neutral'
   const state = typeof cell.state === 'string' ? cell.state.toLowerCase() : ''
-  if (state === 'blocked') return 'amber'
+  // Blocked = the BVT gate failed, so the component's tests never ran: shown as a failure.
+  if (state === 'blocked') return 'red'
   if (state === 'failed') return 'red'
   if (state === 'ready') return 'green'
   if (state === 'not_applicable') return 'muted'
@@ -1860,9 +1876,9 @@ export function statusColorClass(status) {
 export function nightlyCellTone(cell) {
   if (!cell) return 'neutral'
   const state = typeof cell.state === 'string' ? cell.state.toLowerCase() : ''
-  if (state === 'blocked') return 'amber'
+  if (state === 'blocked') return 'red'
   const fromDisplay = statusColorClass(cellDisplayStatus(cell))
-  if (fromDisplay === 'blocked') return 'amber'
+  if (fromDisplay === 'blocked') return 'red'
   if (fromDisplay !== 'neutral') return fromDisplay
   return readinessCellTone(cell)
 }

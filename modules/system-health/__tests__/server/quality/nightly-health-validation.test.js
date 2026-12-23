@@ -215,4 +215,49 @@ describe('test-execution bulk nightly guard', () => {
     }
     expect(stored).toEqual(prior)
   })
+
+  describe('quality gates and promotion verdict', () => {
+    const gate = (fields = {}) => ({
+      gate: 'smoke', build_number: 1611, build_url: 'https://jenkins.example/1611/', result: 'UNSTABLE',
+      reason: null, running: false, attempts: [{ build_number: 1611 }],
+      components: [{ id: 'ogx', name: 'OGX Core', passed: 147, failed: 4, skipped: 0, known_issues: ['RHAI-155106'] }],
+      ...fields
+    })
+    const verdict = (fields = {}) => ({
+      verdict: 'rejected', required_gates: ['bvt', 'smoke'], waiting: [],
+      blocking: [{ gate: 'smoke', reason: null, components: ['AI Hub'] }],
+      known_failures: [{ gate: 'smoke', component: 'OGX Core', issues: ['RHAI-155106'] }],
+      ...fields
+    })
+    const validate = (fields) => {
+      const day = validDay()
+      Object.assign(day.runs[0], fields)
+      return validateNightlyHealthPayload({ schema_version: 1, days: [day] })
+    }
+
+    it('accepts what TRD publishes, and runs without it', () => {
+      expect(validate({ quality_gates: [gate(), gate({ gate: 'sanity', running: true, result: null, components: [] })], payload: verdict() })).toBeNull()
+      expect(validate({ quality_gates: [] })).toBeNull()
+      expect(validate({})).toBeNull()
+    })
+
+    it.each([
+      [{ quality_gates: {} }, /quality_gates must be an array/],
+      [{ quality_gates: [{}] }, /non-empty gate string/],
+      [{ quality_gates: [gate(), gate()] }, /duplicate gate smoke/],
+      [{ quality_gates: [gate({ running: 'yes' })] }, /running must be a boolean/],
+      [{ quality_gates: [gate({ reason: {} })] }, /reason must be a string/],
+      [{ quality_gates: [gate({ attempts: [1] })] }, /attempts must be an array of objects/],
+      [{ quality_gates: [gate({ components: undefined })] }, /components must be an array/],
+      [{ quality_gates: [gate({ components: [{ name: 'X', passed: -1, failed: 0, skipped: 0 }] })] }, /passed must be a non-negative integer/],
+      [{ quality_gates: [gate({ components: [{ name: 'X', passed: 1, failed: 0, skipped: 0, known_issues: ['javascript:x'] }] })] }, /known_issues/],
+      [{ payload: [] }, /payload must be an object/],
+      [{ payload: verdict({ verdict: 'maybe' }) }, /verdict must be one of/],
+      [{ payload: verdict({ waiting: undefined }) }, /waiting must be an array/],
+      [{ payload: verdict({ blocking: [{ gate: 'smoke' }] }) }, /blocking must be an array/],
+      [{ payload: verdict({ known_failures: ['x'] }) }, /known_failures must be an array/]
+    ])('rejects %j', (fields, message) => {
+      expect(validate(fields)).toMatch(message)
+    })
+  })
 })

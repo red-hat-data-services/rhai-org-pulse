@@ -152,7 +152,7 @@
           <li><strong>Date Range</strong> — Enable the checkbox to filter by date window. When disabled, all data for selected Version/Release is shown regardless of dates.</li>
           <li><strong>Filter precedence</strong>: Version &amp; Release filter the data first. If Date Range is enabled, it further narrows the window.</li>
         </template>
-        <li v-else><strong>From / To</strong> — One column per day in the window (the last 5 days by default). <strong>Newer</strong> / <strong>Older</strong> above the table move the whole window by its length.</li>
+        <li v-else><strong>From / To</strong> — The days to show (the last 5 by default). <strong>Newer</strong> / <strong>Older</strong> above the table move the whole window by its length.</li>
       </ul>
     </div>
   </div>

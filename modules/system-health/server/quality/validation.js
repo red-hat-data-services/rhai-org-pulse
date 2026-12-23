@@ -136,6 +136,8 @@ const NIGHTLY_COMPONENT_STATES = Object.freeze([
   'not_applicable'
 ]);
 
+const NIGHTLY_VERDICTS = ['candidate', 'in_progress', 'rejected'];
+
 /**
  * @param {unknown} gates
  * @param {string} runLabel
@@ -162,6 +164,109 @@ function validateNightlyRunGates(gates, runLabel) {
         return `${gateLabel}.state must be one of: ${NIGHTLY_COMPONENT_STATES.join(', ')}`;
       }
     }
+  }
+  return null;
+}
+
+const isObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+const isName = (value) => typeof value === 'string' && value.length > 0;
+const isNameList = (value) => Array.isArray(value) && value.every(isName);
+const isCount = (value) => Number.isInteger(value) && value >= 0;
+const isTextOrMissing = (value) => value === undefined || value === null || typeof value === 'string';
+// Keys become links to Jira, so only real issue keys are accepted.
+const isIssueKeyList = (value) =>
+  Array.isArray(value) && value.every((key) => typeof key === 'string' && /^[A-Z][A-Z0-9]+-\d+$/.test(key));
+
+/**
+ * `run.quality_gates[]`: results of the gates that ran for the same nightly build (RHAI-59062).
+ *
+ * @param {unknown} qualityGates
+ * @param {string} runLabel
+ * @returns {string|null}
+ */
+function validateNightlyQualityGates(qualityGates, runLabel) {
+  if (qualityGates === undefined) {
+    return null;
+  }
+  if (!Array.isArray(qualityGates)) {
+    return `${runLabel}.quality_gates must be an array when present`;
+  }
+  const seen = new Set();
+  for (let gateIndex = 0; gateIndex < qualityGates.length; gateIndex += 1) {
+    const entry = qualityGates[gateIndex];
+    const label = `${runLabel}.quality_gates[${gateIndex}]`;
+    if (!isObject(entry) || !isName(entry.gate)) {
+      return `${label} must be an object with a non-empty gate string`;
+    }
+    if (seen.has(entry.gate)) {
+      return `${runLabel}.quality_gates has duplicate gate ${entry.gate}`;
+    }
+    seen.add(entry.gate);
+    if (entry.running !== undefined && typeof entry.running !== 'boolean') {
+      return `${label}.running must be a boolean when present`;
+    }
+    for (const field of ['reason', 'result', 'build_url']) {
+      if (!isTextOrMissing(entry[field])) {
+        return `${label}.${field} must be a string or null when present`;
+      }
+    }
+    if (entry.attempts !== undefined && !(Array.isArray(entry.attempts) && entry.attempts.every(isObject))) {
+      return `${label}.attempts must be an array of objects when present`;
+    }
+    if (!Array.isArray(entry.components)) {
+      return `${label}.components must be an array`;
+    }
+    for (let compIndex = 0; compIndex < entry.components.length; compIndex += 1) {
+      const component = entry.components[compIndex];
+      const compLabel = `${label}.components[${compIndex}]`;
+      if (!isObject(component) || !isName(component.name)) {
+        return `${compLabel} must be an object with a non-empty name string`;
+      }
+      for (const field of ['passed', 'failed', 'skipped']) {
+        if (!isCount(component[field])) {
+          return `${compLabel}.${field} must be a non-negative integer`;
+        }
+      }
+      if (component.known_issues !== undefined && !isIssueKeyList(component.known_issues)) {
+        return `${compLabel}.known_issues must be an array of Jira issue keys when present`;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * `run.payload`: the promotion verdict of a nightly build (RHAI-59062).
+ *
+ * @param {unknown} verdict
+ * @param {string} runLabel
+ * @returns {string|null}
+ */
+function validateNightlyVerdict(verdict, runLabel) {
+  if (verdict === undefined) {
+    return null;
+  }
+  const label = `${runLabel}.payload`;
+  if (!isObject(verdict)) {
+    return `${label} must be an object when present`;
+  }
+  if (!NIGHTLY_VERDICTS.includes(verdict.verdict)) {
+    return `${label}.verdict must be one of: ${NIGHTLY_VERDICTS.join(', ')}`;
+  }
+  for (const field of ['required_gates', 'waiting']) {
+    if (!isNameList(verdict[field])) {
+      return `${label}.${field} must be an array of gate names`;
+    }
+  }
+  const validBlocking = (entry) =>
+    isObject(entry) && isName(entry.gate) && isTextOrMissing(entry.reason) && isNameList(entry.components);
+  if (!Array.isArray(verdict.blocking) || !verdict.blocking.every(validBlocking)) {
+    return `${label}.blocking must be an array of { gate, reason, components }`;
+  }
+  const validKnown = (entry) =>
+    isObject(entry) && isName(entry.gate) && isName(entry.component) && isIssueKeyList(entry.issues);
+  if (!Array.isArray(verdict.known_failures) || !verdict.known_failures.every(validKnown)) {
+    return `${label}.known_failures must be an array of { gate, component, issues }`;
   }
   return null;
 }
@@ -244,6 +349,12 @@ function validateNightlyHealthPayload(payload) {
       const gatesError = validateNightlyRunGates(run.gates, runLabel);
       if (gatesError) {
         return gatesError;
+      }
+
+      const gateResultsError =
+        validateNightlyQualityGates(run.quality_gates, runLabel) || validateNightlyVerdict(run.payload, runLabel);
+      if (gateResultsError) {
+        return gateResultsError;
       }
 
       if (!Array.isArray(run.components)) {
