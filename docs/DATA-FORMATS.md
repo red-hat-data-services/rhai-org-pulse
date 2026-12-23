@@ -3356,6 +3356,14 @@ refresh handler queries Jira for open (`resolution = Unresolved`) issues in
 - **Snapshot semantics:** each successful run fully overwrites the file with the current open set — no merge/accumulate — so JIRAs resolved/closed since the last run are evicted automatically.
 - On a transient fetch failure the previous `issues` are preserved and `available` is set to `false` (the dashboard keeps showing last-known-good data). Missing credentials writes an empty list.
 
+## System Health — L1 kube-linter (`data/system-health/kube-linter/reports.json`)
+
+Kube-linter workflow results and recent run history. The collector alternates
+`reports.json` and `reports-alternate.json` to retain the last complete snapshot
+if a write fails. See the [L1 kube-linter data format and API](../modules/system-health/docs/kube-linter.md).
+
+---
+
 ## System Health — Quality Reports (`data/system-health/quality/reports.json`)
 
 Quality analysis reports tracking repository testing, CI/CD, and code quality practices across 8 dimensions. Reports are pushed from the quality-repo-analysis CI pipeline via the bulk API, or pulled from GitLab CI artifacts.
