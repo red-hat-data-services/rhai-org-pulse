@@ -12,11 +12,13 @@
       { "id": "quality-analysis", "label": "Quality analysis", "icon": "clipboard-list", "default": true },
       { "id": "component-maturity", "label": "Component maturity", "icon": "layers" },
       { "id": "odh-e2e-health", "label": "opendatahub-operator E2E health", "icon": "activity" },
+      { "id": "component-build-release-check", "label": "Component build release checks", "icon": "PackageOpen" },
       { "id": "test-execution", "label": "Test Execution", "icon": "bar-chart-2" },
       { "id": "promotion-gates", "label": "Promotion Gates", "icon": "Shield" }
     ],
     "hiddenRoutes": {
       "disconnected-repo-detail": "component-maturity",
+      "component-build-release-check-detail": "component-build-release-check",
       "e2e-run-detail": "odh-e2e-health",
       "test-execution-detail": "test-execution"
     },
@@ -36,7 +38,9 @@
       { "path": "system-health/test-execution/components.json", "notes": "Per-component daily series and quality-gate execution detail for the test execution dashboard" },
       { "path": "system-health/test-execution/jira_config.json", "notes": "Release/team JQL configuration used to build Jira links from the test execution dashboard" },
       { "path": "system-health/test-execution/meta.json", "notes": "Test execution dashboard generation metadata (date window, component list, data mode)" },
-      { "path": "system-health/test-execution/nightly_health.json", "notes": "Nightly promotion-gate readiness snapshot (per-day runs, component states, selection policy)" }
+      { "path": "system-health/test-execution/nightly_health.json", "notes": "Nightly promotion-gate readiness snapshot (per-day runs, component states, selection policy)" },
+      { "path": "system-health/component-build-release-check/reports.json", "notes": "Component build release check results and recent run history" },
+      { "path": "system-health/component-build-release-check/reports-alternate.json", "notes": "Alternate recoverable slot for component build release check results" }
     ]
   }
 }

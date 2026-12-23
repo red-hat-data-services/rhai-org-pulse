@@ -3306,6 +3306,14 @@ E2E (end-to-end) test health data for the opendatahub-operator repository. Conta
 - Component statistics use 30-day accumulated data for accurate failure rates
 - Daily status thresholds: 100% = healthy, ≥70% = stable, ≥50% = degraded, ≥20% = failing, <20% = broken
 
+## System Health — L2 component build release checks (`data/system-health/component-build-release-check/reports.json`)
+
+Component build release check results and recent run history. The collector alternates
+`reports.json` and `reports-alternate.json` to keep the last complete snapshot readable
+if a write is interrupted. See the [L2 component build release checks data format and API](../modules/system-health/docs/component-build-release-check.md).
+
+---
+
 ## System Health — E2E Blocker JIRAs (`data/system-health/odh-e2e-blocker-jiras.json`)
 
 Snapshot of the currently-open Jira blocker bugs auto-filed by the

@@ -5,6 +5,7 @@ const registerQualityRoutes = require('./quality/routes');
 const qualityScheduler = require('./quality/scheduler');
 const aicpE2ERoutes = require('./odh-e2e-health/routes');
 const aicpE2EScheduler = require('./odh-e2e-health/scheduler');
+const registerComponentBuildReleaseCheck = require('./component-build-release-check');
 const blockerJiras = require('./odh-e2e-health/blocker-jiras');
 const registerPromotionGatesRoutes = require('./promotion-gates/routes');
 
@@ -52,6 +53,8 @@ module.exports = function registerRoutes(router, context) {
     requireScope
   });
   router.use('/odh-e2e-health', aicpE2ERouter);
+
+  registerComponentBuildReleaseCheck(router, context);
 
   const promotionGatesRouter = express.Router();
   registerPromotionGatesRoutes(promotionGatesRouter, {
