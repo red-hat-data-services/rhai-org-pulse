@@ -2,6 +2,7 @@
 import { ref, computed, watch, onMounted, defineAsyncComponent } from 'vue'
 import { apiRequest } from '@shared/client/services/api'
 import { useAuth } from '@shared/client/composables/useAuth'
+import { PACKAGE_TRACKER_URL_PARAM_KEYS } from '../utils/package-tracker-url-filters.js'
 
 const PackageSearchView = defineAsyncComponent(() => import('./PackageSearchView.vue'))
 const NightlyAnalysisView = defineAsyncComponent(() => import('./NightlyAnalysisView.vue'))
@@ -71,10 +72,26 @@ function getInitialTab() {
 }
 const activeTab = ref(getInitialTab())
 
-watch(activeTab, (tab) => {
+function hashForPackageAnalysisTab(tab) {
   const hash = window.location.hash || ''
   const base = hash.split('?')[0] || '#/product-builds/package-analysis'
-  const newHash = tab === 'onboarded' ? base : `${base}?tab=${tab}`
+  const qIdx = hash.indexOf('?')
+  const params = new URLSearchParams(qIdx !== -1 ? hash.slice(qIdx + 1) : '')
+  if (tab === 'onboarded') {
+    params.delete('tab')
+    for (const key of PACKAGE_TRACKER_URL_PARAM_KEYS) params.delete(key)
+  } else {
+    params.set('tab', tab)
+    if (tab !== 'tracker') {
+      for (const key of PACKAGE_TRACKER_URL_PARAM_KEYS) params.delete(key)
+    }
+  }
+  const qs = params.toString()
+  return qs ? `${base}?${qs}` : base
+}
+
+watch(activeTab, (tab) => {
+  const newHash = hashForPackageAnalysisTab(tab)
   history.replaceState(null, '', window.location.pathname + window.location.search + newHash)
 })
 

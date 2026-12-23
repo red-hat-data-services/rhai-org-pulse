@@ -158,6 +158,55 @@ test.describe('Package Analysis @package-analysis', () => {
     expect(childColumnCount).toBe(await table.getByRole('columnheader').count());
   });
 
+  test('Package Tracker URL filters restore after reload', async ({ page }) => {
+    await page.route('**/api/modules/product-builds/package-tracker', route => route.fulfill({
+      status: 200,
+      json: {
+        total: 2,
+        overdue: 1,
+        at_risk: 0,
+        on_track: 1,
+        no_date: 0,
+        packages: [
+          {
+            key: 'RHAI-100',
+            package: 'overdue pkg',
+            status: 'In Progress',
+            status_category: 'indeterminate',
+            assignee: 'A',
+            related_ticket: 'RHAI-200',
+            risk: 'overdue',
+            days_overdue: 3,
+            children: [],
+          },
+          {
+            key: 'RHAI-101',
+            package: 'on track pkg',
+            status: 'In Progress',
+            status_category: 'indeterminate',
+            assignee: 'B',
+            related_ticket: 'RHAI-201',
+            risk: 'on_track',
+            days_overdue: 0,
+            children: [],
+          },
+        ],
+      },
+    }));
+
+    await page.goto('/#/product-builds/package-analysis?tab=tracker&ptRisk=overdue&ptTicket=200');
+    await expect(page.getByRole('link', { name: 'RHAI-100' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'RHAI-101' })).toHaveCount(0);
+    await expect(page.getByPlaceholder('Search ticket...')).toHaveValue('200');
+    await expect(page).toHaveURL(/ptRisk=overdue/);
+    await expect(page).toHaveURL(/ptTicket=200/);
+
+    await page.reload();
+    await expect(page.getByRole('link', { name: 'RHAI-100' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'RHAI-101' })).toHaveCount(0);
+    await expect(page.getByPlaceholder('Search ticket...')).toHaveValue('200');
+  });
+
   test('should switch to Package Search tab and show form', async ({ page }) => {
     await page.goto('/#/product-builds/package-analysis');
     await page.waitForLoadState('networkidle');
