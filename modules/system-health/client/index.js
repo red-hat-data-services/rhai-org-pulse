@@ -2,6 +2,8 @@ import { defineAsyncComponent } from 'vue'
 
 export const routes = {
   'quality-analysis': defineAsyncComponent(() => import('./views/QualityAnalysisView.vue')),
+  'api-contracts': defineAsyncComponent(() => import('./views/ApiContractsView.vue')),
+  'api-contract-detail': defineAsyncComponent(() => import('./views/ApiContractDetailView.vue')),
   'component-maturity': defineAsyncComponent(() => import('./views/ComponentMaturityView.vue')),
   'disconnected-repo-detail': defineAsyncComponent(() => import('./views/DisconnectedRepoDetailView.vue')),
   'odh-e2e-health': defineAsyncComponent(() => import('./views/OdhOperatorE2eHealthView.vue')),

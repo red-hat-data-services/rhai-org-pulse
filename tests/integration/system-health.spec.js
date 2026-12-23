@@ -4,6 +4,7 @@ const { join } = require('path');
 const { DEFAULT_PAGE_WAIT_TIME } = require('./constants');
 const { setupErrorTracking, logCapturedErrors, pageHasContent, pageLoadComplete, mainContentIsVisible, countDisabledNavItems, expectNoBenignConsoleErrors } = require('./helpers');
 
+const COMPONENT_MATURITY_URL = 'https://data-hub.pages.redhat.com/component-maturity/';
 const nightlyHealthFixturePath = join(
   __dirname,
   '../../fixtures/system-health/test-execution/nightly_health.json'
@@ -20,9 +21,14 @@ const disconnectedReportsFixturePath = join(
   __dirname,
   '../../fixtures/system-health/disconnected/reports.json'
 );
+const apiContractsData = require('../../modules/system-health/__tests__/fixtures/api-contracts');
 
 const { getListProjection } = require('../../modules/system-health/server/quality/storage');
 const { getSummaryProjection } = require('../../modules/system-health/server/disconnected/storage');
+const {
+  getSummaryProjection: getApiContractsSummary,
+  getRepoDetail: getApiContractsRepoDetail
+} = require('../../modules/system-health/server/api-contracts/storage');
 
 function qualityReportsListPayload() {
   const data = JSON.parse(readFileSync(qualityReportsFixturePath, 'utf8'));
@@ -32,6 +38,10 @@ function qualityReportsListPayload() {
 function disconnectedSummaryPayload() {
   const data = JSON.parse(readFileSync(disconnectedReportsFixturePath, 'utf8'));
   return getSummaryProjection(data);
+}
+
+function apiContractsSummaryPayload() {
+  return getApiContractsSummary(apiContractsData);
 }
 
 /** YYYY-MM-DD within the Test Execution default 30-day filter window. */
@@ -66,6 +76,14 @@ function buildTabCoexistenceHeatmapFixture(dayKey = recentHeatmapDayKey(1)) {
 async function mockDemoSystemHealthReadApis(page) {
   const qualityList = qualityReportsListPayload();
   const disconnectedSummary = disconnectedSummaryPayload();
+  const apiContractsSummary = apiContractsSummaryPayload();
+
+  // This suite tests our iframe integration, not the independently hosted report.
+  // Loading the report over the network makes the Component Maturity tests flaky.
+  await page.route(COMPONENT_MATURITY_URL, (route) => route.fulfill({
+    contentType: 'text/html',
+    body: '<h1>Component maturity report</h1>'
+  }));
 
   await page.route('**/api/modules/system-health/quality/reports', async (route) => {
     if (route.request().method() !== 'GET') {
@@ -93,6 +111,36 @@ async function mockDemoSystemHealthReadApis(page) {
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify(disconnectedSummary)
+    });
+  });
+
+  await page.route('**/api/modules/system-health/api-contracts/summary**', async (route) => {
+    if (route.request().method() !== 'GET') {
+      await route.continue();
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(apiContractsSummary)
+    });
+  });
+
+  await page.route('**/api/modules/system-health/api-contracts/repos/**', async (route) => {
+    if (route.request().method() !== 'GET') {
+      await route.continue();
+      return;
+    }
+    const repoKey = decodeURIComponent(new URL(route.request().url()).pathname.split('/').pop());
+    const detail = getApiContractsRepoDetail(apiContractsData, repoKey);
+    if (!detail) {
+      await route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ error: 'Not found' }) });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(detail)
     });
   });
 }
@@ -267,10 +315,17 @@ test.describe('System Health Views @system-health', () => {
 
   test('should load Component Maturity view', async ({ page }) => {
     await testView(page, 'component-maturity', 'Component Maturity');
+    const iframe = page.locator('iframe[title="Component maturity"]');
+    await expect(iframe).toHaveAttribute('src', COMPONENT_MATURITY_URL);
+    await expect(iframe.contentFrame().getByRole('heading', { name: 'Component maturity report' })).toBeVisible();
   });
 
   test('should load OpenDataHub E2E Health view', async ({ page }) => {
     await testView(page, 'odh-e2e-health', 'OpenDataHub E2E Health');
+  });
+
+  test('should load API Contracts view', async ({ page }) => {
+    await testView(page, 'api-contracts', 'API Contracts');
   });
 
   test('should show empty state for repos without scan data', async ({ page }) => {
@@ -554,6 +609,185 @@ test.describe('System Health Disconnected Readiness @system-health', () => {
     apiRequests.forEach(req => console.log(`  ${req.method} ${req.url}`));
 
     expectNoBenignConsoleErrors(page);
+  });
+});
+
+/**
+ * API Contracts Feature
+ *
+ * Verify the API-contract dashboard shows every repository onboarded to
+ * red-hat-data-services/api-contract-tests, with status, findings and detail.
+ */
+test.describe('System Health API Contracts @system-health', () => {
+  test.beforeEach(async ({ page }) => {
+    setupErrorTracking(page);
+    await mockDemoSystemHealthReadApis(page);
+  });
+
+  test.afterEach(async ({ page }, testInfo) => {
+    logCapturedErrors(page, testInfo);
+  });
+
+  test('should show API contracts in the System Health navigation', async ({ page }) => {
+    await page.goto('/#/system-health/quality-analysis');
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    const navItem = page.locator('aside nav button').filter({ hasText: 'API contracts' }).first();
+    await expect(navItem).toBeVisible();
+    await navItem.click();
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    expect(page.url()).toMatch(/system-health\/api-contracts/);
+    await expect(page.getByRole('heading', { name: 'API contracts' })).toBeVisible();
+    expectNoBenignConsoleErrors(page);
+  });
+
+  test('should show contract totals and onboarded repositories', async ({ page }) => {
+    await page.goto('/#/system-health/api-contracts');
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    await expect(page.getByText('5 contract workflows')).toBeVisible();
+    await expect(page.getByText('Breaking findings', { exact: true })).toBeVisible();
+
+    const table = page.locator('table');
+    await expect(table).toBeVisible({ timeout: 15000 });
+    const rows = table.locator('tbody tr');
+    await expect(rows).toHaveCount(5);
+
+    const failingRow = rows.filter({ hasText: 'breaking-provider' });
+    await expect(failingRow).toContainText('Failing');
+    await expect(failingRow.getByRole('cell', { name: '1', exact: true })).toBeVisible();
+
+    const passingRow = rows.filter({ hasText: 'new-provider' });
+    await expect(passingRow).toContainText('Passing');
+    await expect(passingRow).toContainText('OpenAPI');
+    await expect(passingRow).toContainText('2/2');
+
+    expectNoBenignConsoleErrors(page);
+  });
+
+  test('should filter repositories by search text and status', async ({ page }) => {
+    await page.goto('/#/system-health/api-contracts');
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    const rows = page.locator('table tbody tr');
+    const search = page.getByPlaceholder('Search repositories...');
+    await search.fill('crd-provider');
+    await expect(rows).toHaveCount(1);
+    await expect(page.getByText('1 of 5 repos')).toBeVisible();
+
+    await search.fill('');
+    await page.locator('select').first().selectOption('fail');
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText('breaking-provider');
+
+    expectNoBenignConsoleErrors(page);
+  });
+
+  test('should open repository detail with checks and contract findings', async ({ page }) => {
+    await page.goto('/#/system-health/api-contracts');
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    await page.locator('table tbody tr').filter({ hasText: 'breaking-provider' }).click();
+    await page.waitForTimeout(1000);
+
+    expect(page.url()).toMatch(/api-contract-detail/);
+    await expect(page.getByRole('heading', { name: 'example-org/breaking-provider' })).toBeVisible();
+    await expect(page.getByText('api-contract (catalog-v1) / check')).toBeVisible();
+
+    const reportButton = page.locator('button').filter({ hasText: 'catalog-v1' }).first();
+    await reportButton.click();
+    await expect(page.getByText('Added the backordered enum value.')).toBeVisible();
+    await expect(page.getByText('response-property-enum-value-added').first()).toBeVisible();
+
+    await page.locator('button').filter({ hasText: 'Back to API contracts' }).click();
+    await page.waitForTimeout(1000);
+    expect(page.url()).toMatch(/system-health\/api-contracts/);
+
+    expectNoBenignConsoleErrors(page);
+  });
+
+  test('opens a passing repository from the table with the keyboard', async ({ page }) => {
+    await page.goto('/#/system-health/api-contracts');
+    const repo = page.getByRole('table').getByRole('button', { name: 'new-provider', exact: true });
+    await expect(repo).toBeVisible();
+    await repo.focus();
+    await expect(repo).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('heading', { name: 'example-org/new-provider' })).toBeVisible();
+  });
+
+  test('should fetch the API-contract summary from the API', async ({ page }) => {
+    const apiRequests = [];
+    page.on('request', request => {
+      if (request.url().includes('/api/modules/system-health/api-contracts')) {
+        apiRequests.push({ url: request.url(), method: request.method() });
+      }
+    });
+
+    const summaryResponse = page.waitForResponse(response =>
+      response.url().includes('/api/modules/system-health/api-contracts/summary') && response.status() === 200
+    );
+
+    await page.goto('/#/system-health/api-contracts');
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    const summary = await (await summaryResponse).json();
+    expect(summary.totals.repoCount).toBe(5);
+    expect(summary.repos).toHaveLength(5);
+    expect(summary.totals.breakingFindings).toBe(1);
+    expect(apiRequests.some(request => request.url.includes('/summary'))).toBe(true);
+
+    expectNoBenignConsoleErrors(page);
+  });
+
+  test('opens CRD reports independently when GitHub gives their artifacts the same name', async ({ page }) => {
+    await page.goto('/#/system-health/api-contract-detail?repo=example-org--crd-provider');
+    const chartsReport = page.getByRole('button', { name: /charts\/crds\/\*\.yaml/ });
+    const configReport = page.getByRole('button', { name: /config\/base\/\*\.yaml/ });
+
+    await chartsReport.click();
+    await expect(chartsReport).toContainText('Hide');
+    await expect(configReport).toContainText('Details');
+    await expect(page.getByText('CRD glob: charts/crds/*.yaml', { exact: true })).toBeVisible();
+    await expect(page.getByText('CRD glob: config/base/*.yaml', { exact: true })).toBeHidden();
+  });
+
+  test('shows a retained repository list after a partial refresh and honors cooldown', async ({ page }) => {
+    await page.route('**/api/whoami', (route) => route.fulfill({
+      json: { email: 'admin@example.test', isAdmin: true, roles: ['admin'] }
+    }));
+    let summary = apiContractsSummaryPayload();
+    await page.route('**/api/modules/system-health/api-contracts/summary', (route) => route.fulfill({ json: summary }));
+    let attempts = 0;
+    await page.route('**/api/modules/system-health/api-contracts/refresh', (route) => {
+      if (++attempts === 1) {
+        summary = { ...summary, discovery: { ...summary.discovery, cache: 'stale' } };
+        return route.fulfill({
+          json: { status: 'partial', message: 'Workflow discovery failed; the previous repository list was retained.' }
+        });
+      }
+      return route.fulfill({ status: 429, json: { status: 'cooldown', retryAfter: 42 } });
+    });
+
+    await page.goto('/#/system-health/api-contracts');
+    const refresh = page.locator('main').getByRole('button', { name: 'Refresh', exact: true });
+    const rows = page.locator('table tbody tr');
+    await expect(rows).toHaveCount(5);
+
+    await refresh.click();
+    await expect(page.getByText(/Showing the last known repository list/)).toBeVisible();
+    await expect(rows).toHaveCount(5);
+
+    await refresh.click();
+    await expect(page.getByText(/retry in 42s/)).toBeVisible();
+    await expect(rows).toHaveCount(5);
   });
 });
 

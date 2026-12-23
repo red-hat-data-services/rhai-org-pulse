@@ -7,6 +7,8 @@ const aicpE2ERoutes = require('./odh-e2e-health/routes');
 const aicpE2EScheduler = require('./odh-e2e-health/scheduler');
 const blockerJiras = require('./odh-e2e-health/blocker-jiras');
 const registerPromotionGatesRoutes = require('./promotion-gates/routes');
+const registerApiContractsRoutes = require('./api-contracts/routes');
+const apiContractsScheduler = require('./api-contracts/scheduler');
 
 module.exports = function registerRoutes(router, context) {
   const { storage, requireAuth, requireAdmin, requireScope } = context;
@@ -18,6 +20,7 @@ module.exports = function registerRoutes(router, context) {
 
   disconnectedScheduler.init(context.secrets);
   qualityScheduler.init(context.secrets);
+  apiContractsScheduler.init(context.secrets);
 
   context.registerScopes([
     { key: 'system-health:read', label: 'System Health (Read)', description: 'Read system health data', category: 'System Health' },
@@ -60,6 +63,16 @@ module.exports = function registerRoutes(router, context) {
   });
   router.use('/promotion-gates', promotionGatesRouter);
 
+  const apiContractsRouter = express.Router();
+  registerApiContractsRoutes(apiContractsRouter, {
+    storage,
+    requireAuth,
+    requireAdmin,
+    requireScope,
+    scheduler: apiContractsScheduler
+  });
+  router.use('/api-contracts', apiContractsRouter);
+
   if (context.registerRefresh) {
     context.registerRefresh('disconnected-readiness', {
       order: 80,
@@ -78,6 +91,23 @@ module.exports = function registerRoutes(router, context) {
       description: 'Fetches quality analysis reports from GitLab CI pipeline artifacts.',
       handler: async function () {
         return qualityScheduler.runFetch(storage);
+      }
+    });
+
+    context.registerRefresh('api-contracts', {
+      order: 82,
+      // Let the scheduler cancel GitHub requests and save its receipt before
+      // the platform's (non-cancelling) timeout is reached.
+      timeout: apiContractsScheduler.FETCH_TIMEOUT_MS + 5000,
+      cadence: '1h',
+      description: 'Fetches API-contract workflow runs, jobs and reports from GitHub Actions.',
+      handler: async function () {
+        const result = await apiContractsScheduler.runFetch(storage);
+        if (result.status === 'skipped' || result.status === 'no_workflows') {
+          return new context.RefreshSkip(result.message);
+        }
+        if (result.status !== 'success') throw new Error(result.message);
+        return result;
       }
     });
 
@@ -119,6 +149,8 @@ module.exports = function registerRoutes(router, context) {
       const qualityLastFetch = await storage.readFromStorage('system-health/quality/last-fetch.json');
       const odhE2EData = await storage.readFromStorage('system-health/odh-e2e-health.json');
       const blockerJiraData = await storage.readFromStorage('system-health/odh-e2e-blocker-jiras.json');
+      const apiContractsData = await storage.readFromStorage('system-health/api-contracts/reports.json');
+      const apiContractsLastFetch = await storage.readFromStorage('system-health/api-contracts/last-fetch.json');
 
       return {
         disconnected: {
@@ -158,6 +190,14 @@ module.exports = function registerRoutes(router, context) {
           reason: blockerJiraData ? (blockerJiraData.reason || null) : null,
           count: blockerJiraData ? (blockerJiraData.count || 0) : 0,
           fetchedAt: blockerJiraData ? blockerJiraData.lastSyncedAt : null
+        },
+        apiContracts: {
+          dataAvailable: !!(apiContractsData && apiContractsData.repos &&
+            Object.keys(apiContractsData.repos).length > 0),
+          repoCount: apiContractsData ? Object.keys(apiContractsData.repos || {}).length : 0,
+          fetchedAt: apiContractsData ? apiContractsData.lastSyncedAt : null,
+          lastFetchStatus: apiContractsLastFetch ? apiContractsLastFetch.status : null,
+          tokenSource: apiContractsScheduler.getTokenSource()
         }
       };
     });

@@ -3463,6 +3463,197 @@ Each entry has: `dimension` (name), `score` (0-10), `status` (human-readable sum
 
 ---
 
+## System Health — API Contract Test Reports (`data/system-health/api-contracts/reports.json`)
+
+API-contract test results for every component repository onboarded to
+[`red-hat-data-services/api-contract-tests`](https://github.com/red-hat-data-services/api-contract-tests).
+The `system-health:api-contracts` handler uses the platform refresh registry,
+with a default hourly cadence. The admin page's **Refresh** action targets API
+Contracts only and has a five-minute cooldown after a successful fetch. Both
+paths share one in-process lock and cancel GitHub requests after ten minutes.
+Demo mode does not contact GitHub or preload an API Contracts snapshot. The
+[dashboard screenshot](assets/system-health-api-contracts.png) shows the
+populated view. Authentication uses the platform GitHub App installation token,
+with `GITHUB_TOKEN` as a fallback. The credential needs read access to workflow
+contents and Actions runs, jobs, and artifacts for the repositories being tracked.
+
+Repository/workflow discovery is cached for 24 hours in
+`system-health/api-contracts/discovery.json`. An incomplete scan never replaces
+the last complete inventory. If a complete list is cached, the refresh can
+still update runs for those repositories and records `partial`; otherwise it
+fails without replacing the published snapshot. Partial refreshes and failures
+do not advance the successful-refresh clock, so the next platform tick can retry
+when the handler is due. Fetch receipts live in
+`system-health/api-contracts/last-fetch.json`.
+
+Report downloads are limited to 5 MiB per ZIP and 5 MiB per uncompressed
+`report.json` entry. If a workflow's report cannot be read, the refresh records
+a partial result and retains that workflow's cached data when available.
+Successfully fetched sibling workflows are still published.
+
+Discovery scans public, non-archived repositories in `opendatahub-io`. It
+shortlists contract workflows by name or path, then checks the workflow body for
+`api-contract-tests`, `odh-ct-bff-consumer`, or a repository-local
+`contract-tests/` harness. Workflow-list entries whose file no longer exists
+(deleted workflows keep an Actions registry entry) are skipped.
+
+Status semantics:
+
+- GitHub Actions run/job conclusions are authoritative. A repository's status is
+  derived from the most recent **completed** run of each workflow: any failure
+  (or a non-active workflow) is `fail`. An in-progress run is `pending` when
+  there is no completed result yet; `no-runs` means the workflow never ran.
+- `conclusion: action_required` (fork PR awaiting approval) is `pending`, and
+  `cancelled`/`skipped`/`neutral`/`stale` are `neutral`.
+- A report whose `status` is `new` means the API does not exist at the pinned
+  baseline yet, so there is nothing to compare; the successful job stays `pass`
+  rather than being shown as pending.
+- Only `baselines[].findings` plus top-level `candidate_findings` with
+  `severity: error` (manifest checks) count as **breaking findings**.
+  `candidate.validation_findings` and `baselines[].validation_findings` are
+  schema-quality notes and are counted separately; they never fail a check.
+  `associated_candidate_findings` duplicate the top-level list and are ignored.
+
+```json
+{
+  "lastSyncedAt": "2026-12-18T16:48:32.716Z",
+  "generatedAt": "2026-12-18T16:48:32.716Z",
+  "org": "opendatahub-io",
+  "repoCount": 26,
+  "discovery": { "fetchedAt": "2026-12-18T16:33:24.547Z", "cache": "fresh", "scannedRepoCount": 207 },
+  "repos": {
+    "opendatahub-io--model-registry": {
+      "repo": "opendatahub-io/model-registry",
+      "name": "model-registry",
+      "url": "https://github.com/opendatahub-io/model-registry",
+      "status": "pass",
+      "kinds": ["openapi"],
+      "workflowCount": 1,
+      "checkCount": 3,
+      "passedChecks": 3,
+      "failedChecks": 0,
+      "pendingChecks": 0,
+      "neutralChecks": 0,
+      "reportCount": 2,
+      "breakingFindings": 0,
+      "warningCount": 0,
+      "validationFindings": 9,
+      "latestRunAt": "2026-12-17T18:14:52Z",
+      "latestResultAt": "2026-12-17T18:14:52Z",
+      "error": null,
+      "workflows": [
+        {
+          "id": 402172895,
+          "name": "API contract",
+          "path": ".github/workflows/api-contract.yml",
+          "state": "active",
+          "url": "https://github.com/opendatahub-io/model-registry/blob/main/.github/workflows/api-contract.yml",
+          "status": "pass",
+          "latestRun": { "id": 50123636175, "number": 306, "status": "completed", "conclusion": "success", "outcome": "pass", "createdAt": "2026-12-17T18:14:52Z", "url": "https://github.com/opendatahub-io/model-registry/actions/runs/50123636175", "event": "pull_request", "branch": "kube-linter", "sha": "a1b2c3d…", "title": "kube-linter", "actor": "contract-bot", "prNumber": 101, "prUrl": null },
+          "latestResult": { "id": 50123636175, "number": 306, "conclusion": "success", "outcome": "pass", "createdAt": "2026-12-17T18:14:52Z", "url": "https://github.com/opendatahub-io/model-registry/actions/runs/50123636175" },
+          "checks": [
+            { "id": "model-registry-v1", "name": "api-contract (model-registry-v1) / check", "kind": "openapi", "status": "completed", "conclusion": "success", "startedAt": "2026-12-17T18:14:59Z", "completedAt": "2026-12-17T18:16:06Z", "url": "https://github.com/…/job/2", "report": null }
+          ],
+          "reports": [
+            {
+              "artifact": "contract-report-model-registry-v1",
+              "artifactId": 17148666411,
+              "artifactSize": 24292,
+              "contractId": "model-registry-v1",
+              "kind": "openapi",
+              "status": "compatible",
+              "outcome": "pass",
+              "mode": "enforce",
+              "findingsCount": 0,
+              "findings": [],
+              "findingsTruncated": false,
+              "warningCount": 0,
+              "validationFindings": 7,
+              "errors": [],
+              "matchPath": "^/api/model_registry/v1(/|$)",
+              "crdGlob": null,
+              "manifestSet": null,
+              "baselines": [
+                { "ref": "8912d58…", "sha": "8912d5886ed1a38cd7039848d235b4d8fb953641", "source": "default", "status": "compared", "compatible": true, "findingsCount": 0, "warningsCount": 0, "validationFindings": 7 }
+              ]
+            }
+          ],
+          "artifacts": [ { "id": 17148666411, "name": "contract-report-model-registry-v1", "size": 24292, "expired": false } ],
+          "history": [
+            { "id": 50123636175, "number": 306, "conclusion": "success", "outcome": "pass", "createdAt": "2026-12-17T18:14:52Z", "url": "https://github.com/…/runs/50123636175", "branch": "kube-linter", "prNumber": 101, "prUrl": null }
+          ]
+        }
+      ]
+    }
+  }
+}
+```
+
+**Top-level fields:**
+- `lastSyncedAt` / `generatedAt`: ISO timestamp of the published snapshot; see the
+  fetch receipt for complete vs. partial results and `stale` for retained repo data
+- `org`: GitHub organization scanned for onboarded repositories (`opendatahub-io`)
+- `repoCount`: Number of onboarded repositories
+- `discovery`: `{ fetchedAt, cache, scannedRepoCount }`; `cache` is `fresh`,
+  `refreshed` or `stale` (stale means discovery failed and the previous list was reused)
+- `repos`: Object keyed by `owner--repo`; values are the per-repository payload below
+
+**Per-repository fields:**
+- `repo` / `name` / `url`: Full slug, short name and GitHub URL
+- `status`: `pass`, `fail`, `pending`, `neutral` or `no-runs`
+- `kinds`: Contract types present (`openapi`, `crd`, `manifest`, `consumer`)
+- `workflowCount`, `checkCount`, `passedChecks`, `failedChecks`, `pendingChecks`, `neutralChecks`
+  (`checkCount` and its pass/fail counts include contract-relevant jobs only; auxiliary jobs
+  such as baseline-pin matches are excluded from the totals but still listed in the detail view)
+- `reportCount`, `breakingFindings`, `warningCount`, `validationFindings`
+- `latestRunAt`: Newest run (any status); `latestResultAt`: newest completed run
+- `error`: Fetch error for this repo while showing cached data, else `null`
+- `stale`: `true` when at least one workflow uses data retained after a failed fetch
+- `workflows`: Array of workflow snapshots
+
+**Workflow snapshot fields:**
+- `id`, `name`, `path`, `state`, `url`, `status`
+- `latestRun`: Newest run, any status (drives "last activity" and the run link)
+- `latestResult`: Newest completed run (drives `status`, checks and reports)
+- `checks`: Jobs from `latestResult`; each `{ id, name, kind, status, conclusion,
+  startedAt, completedAt, url, report }`. `kind` is `openapi`, `crd`, `manifest`,
+  `consumer`, `coverage` or `other`; `report` embeds the matched report summary or `null`.
+  Reports match by contract/scenario ID and kind first; ambiguous reports are
+  listed separately rather than changing an unrelated job or adding duplicate checks.
+- `reports`: Report summaries parsed from matching artifacts
+- `artifacts`: `{ id, name, size, expired }` for the latest result run
+- `history`: Up to 12 recent runs (`{ id, number, conclusion, outcome, createdAt, url, branch, prNumber, prUrl }`)
+
+**Report summary fields:**
+- `artifact` / `artifactId` / `artifactSize`: Source artifact (`contract-report-<contract-id>`,
+  `crd-contract-report`, `manifest-contract-report-<scenario>`)
+- `contractId`: `report.contract_id`, the artifact-derived contract/scenario id, the
+  manifest set or the CRD glob
+- `scenarioId`: Manifest scenario from `manifest-contract-report-<scenario>`, else `null`
+- `kind`: `openapi`, `crd` or `manifest`
+- `status`: Raw report status (`compatible`, `breaking`, `error`, …); `outcome`: mapped to `pass`/`fail`/`pending`
+- `mode`: `enforce` or `report`
+- `findingsCount` / `findings` / `findingsTruncated`: Breaking findings (max 25 stored)
+- `warningCount`: Unsuppressed manifest warnings (not breaking)
+- `validationFindings`: Informational schema-quality notes
+- `errors`: Report-level and baseline-level integrity errors
+- `matchPath` / `crdGlob` / `manifestSet`: Contract scope
+- `baselines`: `{ ref, sha, source, status, compatible, findingsCount, warningsCount, validationFindings }`
+
+**Finding fields:** `{ id, text, comment, level, severity, section, operation,
+operationId, path, baseline }` — `text`/`comment` are clipped to 600 characters.
+
+**API:**
+
+| Method | Path | Auth | Purpose |
+|--------|------|------|---------|
+| `GET` | `/api/modules/system-health/api-contracts/summary` | `system-health:read` | Repo projections, totals, discovery freshness and recent failures; `?status=` and `?kind=` filters |
+| `GET` | `/api/modules/system-health/api-contracts/repos/{repoKey}` | `system-health:read` | Workflow snapshots, checks and reports for one repo |
+| `GET` | `/api/modules/system-health/api-contracts/status` | `system-health:read` | Data freshness info |
+| `POST` | `/api/modules/system-health/api-contracts/refresh` | admin, `system-health:write` | Trigger a manual GitHub fetch (5-minute cooldown) |
+
+---
+
 ## System Health — Test Execution Dashboard (`data/system-health/test-execution/`)
 
 Aggregated RHOAI test execution statistics shown on the "Test Execution Dashboard (Beta)" view. This is a **display-layer** feature (HC3): an external pipeline (`test-reports-opensearch`) queries Jenkins/OpenSearch, pre-computes the dashboard payloads, and pushes them via the bulk API. The app only stores and serves the JSON — it performs no aggregation.
