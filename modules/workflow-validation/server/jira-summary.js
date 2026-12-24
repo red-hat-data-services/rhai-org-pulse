@@ -18,7 +18,8 @@ const INTERNAL_ONLY = `(${TEAM} IN (${INTERNAL_TEAM}) OR component IN (${VALIDAT
 const OPEN = 'statusCategory != Done';
 const OPEN_BUGS = [OPEN, 'issuetype = Bug'];
 const CACHE_MS = 60_000;
-const SEARCH_FIELDS = ['summary', 'components', 'issuetype', 'status', 'priority', 'assignee', 'created'];
+const SEARCH_FIELDS = ['summary', 'components', 'issuetype', 'status', 'priority', 'assignee', 'created', 'versions'];
+const versionRules = import('../lib/versions.js');
 
 async function searchIssues(client, scope, expired) {
   const issues = new Map();
@@ -47,85 +48,130 @@ async function searchIssues(client, scope, expired) {
   return issues;
 }
 
-async function loadSummary(client, includeInternal) {
-  const scope = includeInternal ? BASE : DEFAULT_SCOPE;
+async function loadIssues(client, includeInternal) {
   let stopped = false;
   try {
     const [issues, internal] = await withinDeadline(Promise.all([
-      searchIssues(client, scope, () => stopped),
+      searchIssues(client, includeInternal ? BASE : DEFAULT_SCOPE, () => stopped),
       includeInternal ? searchIssues(client, [...BASE, INTERNAL_ONLY], () => stopped) : new Map()
     ]));
-    const link = (...filters) => jiraSearchUrl(client.JIRA_HOST, [...scope, ...filters]);
-    const decisions = new Map([...issues].map(([key, fields]) => [
-      key, { eligible: !internal.has(key), details: jiraIssueFields(fields) }
-    ]));
-    const breakdown = jiraBreakdown([...issues.keys()], decisions, client.JIRA_HOST, includeInternal, {
-      tickets: {
-        total: link(),
-        open: link(OPEN),
-        closed: link('statusCategory = Done'),
-        openBugs: link(...OPEN_BUGS),
-        unassigned: link(...OPEN_BUGS, 'assignee IS EMPTY'),
-        assigned: link(...OPEN_BUGS, 'assignee IS NOT EMPTY'),
-        ...(includeInternal ? { internal: link(INTERNAL_ONLY) } : {})
-      },
-      slice(group, label) {
-        if (group === 'components' && label === 'No component') return link('component IS EMPTY');
-        if (group === 'priorities' && label === 'No priority') return link('priority IS EMPTY');
-        const field = { components: 'component', priorities: 'priority', statuses: 'status' }[group];
-        return link(`${field} = ${JSON.stringify(label)}`);
-      }
-    });
-    const highPriority = [];
-    let blocker = 0;
-    let critical = 0;
-    let incomplete = false;
-    for (const [key, { details }] of decisions) {
-      const { status, type, priority, statusName, assignee, created } = details;
-      if ((type && type.toLowerCase() !== 'bug') || status === 'done') continue;
-      if (priority !== undefined && !['Blocker', 'Critical'].includes(priority)) continue;
-      if (!type || !['new', 'indeterminate'].includes(status) || priority === undefined) {
-        incomplete = true;
-        continue;
-      }
-      if (priority === 'Blocker') blocker += 1;
-      else critical += 1;
-      const timestamp = Date.parse(created);
-      highPriority.push({
-        key, priority, statusName, summary: issues.get(key).summary,
-        assignee: assignee === null ? 'Unassigned' : assignee || 'Unavailable',
-        createdAt: Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : null,
-        url: issueUrl(client.JIRA_HOST, key)
-      });
-    }
-    const unavailable = incomplete && !highPriority.length;
-    return {
-      breakdown,
-      priority: {
-        total: unavailable ? null : highPriority.length, blocker: unavailable ? null : blocker,
-        critical: unavailable ? null : critical, incomplete, issues: highPriority,
-        links: {
-          total: link(...OPEN_BUGS, 'priority IN ("Blocker", "Critical")'),
-          blocker: link(...OPEN_BUGS, 'priority = "Blocker"'),
-          critical: link(...OPEN_BUGS, 'priority = "Critical"')
-        }
-      }
-    };
+    return { issues, internal };
   } finally {
     stopped = true;
   }
 }
 
+function releaseKey(value, parseVersion) {
+  const version = parseVersion(value);
+  if (!version) return null;
+  const { major, minor, patch, stage, stageNumber } = version;
+  return `${major}.${minor}.${patch ?? 0n}${stage ? `-${stage}.${stageNumber}` : ''}`;
+}
+
+function affectedReleaseKey(name, parseVersion) {
+  if (typeof name !== 'string') return null;
+  const label = name.trim().replace(/^rhoai[\s-]+/i, '').replace(/\s+rhoai(?:\s+release)?$/i, '').replace(/\s+ga$/i, '');
+  return releaseKey(label, parseVersion);
+}
+
+function selectRelease(issues, version, parseVersion) {
+  if (!version) return { issues, filters: [] };
+  const release = releaseKey(version, parseVersion);
+  const ids = new Set();
+  const selected = new Map();
+  if (release) {
+    for (const [key, fields] of issues) {
+      const versions = Array.isArray(fields.versions) ? fields.versions : [];
+      for (const jiraVersion of versions) {
+        const id = String(jiraVersion?.id ?? '');
+        if (!/^\d+$/.test(id) || affectedReleaseKey(jiraVersion?.name, parseVersion) !== release) continue;
+        ids.add(id);
+        selected.set(key, fields);
+      }
+    }
+  }
+  return {
+    issues: selected,
+    filters: ids.size
+      ? [`affectedVersion IN (${[...ids].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).join(', ')})`]
+      : ['affectedVersion IS EMPTY', 'affectedVersion IS NOT EMPTY']
+  };
+}
+
+async function summarize(client, includeInternal, version, snapshot) {
+  const { parseVersion } = await versionRules;
+  const { issues, filters: releaseFilters } = selectRelease(snapshot.issues, version, parseVersion);
+  const scope = includeInternal ? BASE : DEFAULT_SCOPE;
+  const link = (...filters) => jiraSearchUrl(client.JIRA_HOST, [...scope, ...releaseFilters, ...filters]);
+  const decisions = new Map([...issues].map(([key, fields]) => [
+    key, { eligible: !snapshot.internal.has(key), details: jiraIssueFields(fields) }
+  ]));
+  const breakdown = jiraBreakdown([...issues.keys()], decisions, client.JIRA_HOST, includeInternal, {
+    tickets: {
+      total: link(),
+      open: link(OPEN),
+      closed: link('statusCategory = Done'),
+      openBugs: link(...OPEN_BUGS),
+      unassigned: link(...OPEN_BUGS, 'assignee IS EMPTY'),
+      assigned: link(...OPEN_BUGS, 'assignee IS NOT EMPTY'),
+      ...(includeInternal ? { internal: link(INTERNAL_ONLY) } : {})
+    },
+    slice(group, label) {
+      if (group === 'components' && label === 'No component') return link('component IS EMPTY');
+      if (group === 'priorities' && label === 'No priority') return link('priority IS EMPTY');
+      const field = { components: 'component', priorities: 'priority', statuses: 'status' }[group];
+      return link(`${field} = ${JSON.stringify(label)}`);
+    }
+  });
+  const highPriority = [];
+  let blocker = 0;
+  let critical = 0;
+  let incomplete = false;
+  for (const [key, { details }] of decisions) {
+    const { status, type, priority, statusName, assignee, created } = details;
+    if ((type && type.toLowerCase() !== 'bug') || status === 'done') continue;
+    if (priority !== undefined && !['Blocker', 'Critical'].includes(priority)) continue;
+    if (!type || !['new', 'indeterminate'].includes(status) || priority === undefined) {
+      incomplete = true;
+      continue;
+    }
+    if (priority === 'Blocker') blocker += 1;
+    else critical += 1;
+    const timestamp = Date.parse(created);
+    highPriority.push({
+      key, priority, statusName, summary: issues.get(key).summary,
+      assignee: assignee === null ? 'Unassigned' : assignee || 'Unavailable',
+      createdAt: Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : null,
+      url: issueUrl(client.JIRA_HOST, key)
+    });
+  }
+  const unavailable = incomplete && !highPriority.length;
+  return {
+    breakdown,
+    priority: {
+      total: unavailable ? null : highPriority.length, blocker: unavailable ? null : blocker,
+      critical: unavailable ? null : critical, incomplete, issues: highPriority,
+      links: {
+        total: link(...OPEN_BUGS, 'priority IN ("Blocker", "Critical")'),
+        blocker: link(...OPEN_BUGS, 'priority = "Blocker"'),
+        critical: link(...OPEN_BUGS, 'priority = "Critical"')
+      }
+    }
+  };
+}
+
 function createJiraSummary(getClient) {
   const scopesByClient = new WeakMap();
-  return function readJiraSummary(includeInternal, refresh) {
+  return async function readJiraSummary(includeInternal, refresh, version) {
     const client = getClient();
     if (!scopesByClient.has(client)) scopesByClient.set(client, new Map());
     const scopes = scopesByClient.get(client);
     const entry = scopes.get(includeInternal);
-    if (entry && (!entry.expiresAt || (!refresh && entry.expiresAt > Date.now()))) return entry.promise;
+    if (entry && (!entry.expiresAt || (!refresh && entry.expiresAt > Date.now()))) {
+      return summarize(client, includeInternal, version, await entry.promise);
+    }
     const current = {};
-    current.promise = loadSummary(client, includeInternal).then(result => {
+    current.promise = loadIssues(client, includeInternal).then(result => {
       current.expiresAt = Date.now() + CACHE_MS;
       return result;
     }).catch(error => {
@@ -133,7 +179,7 @@ function createJiraSummary(getClient) {
       throw error;
     });
     scopes.set(includeInternal, current);
-    return current.promise;
+    return summarize(client, includeInternal, version, await current.promise);
   };
 }
 

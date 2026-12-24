@@ -69,6 +69,39 @@ describe('Workflow Validation reporter summary', () => {
     expect(jiraRequest).toHaveBeenCalledTimes(4)
   })
 
+  it('uses Jira affected-version IDs for each selected release and keeps All versions inclusive', async () => {
+    const { jiraRequest, read } = setup()
+    jiraRequest.mockResolvedValueOnce({ isLast: true, issues: [
+      ticket('RHAI-1', { versions: [{ id: '108914', name: '3.6 GA RHOAI RELEASE' }], priority: { name: 'Blocker' } }),
+      ticket('RHOAIENG-2', { versions: [{ id: '107607', name: '3.6 GA RHOAI RELEASE' }] }),
+      ticket('RHAI-3', { versions: [{ id: '108911', name: '3.6 EA2 RHOAI RELEASE' }] }),
+      ticket('RHAI-4', { versions: [{ id: '108889', name: '3.5.1 GA RHOAI' }] }),
+      ticket('RHAI-5', { versions: [{ id: '111859', name: 'rhoai-3.5.EA2' }] }),
+      ticket('RHAI-6'),
+      ticket('RHAI-7', { versions: [{ id: '113468', name: '3.7 EA1 RHOAI RELEASE' }] })
+    ] })
+    const all = await read(false, false)
+    expect(all.breakdown.tickets.total).toBe(7)
+    expect(jql(all.breakdown.ticketLinks.total)).not.toContain('affectedVersion')
+
+    const ga = await read(false, false, '3.6.0')
+    expect(ga.breakdown.tickets.total).toBe(2)
+    expect(ga.priority.total).toBe(1)
+    for (const link of [ga.breakdown.ticketLinks.total, ga.breakdown.statuses[0].url, ga.priority.links.blocker]) {
+      expect(jql(link)).toContain('affectedVersion IN (107607, 108914)')
+    }
+    expect(await read(false, false, '3.6')).toEqual(ga)
+    for (const [selected, id] of [['3.6.0-ea.2', '108911'], ['3.5.1', '108889'], ['3.5.0-ea.2', '111859'], ['3.7.0-ea.1', '113468']]) {
+      const { breakdown } = await read(false, false, selected)
+      expect(breakdown.tickets.total).toBe(1)
+      expect(jql(breakdown.ticketLinks.total)).toContain(`affectedVersion IN (${id})`)
+    }
+    const empty = await read(false, false, '3.5.2')
+    expect(empty.breakdown.tickets.total).toBe(0)
+    expect(jql(empty.breakdown.ticketLinks.total)).toContain('affectedVersion IS EMPTY AND affectedVersion IS NOT EMPTY')
+    expect(jiraRequest).toHaveBeenCalledTimes(1)
+  })
+
   it('does not cache an incomplete summary as a verified count', async () => {
     const { jiraRequest, read } = setup()
     jiraRequest.mockResolvedValueOnce({ issues: [ticket('RHAI-1')], isLast: false })

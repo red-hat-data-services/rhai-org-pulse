@@ -1445,15 +1445,17 @@ module.exports = function registerRoutes(router, context) {
    *     summary: Jira issue totals, chart breakdowns and open priority bugs from the Workflow Validation reporter query
    *     tags: [Workflow Validation]
    *     parameters:
+   *       - { in: query, name: version, schema: { type: string }, description: Match the selected RHOAI release against Jira Affects versions. }
    *       - { in: query, name: includeInternal, schema: { type: boolean, default: false }, description: Remove the Team and component exclusions }
    *       - { in: query, name: refresh, schema: { type: boolean, default: false }, description: Refresh the cached Jira result }
    *     responses:
-   *       200: { description: Jira counts and links independent of the selected run filters }
+   *       200: { description: Jira counts and links scoped by the selected RHOAI version and internal-issue preference }
    *       502: { description: Jira search unavailable or incomplete }
    */
   router.get('/bugs/jira-summary', requireAuth, async function (req, res) {
     try {
-      const summary = await readJiraSummary(req.query.includeInternal === 'true', req.query.refresh === 'true');
+      const version = typeof req.query.version === 'string' ? req.query.version.trim() : '';
+      const summary = await readJiraSummary(req.query.includeInternal === 'true', req.query.refresh === 'true', version);
       if (!res.destroyed) res.json(summary);
     } catch {
       if (!res.destroyed) res.status(502).json({ error: 'Jira summary unavailable' });

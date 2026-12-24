@@ -3,7 +3,7 @@
     <div class="mb-3">
       <h2 class="text-xl font-bold text-gray-900 dark:text-gray-100">Jira</h2>
       <p class="text-sm text-gray-500 dark:text-gray-400 mt-0.5">
-        The Jira summary uses the reporter query. Run filters and search apply to issue occurrences and the table.
+        RHOAI Version filters the Jira summary by Affects versions. Other run filters and search apply to issue occurrences and the table.
       </p>
     </div>
 
@@ -162,7 +162,7 @@ async function loadSummary(refresh = false) {
   summary.value = null
   try {
     const data = await getJiraSummary({
-      includeInternal: filters.value.includeInternal, ...(refresh ? { refresh: true } : {})
+      version: filters.value.version, includeInternal: filters.value.includeInternal, ...(refresh ? { refresh: true } : {})
     }, { signal: request.signal })
     if (!request.signal.aborted) summary.value = data
   } catch {
@@ -177,7 +177,7 @@ async function loadSummary(refresh = false) {
 
 function reload() { paging.reset(); load() }
 function openTest(executionId) { nav.navigateTo('run-detail', { runKey: executionId }) }
-watch(() => Boolean(filters.value.includeInternal), () => loadSummary(), { immediate: true })
+watch([() => Boolean(filters.value.includeInternal), () => filters.value.version], () => loadSummary(), { immediate: true })
 watch(filtersReady, ready => {
   if (ready) return
   issueRequest?.abort()

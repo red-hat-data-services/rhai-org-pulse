@@ -266,6 +266,9 @@ Important rules:
   defaults to excluding the configured Team and the AI Testing + Workflow
   Validation component. **Display internal bugs** removes the Team and
   component exclusions. The Jira totals can differ from the run results.
+- The RHOAI Version filter also scopes the Jira query by **Affects versions**.
+  For example, 3.6.0 matches Jira's 3.6 GA RHOAI release. Tickets without a
+  matching Jira affected version appear under **All versions**.
 - Each Jira count or chart slice opens its Jira query with the matching
   status, assignment, priority, or component filter. Results sort by Jira
   creation date, newest first. Issues with several components count in each
