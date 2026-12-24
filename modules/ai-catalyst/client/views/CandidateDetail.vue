@@ -120,7 +120,7 @@ function goBack() {
 </script>
 
 <template>
-  <div class="space-y-6 max-w-4xl">
+  <div data-ai-catalyst-view class="space-y-6 max-w-4xl">
     <!-- Back button -->
     <button
       class="flex items-center gap-1 text-sm text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
@@ -145,15 +145,15 @@ function goBack() {
         type="button"
         @click="nav.navigateTo('board', { month: candidateMonth })"
         class="mt-2 inline-block text-sm underline"
-      >Open Monthly Board</button>
+      >Open Scout results</button>
     </div>
 
     <template v-else-if="candidate">
       <!-- Header -->
       <div>
-        <div class="flex items-start gap-3">
+        <div class="flex items-start gap-3 flex-wrap">
           <div class="flex-1 min-w-0">
-            <h1 class="text-xl font-bold text-gray-900 dark:text-gray-100">{{ candidate.title }}</h1>
+            <h1 class="text-xl font-bold text-gray-900 dark:text-gray-100 break-words">{{ candidate.title }}</h1>
             <div class="flex items-center gap-2 mt-2 flex-wrap">
               <CategoryBadge :category="candidate.category" :pillar="candidate.pillar" />
               <span class="text-xs text-gray-500 dark:text-gray-400">{{ getSourceLabel(candidate.source) }}</span>
@@ -167,7 +167,7 @@ function goBack() {
             :href="candidate.link"
             target="_blank"
             rel="noopener"
-            class="text-sm text-primary-600 dark:text-primary-400 hover:underline whitespace-nowrap"
+            class="text-sm text-primary-600 dark:text-primary-400 hover:underline min-w-0 break-all sm:whitespace-nowrap"
           >
             {{ isRepoProject ? 'View repo' : 'View source' }} &rarr;
           </a>

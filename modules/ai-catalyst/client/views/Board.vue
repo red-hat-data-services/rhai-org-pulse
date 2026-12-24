@@ -116,19 +116,20 @@ const summaryText = computed(() => {
 </script>
 
 <template>
-  <div class="space-y-4">
+  <div data-ai-catalyst-view class="space-y-4">
     <!-- Header -->
-    <div class="flex items-center justify-between gap-4">
-      <div>
-        <h1 class="text-lg font-semibold text-gray-900 dark:text-gray-100">Monthly Board</h1>
+    <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+      <div class="min-w-0">
+        <h1 class="text-lg font-semibold text-gray-900 dark:text-gray-100">Scout results</h1>
         <p class="text-sm text-gray-500 dark:text-gray-400">AI/ML open-source candidates from the POC Explorer pipeline</p>
       </div>
 
       <select
         v-if="boards?.length"
         v-model="selectedMonth"
+        aria-label="Board month"
         @change="saveBoardMonth(nav, $event.target.value)"
-        class="text-sm bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-md px-3 py-1.5 text-gray-700 dark:text-gray-300"
+        class="text-sm bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-md px-3 py-1.5 text-gray-700 dark:text-gray-300 shrink-0 max-w-full"
       >
         <option v-for="b in boards" :key="b.month" :value="b.month">
           {{ b.month }} ({{ b.candidateCount }})

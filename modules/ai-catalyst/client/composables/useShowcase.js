@@ -3,48 +3,34 @@ import { apiRequest } from '@shared/client/services/api.js'
 
 const MODULE_API = '/modules/ai-catalyst/showcase'
 
+// Shared catalog state. Detail state lives in ShowcaseDetailView so each mount
+// owns its request and a stale detail can never outlive its view.
 const entries = ref([])
 const pillars = ref([])
 const meta = ref({ fetchedAt: null, totalEntries: 0 })
 const loading = ref(false)
 const error = ref(null)
-const detailCache = ref({})
-let hasFetched = false
+let listRequestId = 0
 
 async function loadEntries() {
+  const requestId = ++listRequestId
   loading.value = true
   error.value = null
   try {
     const data = await apiRequest(`${MODULE_API}/entries`)
+    if (requestId !== listRequestId) return
     entries.value = data.entries || []
     pillars.value = data.pillars || []
     meta.value = { fetchedAt: data.fetchedAt, totalEntries: data.totalEntries }
   } catch (e) {
+    if (requestId !== listRequestId) return
     error.value = e.message
   } finally {
-    loading.value = false
-  }
-}
-
-async function loadEntryDetail(slug) {
-  if (detailCache.value[slug]) {
-    return detailCache.value[slug]
-  }
-  try {
-    const data = await apiRequest(`${MODULE_API}/entries/${encodeURIComponent(slug)}`)
-    detailCache.value[slug] = data
-    return data
-  } catch (e) {
-    error.value = e.message
-    return null
+    if (requestId === listRequestId) loading.value = false
   }
 }
 
 export function useShowcase() {
-  if (!hasFetched) {
-    hasFetched = true
-    loadEntries()
-  }
   return {
     entries,
     pillars,
@@ -52,8 +38,6 @@ export function useShowcase() {
     loading,
     error,
     loadEntries,
-    loadEntryDetail,
-    detailCache,
   }
 }
 
@@ -63,6 +47,5 @@ export function _resetForTesting() {
   meta.value = { fetchedAt: null, totalEntries: 0 }
   loading.value = false
   error.value = null
-  detailCache.value = {}
-  hasFetched = false
+  listRequestId = 0
 }

@@ -3,8 +3,8 @@ const { DEFAULT_PAGE_WAIT_TIME } = require('./constants');
 const { setupErrorTracking, logCapturedErrors, pageHasContent, pageLoadComplete, mainContentIsVisible } = require('./helpers');
 
 for (const [path, heading] of [
-  ['ai-catalyst//board', 'Monthly Board'],
-  ['ai%2Dcatalyst/report', 'Monthly Report'],
+  ['ai-catalyst//board', 'Scout results'],
+  ['ai%2Dcatalyst/report', 'Report overview'],
 ]) {
   test(`@ai-catalyst ${heading} honors normalized links and reports unavailable months`, async ({ page }) => {
     let failSeptember = true;
@@ -22,7 +22,7 @@ for (const [path, heading] of [
     await page.locator('main select').first().selectOption('2026-09');
     await expect(page).toHaveURL(/month=2026-09$/);
     await expect(page.getByText('Board for 2026-08 is unavailable.')).toHaveCount(0);
-    await expect(page.locator(heading === 'Monthly Board' ? 'main .grid h3' : '[data-testid="highlight-card"]').first()).toBeVisible();
+    await expect(page.locator(heading === 'Scout results' ? 'main .grid h3' : '[data-testid="highlight-card"]').first()).toBeVisible();
   });
 
   test(`@ai-catalyst ${heading} waits for the index and finishes loading an empty list`, async ({ page }) => {
@@ -70,8 +70,8 @@ test('@ai-catalyst Board filters preserve index loading and errors', async ({ pa
 test('@ai-catalyst incomplete candidate links lead to the requested board', async ({ page }) => {
   await page.goto('/#/ai-catalyst/candidate-detail?month=2026-06');
   await expect(page.getByText('This link is missing a candidate ID.')).toBeVisible();
-  await page.getByRole('button', { name: 'Open Monthly Board' }).click();
-  await expect(page.getByRole('heading', { name: 'Monthly Board' })).toBeVisible();
+  await page.getByRole('button', { name: 'Open Scout results' }).click();
+  await expect(page.getByRole('heading', { name: 'Scout results' })).toBeVisible();
   await expect(page.locator('main select').first()).toHaveValue('2026-06');
 });
 
@@ -151,6 +151,22 @@ test.describe('AI Catalyst Module @ai-catalyst', () => {
     expect(appErrors).toHaveLength(0);
   });
 
+  test('opens the catalog as the default module view', async ({ page }) => {
+    await page.goto('/#/ai-catalyst');
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    await expect(page.getByRole('heading', { name: 'AI Catalyst Showcase' })).toBeVisible();
+    await expect(page).toHaveURL(/ai-catalyst$/);
+
+    // The board stays reachable at its explicit route.
+    await page.goto('/#/ai-catalyst/board');
+    await expect(page.getByRole('heading', { name: 'Scout results' })).toBeVisible();
+
+    const appErrors = page.errors.filter(e => !/status of (429|404)/.test(e.message));
+    expect(appErrors).toHaveLength(0);
+  });
+
   test('should navigate to catalog view when clicked', async ({ page }) => {
     await page.goto('/');
     await page.waitForLoadState('networkidle');
@@ -179,7 +195,7 @@ test.describe('AI Catalyst Module @ai-catalyst', () => {
     await page.waitForLoadState('networkidle');
     await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
 
-    const heading = page.locator('h1').filter({ hasText: 'Monthly Board' });
+    const heading = page.locator('h1').filter({ hasText: 'Scout results' });
     await expect(heading).toBeVisible();
 
     const monthSelect = page.locator('select').first();
@@ -253,6 +269,9 @@ test.describe('AI Catalyst Catalog @ai-catalyst', () => {
 
     const allPillarsButton = page.locator('button').filter({ hasText: 'All Pillars' });
     await expect(allPillarsButton).toBeVisible();
+
+    // Desktop shows the pills, never the compact select.
+    await expect(page.locator('select[aria-label="Strategy pillar"]')).toBeHidden();
 
     const appErrors = page.errors.filter(e => !/status of (429|404)/.test(e.message));
     expect(appErrors).toHaveLength(0);
@@ -338,7 +357,7 @@ test.describe('AI Catalyst Showcase API @ai-catalyst', () => {
   });
 });
 
-test.describe('AI Catalyst Monthly Board API @ai-catalyst', () => {
+test.describe('AI Catalyst Scout results API @ai-catalyst', () => {
   test('should return the complete September board with data science results', async ({ page }) => {
     await page.goto('/');
     await page.waitForLoadState('networkidle');
@@ -411,7 +430,7 @@ test.describe('AI Catalyst Report @ai-catalyst', () => {
     await page.waitForLoadState('networkidle');
     await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
 
-    const heading = page.locator('h1').filter({ hasText: 'Monthly Report' });
+    const heading = page.locator('h1').filter({ hasText: 'Report overview' });
     await expect(heading).toBeVisible();
 
     const pageHasFinishedLoading = await pageLoadComplete(page);
@@ -471,7 +490,7 @@ test.describe('AI Catalyst Report @ai-catalyst', () => {
     await page.waitForLoadState('networkidle');
     await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
 
-    const heading = page.locator('h1').filter({ hasText: 'Monthly Report' });
+    const heading = page.locator('h1').filter({ hasText: 'Report overview' });
     await expect(heading).toBeVisible();
     await expect(page.locator('select').first()).toHaveValue('2026-09');
 
@@ -480,6 +499,474 @@ test.describe('AI Catalyst Report @ai-catalyst', () => {
     await expect(report.locator('[data-testid="category-donut"]')).toBeVisible();
   });
 });
+
+test.describe('AI Catalyst Catalog order and featured @ai-catalyst', () => {
+  test.beforeEach(async ({ page }) => {
+    setupErrorTracking(page);
+  });
+
+  test.afterEach(async ({ page }, testInfo) => {
+    logCapturedErrors(page, testInfo);
+  });
+
+  test('keeps the served order and badges only the flagged entry', async ({ page }) => {
+    await page.goto('/#/ai-catalyst/catalog');
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    const response = await page.request.get('/api/modules/ai-catalyst/showcase/entries');
+    expect(response.ok()).toBe(true);
+    const data = await response.json();
+    expect(data.entries.length).toBeGreaterThan(0);
+
+    const cards = page.locator('main .grid h3');
+    await expect(cards).toHaveCount(data.entries.length);
+    await expect(cards.first()).toHaveText(data.entries[0].title);
+
+    const featuredIndex = data.entries.findIndex(entry => entry.featured === true);
+    // The demo catalog exercises a featured entry that is not first.
+    expect(featuredIndex).toBeGreaterThan(0);
+
+    const badgeCards = page.locator('main .grid .rounded-xl').filter({ hasText: 'Featured' });
+    await expect(badgeCards).toHaveCount(1);
+    await expect(badgeCards.first().locator('h3')).toHaveText(data.entries[featuredIndex].title);
+
+    const appErrors = page.errors.filter(e => !/status of (429|404)/.test(e.message));
+    expect(appErrors).toHaveLength(0);
+  });
+});
+
+test.describe('AI Catalyst Showcase detail @ai-catalyst', () => {
+  test.beforeEach(async ({ page }) => {
+    setupErrorTracking(page);
+  });
+
+  test.afterEach(async ({ page }, testInfo) => {
+    logCapturedErrors(page, testInfo);
+  });
+
+  test('renders the native diagram with its text equivalent and permalink', async ({ page }) => {
+    const response = await page.request.get('/api/modules/ai-catalyst/showcase/entries');
+    const data = await response.json();
+    const withDiagram = data.entries.find(entry => entry.diagram);
+    expect(withDiagram).toBeTruthy();
+    const withoutDiagram = data.entries.find(entry => !entry.diagram);
+    expect(withoutDiagram).toBeTruthy();
+
+    await page.goto(`/#/ai-catalyst/showcase-detail?slug=${encodeURIComponent(withDiagram.slug)}`);
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    const flow = page.locator('[data-testid="architecture-flow"]');
+    await expect(flow).toBeVisible();
+    await expect(flow).toContainText(withDiagram.diagram.description);
+    const firstEdge = withDiagram.diagram.edges[0];
+    await expect(flow.getByLabel(`${nodeLabel(withDiagram, firstEdge.from)} connects to ${nodeLabel(withDiagram, firstEdge.to)}${firstEdge.label ? ` via ${firstEdge.label}` : ''}`).first()).toBeVisible();
+
+    const permalink = page.locator(`a[href="https://showcase.redhataicatalyst.com/p/${withDiagram.slug}"]`);
+    await expect(permalink).toBeVisible();
+
+    // A graph-less entry still offers the same Showcase link, with no flow.
+    await page.goto(`/#/ai-catalyst/showcase-detail?slug=${encodeURIComponent(withoutDiagram.slug)}`);
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+    await expect(page.locator('[data-testid="architecture-flow"]')).toHaveCount(0);
+    await expect(page.locator(`a[href="https://showcase.redhataicatalyst.com/p/${withoutDiagram.slug}"]`)).toBeVisible();
+
+    const appErrors = page.errors.filter(e => !/status of (429|404)/.test(e.message));
+    expect(appErrors).toHaveLength(0);
+  });
+
+  test('renders the not-found state for a draft entry', async ({ page }) => {
+    await page.route('**/api/modules/ai-catalyst/showcase/entries/draft-idea', route =>
+      route.fulfill({ status: 404, json: { error: 'Entry not found' } }));
+
+    await page.goto('/#/ai-catalyst/catalog');
+    await page.waitForLoadState('networkidle');
+
+    await page.evaluate(() => {
+      window.location.hash = '#/ai-catalyst/showcase-detail?slug=draft-idea';
+    });
+    await expect(page.getByText('Entry not found.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Retry' })).toHaveCount(0);
+
+    await page.getByRole('button', { name: 'Back to catalog' }).click();
+    await expect(page.getByRole('heading', { name: 'AI Catalyst Showcase' })).toBeVisible();
+
+    const appErrors = page.errors.filter(e => !/status of (429|404)/.test(e.message));
+    expect(appErrors).toHaveLength(0);
+  });
+
+  test('keeps the newest slug when detail responses overtake each other', async ({ page }) => {
+    await page.route('**/api/modules/ai-catalyst/showcase/entries/*', async route => {
+      const slug = decodeURIComponent(route.request().url().split('/entries/')[1] || '');
+      if (slug === 'slow-portal-tool') {
+        await new Promise(resolve => setTimeout(resolve, 500));
+        return route.fulfill({ json: { entry: { slug, title: 'Slow Portal Tool', shortSummary: '' }, pillar: null } });
+      }
+      return route.fulfill({ json: { entry: { slug, title: 'Fast Portal Tool', shortSummary: '' }, pillar: null } });
+    });
+
+    await page.goto('/#/ai-catalyst/showcase-detail?slug=slow-portal-tool');
+    await page.evaluate(() => {
+      window.location.hash = '#/ai-catalyst/showcase-detail?slug=fast-portal-tool';
+    });
+    await expect(page.getByRole('heading', { name: 'Fast Portal Tool' })).toBeVisible();
+    // Let the superseded slow response land before re-checking.
+    await page.waitForTimeout(700);
+    await expect(page.getByRole('heading', { name: 'Fast Portal Tool' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Slow Portal Tool' })).toHaveCount(0);
+
+    const appErrors = page.errors.filter(e => !/status of (429|404)/.test(e.message));
+    expect(appErrors).toHaveLength(0);
+  });
+
+  test('recovers from a failed fetch through the retry control', async ({ page }) => {
+    let failDetail = true;
+    await page.route('**/api/modules/ai-catalyst/showcase/entries/*', async route => {
+      if (failDetail) {
+        return route.fulfill({ status: 503, json: { error: 'Showcase feed unreachable' } });
+      }
+      return route.fulfill({ json: { entry: { slug: 'kagenti', title: 'Kagenti', shortSummary: '' }, pillar: null } });
+    });
+
+    await page.goto('/#/ai-catalyst/showcase-detail?slug=kagenti');
+    await expect(page.getByText('Showcase feed unreachable')).toBeVisible();
+
+    failDetail = false;
+    await page.getByRole('button', { name: 'Retry' }).click();
+    await expect(page.getByRole('heading', { name: 'Kagenti' })).toBeVisible();
+    await expect(page.getByText('Showcase feed unreachable')).toHaveCount(0);
+
+    // The injected 503 legitimately logs one console error; nothing else may.
+    const injected = page.errors.filter(e => /status of 503/.test(e.message));
+    const appErrors = page.errors.filter(e => !/status of (429|404|503)/.test(e.message));
+    expect(injected).toHaveLength(1);
+    expect(appErrors).toHaveLength(0);
+  });
+});
+
+test.describe('AI Catalyst Catalog loading and errors @ai-catalyst', () => {
+  test.beforeEach(async ({ page }) => {
+    setupErrorTracking(page);
+  });
+
+  test.afterEach(async ({ page }, testInfo) => {
+    logCapturedErrors(page, testInfo);
+  });
+
+  test('shows the skeleton while the list is pending', async ({ page }) => {
+    let releaseEntries;
+    const pending = new Promise(resolve => { releaseEntries = resolve; });
+    await page.route('**/api/modules/ai-catalyst/showcase/entries', async route => {
+      await pending;
+      await route.fulfill({ json: { entries: [{ slug: 'slow', title: 'Slow Entry' }], pillars: [], totalEntries: 1 } });
+    });
+
+    try {
+      await page.goto('/#/ai-catalyst/catalog');
+      await expect(page.getByRole('heading', { name: 'AI Catalyst Showcase' })).toBeVisible();
+      await expect(page.locator('main .animate-pulse').first()).toBeVisible();
+    } finally {
+      releaseEntries();
+    }
+    await expect(page.locator('main .grid h3').first()).toHaveText('Slow Entry');
+  });
+
+  test('reports a list failure and recovers through retry', async ({ page }) => {
+    let failEntries = true;
+    await page.route('**/api/modules/ai-catalyst/showcase/entries', async route => {
+      if (failEntries) {
+        return route.fulfill({ status: 503, json: { error: 'Showcase catalog failed' } });
+      }
+      return route.fulfill({ json: { entries: [{ slug: 'back', title: 'Back Entry' }], pillars: [], totalEntries: 1 } });
+    });
+
+    await page.goto('/#/ai-catalyst/catalog');
+    await expect(page.getByText('Showcase catalog failed')).toBeVisible();
+
+    failEntries = false;
+    await page.getByRole('button', { name: 'Retry' }).click();
+    await expect(page.locator('main .grid h3').first()).toHaveText('Back Entry');
+    await expect(page.getByText('Showcase catalog failed')).toHaveCount(0);
+
+    // The injected 503 legitimately logs one console error; nothing else may.
+    const injected = page.errors.filter(e => /status of 503/.test(e.message));
+    const appErrors = page.errors.filter(e => !/status of (429|404|503)/.test(e.message));
+    expect(injected).toHaveLength(1);
+    expect(appErrors).toHaveLength(0);
+  });
+
+  test('opens a card with the keyboard and returns via back', async ({ page }) => {
+    await page.goto('/#/ai-catalyst/catalog');
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    const card = page.locator('main .grid [role="button"]').first();
+    await card.focus();
+    await expect(card).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(/showcase-detail\?slug=/);
+
+    await page.getByRole('button', { name: 'Back to catalog' }).click();
+    await expect(page).toHaveURL(/ai-catalyst\/catalog$/);
+    await expect(page.getByRole('heading', { name: 'AI Catalyst Showcase' })).toBeVisible();
+
+    const appErrors = page.errors.filter(e => !/status of (429|404)/.test(e.message));
+    expect(appErrors).toHaveLength(0);
+  });
+
+  test('uses the compact pillar select below sm with the first card above the fold', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 844 });
+    await page.goto('/#/ai-catalyst/catalog');
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    // Only the compact select is visible below sm, never both controls.
+    const compactSelect = page.locator('select[aria-label="Strategy pillar"]');
+    await expect(compactSelect).toBeVisible();
+    await expect(page.getByRole('button', { name: /All Pillars/ })).toBeHidden();
+
+    // The compact control keeps the same filters as the desktop pills.
+    const response = await page.request.get('/api/modules/ai-catalyst/showcase/entries');
+    const data = await response.json();
+    const pillarKey = data.entries[0].strategyPillarKey;
+    const expectedCount = data.entries.filter(e => e.strategyPillarKey === pillarKey).length;
+    await compactSelect.selectOption(pillarKey);
+    await expect(page.locator('main .grid h3')).toHaveCount(expectedCount);
+
+    // The first card starts on the first screen and nothing overflows.
+    const firstCard = page.locator('main .grid [role="button"]').first();
+    await expect(firstCard).toBeVisible();
+    const box = await firstCard.boundingBox();
+    expect(box.y).toBeLessThan(844);
+    expect(await page.evaluate(() =>
+      document.documentElement.scrollWidth - document.documentElement.clientWidth
+    )).toBeLessThanOrEqual(0);
+
+    const appErrors = page.errors.filter(e => !/status of (429|404)/.test(e.message));
+    expect(appErrors).toHaveLength(0);
+  });
+
+  test('keeps long filter options inside the viewport at 320 and 768', async ({ page }) => {
+    const longNeed = 'A very long customer need label that keeps going and going without any break opportunity';
+    const longCap = 'An extremely long capability label that also keeps going and going without any break opportunity';
+    await page.route('**/api/modules/ai-catalyst/showcase/entries', route => route.fulfill({
+      json: {
+        entries: [{ slug: 'long', title: 'Long Entry', shortSummary: 'x', customerNeedTags: [longNeed], capabilityTags: [longCap] }],
+        pillars: [],
+        totalEntries: 1,
+      },
+    }));
+
+    for (const width of [320, 768]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto('/#/ai-catalyst/catalog');
+      await expect(page.locator('main .grid h3').first()).toBeVisible();
+      expect(await page.evaluate(() =>
+        document.documentElement.scrollWidth - document.documentElement.clientWidth
+      )).toBeLessThanOrEqual(0);
+    }
+  });
+});
+
+test.describe('AI Catalyst long content @ai-catalyst', () => {
+  test.beforeEach(async ({ page }) => {
+    setupErrorTracking(page);
+  });
+
+  test.afterEach(async ({ page }, testInfo) => {
+    logCapturedErrors(page, testInfo);
+  });
+
+  test('wraps long detail content without horizontal overflow at 320, 768 and 1440', async ({ page }) => {
+    const token = 'longword'.repeat(60);
+    await page.route('**/api/modules/ai-catalyst/showcase/entries/*', route => route.fulfill({
+      json: {
+        entry: {
+          slug: 'long',
+          title: `Project ${token}`,
+          shortSummary: `Summary ${token}`,
+          customerProblem: `Problem ${token}`,
+          solutionSummary: `Solution ${token}`,
+          openshiftStory: `OpenShift ${token}`,
+          openSourceStory: `Upstream ${token}`,
+          ubiStory: `UBI ${token}`,
+          salesNotes: `Sales ${token}`,
+          strategyPillarKey: 'agentic-ai',
+          lineage: 'both',
+          demoVideoUrl: '',
+          githubUrl: [`https://example.com/${token}`],
+          knownGoodWith: [token],
+          customerNeedTags: [token],
+          capabilityTags: [token],
+          diagram: {
+            description: `Flow ${token}`,
+            nodes: [{ id: 'a', label: `Node ${token}` }, { id: 'b', label: `Side ${token}` }],
+            edges: [{ from: 'a', to: 'b', label: token }],
+          },
+        },
+        pillar: { pillarKey: 'agentic-ai', title: `Pillar ${token}`, color: '#3b82f6' },
+      },
+    }));
+
+    for (const [width, height] of [[320, 844], [768, 844], [1440, 900]]) {
+      await page.setViewportSize({ width, height });
+      await page.goto('/#/ai-catalyst/showcase-detail?slug=long');
+      await expect(page.getByRole('heading', { name: /Project longword/ })).toBeVisible();
+      await expect(page.locator('[data-testid="architecture-flow"]')).toContainText(`Node ${token}`.slice(0, 40));
+      expect(await page.evaluate(() =>
+        document.documentElement.scrollWidth - document.documentElement.clientWidth
+      )).toBeLessThanOrEqual(0);
+    }
+
+    const appErrors = page.errors.filter(e => !/status of (429|404)/.test(e.message));
+    expect(appErrors).toHaveLength(0);
+  });
+});
+
+test.describe('AI Catalyst responsive sidebar @ai-catalyst', () => {
+  test.beforeEach(async ({ page }) => {
+    setupErrorTracking(page);
+  });
+
+  test.afterEach(async ({ page }, testInfo) => {
+    logCapturedErrors(page, testInfo);
+  });
+
+  test('moves the closed sidebar off-canvas below lg and restores the shell on leaving', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/#/ai-catalyst/catalog');
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    const aside = page.locator('#app > aside');
+    await expect(aside).toBeHidden();
+
+    // The wrapper's padding animates out, so poll until it settles at 0.
+    // main's direct parent is the padded shell wrapper; a bare #app query can
+    // match the unpadded outer mount div instead.
+    await expect.poll(async () => parseFloat(await page.evaluate(() => {
+      const el = document.querySelector('main')?.parentElement;
+      return el ? getComputedStyle(el).paddingLeft : null;
+    }))).toBe(0);
+
+    // The core mobile button reveals the sidebar with its overlay.
+    await page.locator('header button[class*="lg:hidden"]').first().click();
+    await expect(aside).toBeVisible();
+
+    // Navigation from the open sidebar still works and closes it again.
+    await page.locator('aside nav button').filter({ hasText: 'Scout results' }).first().click();
+    await expect(page.getByRole('heading', { name: 'Scout results' })).toBeVisible();
+    await expect(aside).toBeHidden();
+
+    // Leaving the module removes the marker and restores the stock shell.
+    await page.locator('header button[class*="lg:hidden"]').first().click();
+    await page.locator('aside nav button').filter({ hasText: 'Home' }).first().click();
+    await expect(page).toHaveURL(/#\/$/);
+    await expect(page.locator('main [data-ai-catalyst-view]')).toHaveCount(0);
+    await expect(aside).toBeVisible();
+    await expect.poll(async () => parseFloat(await page.evaluate(() => {
+      const el = document.querySelector('main')?.parentElement;
+      return el ? getComputedStyle(el).paddingLeft : null;
+    }))).toBeGreaterThan(0);
+
+    const appErrors = page.errors.filter(e => !/status of (429|404)/.test(e.message));
+    expect(appErrors).toHaveLength(0);
+  });
+});
+
+test.describe('AI Catalyst architecture flow theme @ai-catalyst', () => {
+  test.beforeEach(async ({ page }) => {
+    setupErrorTracking(page);
+  });
+
+  test.afterEach(async ({ page }, testInfo) => {
+    logCapturedErrors(page, testInfo);
+  });
+
+  test('keeps flow node text readable in light and dark through the real theme', async ({ page }) => {
+    await page.route('**/api/modules/ai-catalyst/showcase/entries/*', route => route.fulfill({
+      json: {
+        entry: {
+          slug: 'kagenti',
+          title: 'Kagenti',
+          shortSummary: '',
+          diagram: {
+            description: 'Client calls the agent service',
+            nodes: [{ id: 'a', label: 'Client' }, { id: 'b', label: 'Agent service' }],
+            edges: [{ from: 'a', to: 'b', label: 'HTTPS' }],
+          },
+        },
+        pillar: null,
+      },
+    }));
+
+    // Seed the theme before the app loads; later reloads keep a set value.
+    await page.addInitScript(() => {
+      if (!localStorage.getItem('tt_theme')) localStorage.setItem('tt_theme', 'light');
+    });
+
+    const readNode = () => page.evaluate(() => {
+      const el = document.querySelector('[data-testid="architecture-flow"] span');
+      if (!el) return null;
+      const cs = getComputedStyle(el);
+      // Computed colors can arrive as oklch(...); a regex would misread them
+      // as RGB. Sample the real sRGB bytes through a 1x1 canvas instead and
+      // refuse any color that is not fully opaque.
+      const canvas = document.createElement('canvas');
+      canvas.width = 1;
+      canvas.height = 1;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      const sample = cssColor => {
+        ctx.clearRect(0, 0, 1, 1);
+        ctx.fillStyle = cssColor;
+        ctx.fillRect(0, 0, 1, 1);
+        const { data } = ctx.getImageData(0, 0, 1, 1);
+        if (data[3] !== 255) {
+          throw new Error(`nonopaque computed color: ${cssColor}`);
+        }
+        return [data[0], data[1], data[2]];
+      };
+      const lum = ([r, g, b]) => {
+        const f = v => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+        return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+      };
+      const fg = lum(sample(cs.color));
+      const bg = lum(sample(cs.backgroundColor));
+      return {
+        background: cs.backgroundColor,
+        contrast: (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05),
+      };
+    });
+
+    await page.setViewportSize({ width: 768, height: 844 });
+    await page.goto('/#/ai-catalyst/showcase-detail?slug=kagenti');
+    await expect(page.locator('[data-testid="architecture-flow"]')).toBeVisible();
+    // The app applied the theme itself; the test never touches html classes.
+    await expect(page.locator('html')).not.toHaveClass(/(?:^|\s)dark(?:\s|$)/);
+    const light = await readNode();
+    expect(light.contrast).toBeGreaterThanOrEqual(4.5);
+
+    // Dark mode through the app's own tt_theme mechanism, no html styling edits.
+    await page.evaluate(() => localStorage.setItem('tt_theme', 'dark'));
+    await page.reload();
+    await expect(page.locator('[data-testid="architecture-flow"]')).toBeVisible();
+    await expect(page.locator('html')).toHaveClass(/(?:^|\s)dark(?:\s|$)/);
+    const dark = await readNode();
+    expect(dark.contrast).toBeGreaterThanOrEqual(4.5);
+    // The node background actually follows the theme; it must not stay white.
+    expect(dark.background).not.toBe(light.background);
+
+    const appErrors = page.errors.filter(e => !/status of (429|404)/.test(e.message));
+    expect(appErrors).toHaveLength(0);
+  });
+});
+
+function nodeLabel(entry, id) {
+  const node = entry.diagram.nodes.find(n => n.id === id);
+  return node ? node.label : id;
+}
 
 test.describe('AI Catalyst Catalog pillars @ai-catalyst', () => {
   test('should expose the new pillar even before showcase entries are added', async ({ page }) => {

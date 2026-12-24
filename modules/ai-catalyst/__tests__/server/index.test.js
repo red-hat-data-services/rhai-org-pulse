@@ -1992,7 +1992,7 @@ describe('ai-catalyst showcase feed URL resolution', () => {
 
   it.each(['manual', 'scheduled'])('preserves warm showcase data after a failed %s refresh and PVC outage', async mode => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
-    stubFeedFeed({ '/feed/showcase.json': {
+    stubFeedFeed({ '/feed/showcase.json?portal=1': {
       showcase_entries: [{ slug: 'preserved', title: 'Preserved catalog' }], strategy_pillars: [],
     } }, { url: 'https://showcase.redhataicatalyst.com' })
     const storage = makeStorage()
@@ -2021,7 +2021,7 @@ describe('ai-catalyst showcase feed URL resolution', () => {
   })
 
   it.each(['/showcase/entries', '/showcase/entries/:slug'])('serves %s from warm memory when every storage read fails', async route => {
-    stubFeedFeed({ '/feed/showcase.json': {
+    stubFeedFeed({ '/feed/showcase.json?portal=1': {
       showcase_entries: [{ slug: 'preserved', title: 'Preserved catalog' }], strategy_pillars: [],
     } }, { url: 'https://showcase.redhataicatalyst.com' })
     const storage = makeStorage()
@@ -2040,7 +2040,7 @@ describe('ai-catalyst showcase feed URL resolution', () => {
 
   it('defaults the showcase feed to the showcase host', async () => {
     const fetchMock = stubFeedFeed(
-      { '/feed/showcase.json': SHOWCASE_FEED_PAYLOAD },
+      { '/feed/showcase.json?portal=1': SHOWCASE_FEED_PAYLOAD },
       { url: 'https://showcase.redhataicatalyst.com' }
     )
     const { handlers } = makeContext()
@@ -2049,7 +2049,7 @@ describe('ai-catalyst showcase feed URL resolution', () => {
     await handlers['/showcase/refresh']({}, res)
 
     expect(fetchMock).toHaveBeenCalledWith(
-      'https://showcase.redhataicatalyst.com/feed/showcase.json',
+      'https://showcase.redhataicatalyst.com/feed/showcase.json?portal=1',
       expect.objectContaining({ headers: { Authorization: 'Bearer token-123' } })
     )
     expect(res.status).not.toHaveBeenCalled()
@@ -2058,7 +2058,7 @@ describe('ai-catalyst showcase feed URL resolution', () => {
 
   it('does not apply POC_EXPLORER_FEED_URL to the showcase feed', async () => {
     const fetchMock = stubFeedFeed(
-      { '/feed/showcase.json': SHOWCASE_FEED_PAYLOAD },
+      { '/feed/showcase.json?portal=1': SHOWCASE_FEED_PAYLOAD },
       { url: 'https://showcase.redhataicatalyst.com' }
     )
     const { handlers } = makeContext({
@@ -2071,7 +2071,7 @@ describe('ai-catalyst showcase feed URL resolution', () => {
     await handlers['/showcase/refresh']({}, res)
 
     expect(fetchMock).toHaveBeenCalledWith(
-      'https://showcase.redhataicatalyst.com/feed/showcase.json',
+      'https://showcase.redhataicatalyst.com/feed/showcase.json?portal=1',
       expect.anything()
     )
     expect(res.status).not.toHaveBeenCalled()
@@ -2079,7 +2079,7 @@ describe('ai-catalyst showcase feed URL resolution', () => {
 
   it('overrides the showcase default with the POC_EXPLORER_SHOWCASE_FEED_URL secret', async () => {
     const fetchMock = stubFeedFeed(
-      { '/feed/showcase.json': SHOWCASE_FEED_PAYLOAD },
+      { '/feed/showcase.json?portal=1': SHOWCASE_FEED_PAYLOAD },
       { url: 'https://showcase-staging.example.test' }
     )
     const { handlers } = makeContext({
@@ -2092,7 +2092,7 @@ describe('ai-catalyst showcase feed URL resolution', () => {
     await handlers['/showcase/refresh']({}, res)
 
     expect(fetchMock).toHaveBeenCalledWith(
-      'https://showcase-staging.example.test/feed/showcase.json',
+      'https://showcase-staging.example.test/feed/showcase.json?portal=1',
       expect.anything()
     )
     expect(res.status).not.toHaveBeenCalled()
@@ -2100,7 +2100,7 @@ describe('ai-catalyst showcase feed URL resolution', () => {
 
   it('prefers the stored showcase config over the showcase secret', async () => {
     const fetchMock = stubFeedFeed(
-      { '/feed/showcase.json': SHOWCASE_FEED_PAYLOAD },
+      { '/feed/showcase.json?portal=1': SHOWCASE_FEED_PAYLOAD },
       { url: 'https://pocexplorer.redhataicatalyst.com' }
     )
     const { handlers } = makeContext({
@@ -2116,7 +2116,7 @@ describe('ai-catalyst showcase feed URL resolution', () => {
     await handlers['/showcase/refresh']({}, res)
 
     expect(fetchMock).toHaveBeenCalledWith(
-      'https://pocexplorer.redhataicatalyst.com/feed/showcase.json',
+      'https://pocexplorer.redhataicatalyst.com/feed/showcase.json?portal=1',
       expect.anything()
     )
     expect(res.status).not.toHaveBeenCalled()
@@ -2143,7 +2143,7 @@ describe('ai-catalyst showcase feed URL resolution', () => {
 
   it('throws from the showcase refresh handler when the feed serves malformed rows', async () => {
     stubFeedFeed(
-      { '/feed/showcase.json': { showcase_entries: [null], strategy_pillars: [] } },
+      { '/feed/showcase.json?portal=1': { showcase_entries: [null], strategy_pillars: [] } },
       { url: 'https://showcase.redhataicatalyst.com' }
     )
     const { context } = makeContext()
@@ -2156,7 +2156,7 @@ describe('ai-catalyst showcase feed URL resolution', () => {
 
   it('reports manual showcase refresh failure and preserves stored data on malformed rows', async () => {
     stubFeedFeed(
-      { '/feed/showcase.json': { showcase_entries: [null], strategy_pillars: [] } },
+      { '/feed/showcase.json?portal=1': { showcase_entries: [null], strategy_pillars: [] } },
       { url: 'https://showcase.redhataicatalyst.com' }
     )
     const stored = {
@@ -2206,5 +2206,113 @@ describe('ai-catalyst showcase feed URL resolution', () => {
       expect.anything()
     )
     expect(res.json).toHaveBeenCalledWith({ status: 'skipped', reason: 'feed returned no boards' })
+  })
+})
+
+describe('ai-catalyst showcase portal routes', () => {
+  const SHOWCASE_PORTAL_PAYLOAD = {
+    showcase_entries: [
+      { slug: 'kagenti', title: 'Kagenti', status: 'active', sort_order: 10 },
+      { slug: 'openclaw-mcp', title: 'OpenClaw MCP', status: 'active', sort_order: 20 },
+      { slug: 'draft-idea', title: 'Draft Idea', status: 'Draft', sort_order: 40 },
+    ],
+    strategy_pillars: [{ pillar_key: 'agentic-ai', title: 'Agentic AI', sort_order: 3 }],
+    site_config: { featured_slug: 'openclaw-mcp' },
+    portal_v1: {
+      projects: [
+        { slug: 'openclaw-mcp', published_at: '2026-12-20T09:30:00+00:00' },
+        { slug: 'kagenti', published_at: null },
+      ],
+    },
+  }
+
+  function seedShowcase(storage) {
+    stubFeedFeed(
+      { '/feed/showcase.json?portal=1': SHOWCASE_PORTAL_PAYLOAD },
+      { url: 'https://showcase.redhataicatalyst.com' }
+    )
+    showcase.clearCache()
+    return showcase.fetchShowcaseData('https://showcase.redhataicatalyst.com', 'token-123', storage)
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    showcase.clearCache()
+    vi.restoreAllMocks()
+  })
+
+  it('lists entries in portal order with the featured flag and excludes drafts', async () => {
+    const storage = makeStorage()
+    await seedShowcase(storage)
+    const { handlers } = makeContext({ storage })
+
+    const res = { json: vi.fn(), status: vi.fn().mockReturnThis() }
+    await handlers['/showcase/entries']({}, res)
+
+    expect(res.status).not.toHaveBeenCalled()
+    const body = res.json.mock.calls[0][0]
+    expect(body.entries.map(e => e.slug)).toEqual(['openclaw-mcp', 'kagenti'])
+    expect(body.totalEntries).toBe(2)
+    const [openclaw, kagenti] = body.entries
+    expect(openclaw).toMatchObject({ featured: true, publishedAt: '2026-12-20T09:30:00Z' })
+    expect(kagenti).toMatchObject({ featured: false, publishedAt: null })
+    expect(body.entries.some(e => 'mermaidSource' in e)).toBe(false)
+  })
+
+  it('returns portal detail with its diagram and 404s drafts regardless of case', async () => {
+    const payload = structuredClone(SHOWCASE_PORTAL_PAYLOAD)
+    payload.portal_v1.projects[1].diagram = {
+      description: 'Client calls the agent service',
+      nodes: [{ id: 'client', label: 'Client' }, { id: 'agent', label: 'Agent service' }],
+      edges: [{ from: 'client', to: 'agent', label: 'HTTPS' }],
+    }
+    const storage = makeStorage()
+    stubFeedFeed(
+      { '/feed/showcase.json?portal=1': payload },
+      { url: 'https://showcase.redhataicatalyst.com' }
+    )
+    showcase.clearCache()
+    await showcase.fetchShowcaseData('https://showcase.redhataicatalyst.com', 'token-123', storage)
+    const { handlers } = makeContext({ storage })
+
+    const detail = { json: vi.fn(), status: vi.fn().mockReturnThis() }
+    await handlers['/showcase/entries/:slug']({ params: { slug: 'kagenti' } }, detail)
+    expect(detail.status).not.toHaveBeenCalled()
+    expect(detail.json).toHaveBeenCalledWith(expect.objectContaining({
+      entry: expect.objectContaining({
+        slug: 'kagenti',
+        publishedAt: null,
+        diagram: expect.objectContaining({ description: 'Client calls the agent service' }),
+      }),
+    }))
+
+    // "Draft" with different casing still hides from detail.
+    const draft = { json: vi.fn(), status: vi.fn().mockReturnThis() }
+    await handlers['/showcase/entries/:slug']({ params: { slug: 'draft-idea' } }, draft)
+    expect(draft.status).toHaveBeenCalledWith(404)
+    expect(draft.json).toHaveBeenCalledWith({ error: 'Entry not found' })
+  })
+
+  it('falls back to legacy order in list responses when the portal sequence is broken', async () => {
+    const payload = structuredClone(SHOWCASE_PORTAL_PAYLOAD)
+    // Partial coverage: kagenti missing from the sequence.
+    payload.portal_v1 = { projects: [{ slug: 'openclaw-mcp', published_at: null }] }
+    const storage = makeStorage()
+    stubFeedFeed(
+      { '/feed/showcase.json?portal=1': payload },
+      { url: 'https://showcase.redhataicatalyst.com' }
+    )
+    showcase.clearCache()
+    await showcase.fetchShowcaseData('https://showcase.redhataicatalyst.com', 'token-123', storage)
+    const { handlers } = makeContext({ storage })
+
+    const res = { json: vi.fn(), status: vi.fn().mockReturnThis() }
+    await handlers['/showcase/entries']({}, res)
+
+    const body = res.json.mock.calls[0][0]
+    expect(body.entries.map(e => e.slug)).toEqual(['kagenti', 'openclaw-mcp'])
+    expect(body.entries.every(e => e.publishedAt === null)).toBe(true)
+    // The badge survives the fallback independently.
+    expect(body.entries.find(e => e.slug === 'openclaw-mcp').featured).toBe(true)
   })
 })
