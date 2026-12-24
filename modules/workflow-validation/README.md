@@ -259,7 +259,7 @@ Important rules:
 - No-issue table cells show an em dash. Keyboard focus and hover explain that
   no Jira-linked issue was recorded.
 - Jira opens in All Issues with All versions selected. RHOAI version, suite,
-  run, test, run date, FBC fragment, and search filter the OpenSearch issue
+  run, run date, and search filter the OpenSearch issue
   list and occurrence counts. The version filter uses linked executions.
 - **Unique Jira Issues**, the charts, and **Open Blocker and Critical bugs**
   use the Workflow Validation reporter query in Jira. It excludes AIPCC and
@@ -269,15 +269,12 @@ Important rules:
 - The RHOAI Version filter also scopes the Jira query by **Affects versions**.
   For example, 3.6.0 matches Jira's 3.6 GA RHOAI release. Tickets without a
   matching Jira affected version appear under **All versions**.
-- Selecting a test adds the Jira keys from its filtered run records to the
-  summary query. The Jira reporter and affected-version rules still apply.
 - Each Jira count or chart slice opens its Jira query with the matching
   status, assignment, priority, or component filter. Results sort by Jira
   creation date, newest first. Issues with several components count in each
   component. The assigned and unassigned counts cover open Jira bugs.
-- The FBC fragment filter matches the full reference on linked runs. Rows display
-  the final six digest characters, **View tag**, or the recorded fallback.
-  Unique mode uses the latest occurrence that matches the selected fragment.
+- Linked run records can display their FBC fragment as the final six digest
+  characters, **View tag**, or the recorded fallback.
 - The Jira issue list shows one row per Jira key by default, using the latest
   matching occurrence as its representative and showing the number of matching
   occurrences. Renamed keys count under the current Jira ticket. The checkbox
