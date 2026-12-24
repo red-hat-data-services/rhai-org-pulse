@@ -37,7 +37,7 @@
         </div>
         <dl class="grid min-w-0 grid-cols-2 gap-x-4 gap-y-2 lg:contents">
           <div class="col-span-full min-w-0 lg:col-span-1">
-            <dt class="text-xs text-gray-600 dark:text-gray-300">Affected workflows</dt>
+            <dt class="text-xs text-gray-600 dark:text-gray-300">{{ issue.workflows?.length ? 'Affected workflows' : 'Summary' }}</dt>
             <dd class="text-gray-900 [overflow-wrap:anywhere] dark:text-gray-100">{{ issue.workflowLabel }}</dd>
           </div>
           <div class="min-w-0">
@@ -75,7 +75,7 @@ const hasCount = computed(() => Number.isSafeInteger(props.summary?.total)
 const issues = computed(() => (props.summary?.issues ?? []).map(issue => ({
   ...issue,
   url: safeExternalUrl(issue.url),
-  workflowLabel: issue.workflows?.join(', ') || 'Unavailable',
+  workflowLabel: issue.workflows?.join(', ') || issue.summary || 'Unavailable',
   age: filedAge(issue.createdAt),
 })))
 const { rows: visibleIssues, page, goTo: goToPage } = useListPagination(issues, [() => props.summary])

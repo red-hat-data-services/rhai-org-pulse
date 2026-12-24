@@ -55,7 +55,7 @@ async function readJiraIssueGroups(search, query, isClosed) {
   return { keys, occurrences };
 }
 
-function jiraBreakdown(keys, decisions, host, includeInternal) {
+function jiraBreakdown(keys, decisions, host, includeInternal, links = {}) {
   const groups = { components: new Map(), priorities: new Map(), statuses: new Map() };
   const seen = new Set();
   const ticketKeys = { open: [], closed: [], internal: [], statusUnknown: [] };
@@ -112,7 +112,9 @@ function jiraBreakdown(keys, decisions, host, includeInternal) {
   const counts = groups => Object.fromEntries(Object.entries(groups).map(([key, members]) => [key, members.length]));
   return {
     ...Object.fromEntries(Object.entries(groups).map(([group, buckets]) => [group, [...buckets]
-      .map(([label, members]) => ({ label, count: members.length, url: boundedJiraSearch(bugSearchUrl(host, members, { includeInternal })) }))
+      .map(([label, members]) => ({ label, count: members.length, url: links.slice
+        ? links.slice(group, label)
+        : boundedJiraSearch(bugSearchUrl(host, members, { includeInternal })) }))
       .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, 'en'))])),
     unassigned: !hasVerifiedIssues && incomplete ? null : bugKeys.unassigned.length,
     unassignedUrl: boundedJiraSearch(bugSearchUrl(host, bugKeys.unassigned, { includeInternal })),
@@ -121,7 +123,7 @@ function jiraBreakdown(keys, decisions, host, includeInternal) {
       total: seen.size,
       openBugs: counts(bugKeys)
     },
-    ticketLinks: jiraGroupLinks(host, { ...ticketKeys, ...bugKeys, openBugs: bugKeys.total, total: seen }),
+    ticketLinks: links.tickets ?? jiraGroupLinks(host, { ...ticketKeys, ...bugKeys, openBugs: bugKeys.total, total: seen }),
     incomplete
   };
 }

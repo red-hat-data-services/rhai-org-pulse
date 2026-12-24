@@ -20,7 +20,8 @@ const {
 } = require('./opensearch');
 const { getEffectiveSettings, getSavedSettings, saveSettings } = require('./config');
 const { createJiraClient, JIRA_HOST } = require('../../../shared/server/jira');
-const { createBugTickets, isInternalJiraIssue } = require('./bug-tickets');
+const { createBugTickets, isInternalJiraIssue, jiraGroupLinks } = require('./bug-tickets');
+const { createJiraSummary } = require('./jira-summary');
 const { FBC_RUN_KEY, fbcRunKey, latestFbcObservation, exactKeyword, normalizeImageTimestamp, readFbcFragment } = require('./fbc-image');
 const { taskAggregations, workflowVerdictAggregation, recoverSkipped, groupCounts, emptyExecutionCounts } = require('./run-summary');
 const { readOpenPriorityBugs, readJiraIssueDecisions, jiraIssueMetadata, jiraKey, matchingJiraAliases, issueUrl } = require('./open-priority-bugs');
@@ -300,7 +301,7 @@ module.exports = function registerRoutes(router, context) {
   let jiraClient;
   let jiraSignature;
   const jiraHost = process.env.JIRA_HOST || JIRA_HOST;
-  const enrichBugTickets = createBugTickets({ getJiraClient() {
+  function getJiraClient() {
     const email = context.secrets?.JIRA_EMAIL;
     const token = context.secrets?.JIRA_TOKEN;
     if (!email || !token) throw new Error('Jira credentials are unavailable');
@@ -310,7 +311,9 @@ module.exports = function registerRoutes(router, context) {
       jiraSignature = signature;
     }
     return jiraClient;
-  } });
+  }
+  const enrichBugTickets = createBugTickets({ getJiraClient });
+  const readJiraSummary = createJiraSummary(getJiraClient);
 
   async function getRuntimeClient() {
     const settings = await getEffectiveSettings(readFromStorage);
@@ -1437,6 +1440,28 @@ module.exports = function registerRoutes(router, context) {
 
   /**
    * @openapi
+   * /api/modules/workflow-validation/bugs/jira-summary:
+   *   get:
+   *     summary: Jira issue totals, chart breakdowns and open priority bugs from the Workflow Validation reporter query
+   *     tags: [Workflow Validation]
+   *     parameters:
+   *       - { in: query, name: includeInternal, schema: { type: boolean, default: false }, description: Remove the Team and component exclusions }
+   *       - { in: query, name: refresh, schema: { type: boolean, default: false }, description: Refresh the cached Jira result }
+   *     responses:
+   *       200: { description: Jira counts and links independent of the selected run filters }
+   *       502: { description: Jira search unavailable or incomplete }
+   */
+  router.get('/bugs/jira-summary', requireAuth, async function (req, res) {
+    try {
+      const summary = await readJiraSummary(req.query.includeInternal === 'true', req.query.refresh === 'true');
+      if (!res.destroyed) res.json(summary);
+    } catch {
+      if (!res.destroyed) res.status(502).json({ error: 'Jira summary unavailable' });
+    }
+  });
+
+  /**
+   * @openapi
    * /api/modules/workflow-validation/bugs/open-priority:
    *   get:
    *     summary: Open Blocker and Critical Jira bugs and optional status, assignment, and chart totals for the selected scope
@@ -1541,6 +1566,7 @@ module.exports = function registerRoutes(router, context) {
    *       - { in: query, name: fbc, schema: { type: string }, description: Match the exact FBC fragment reference. }
    *       - { in: query, name: includeInternal, schema: { type: boolean }, description: Set to false to exclude Jira-confirmed internal issues before counting and paging. }
    *       - { in: query, name: includeFbc, schema: { type: boolean }, description: Include fragment metadata on linked occurrences. }
+   *       - { in: query, name: includeLinks, schema: { type: boolean }, description: Include Jira links for all keys in the filtered OpenSearch issue and occurrence groups. }
    *       - { in: query, name: distinct, schema: { type: boolean, default: false }, description: Group by Jira key and return the latest matching occurrence per issue. Jira creation date sorting groups renamed issues under the current key. }
    *       - { in: query, name: sortBy, schema: { type: string, enum: [jiraCreated] }, description: Order by Jira creation date newest first and put unavailable dates last. }
    *       - { in: query, name: cursor, schema: { type: string }, description: Opaque pagination cursor for the selected mode }
@@ -1553,6 +1579,7 @@ module.exports = function registerRoutes(router, context) {
     const distinct = req.query.distinct === 'true';
     const cursor = decodeCursor(req.query.cursor);
     const byCreated = req.query.sortBy === 'jiraCreated';
+    const includeLinks = req.query.includeLinks === 'true';
     if (!byCreated && distinct && cursor && (cursor.length !== 1 || typeof cursor[0] !== 'string')) {
       const err = new Error('Invalid pagination cursor');
       err.code = 'BAD_REQUEST';
@@ -1564,10 +1591,11 @@ module.exports = function registerRoutes(router, context) {
     let query = visibleJiraIssues(await jiraIssueQuery(q, executionQuery));
     let createdOrder;
     let distinctCount;
+    let links;
     const aliases = new Map();
     let decisions;
-    if (byCreated || q.includeInternal === 'false') {
-      const { keys } = await readJiraIssueGroups(osSearch, query, isClosed);
+    if (byCreated || q.includeInternal === 'false' || includeLinks) {
+      const { keys, occurrences } = await readJiraIssueGroups(osSearch, query, isClosed);
       if (isClosed()) return;
       decisions = await readJiraIssueDecisions(keys, enrichBugTickets.lookupPriorityIssues);
       if (isClosed()) return;
@@ -1579,6 +1607,14 @@ module.exports = function registerRoutes(router, context) {
         if (current && current !== key) aliases.set(key, current);
       }
       distinctCount = new Set(visibleKeys.map(key => aliases.get(key) ?? key)).size;
+      if (includeLinks) {
+        links = jiraGroupLinks(jiraHost, {
+          ...Object.fromEntries(Object.entries(occurrences).map(([group, members]) => [
+            group, members.filter(key => !hidden.has(key)).map(key => aliases.get(key) ?? key)
+          ])),
+          tickets: visibleKeys.map(key => aliases.get(key) ?? key)
+        });
+      }
       if (byCreated) createdOrder = jiraCreatedOrder({ keys: visibleKeys, aliases, decisions, query, distinct, size, cursor });
     }
     const after = createdOrder ? cursor?.slice(1) : cursor;
@@ -1669,6 +1705,7 @@ module.exports = function registerRoutes(router, context) {
     res.json({
       total: distinct ? distinctJira : (r.hits?.total?.value || 0),
       size,
+      ...(links ? { links } : {}),
       nextCursor: encodeCursor(nextSort && createdOrder ? [createdOrder.snapshot, ...nextSort] : nextSort),
       kpis: {
         total: a.total?.value || 0,

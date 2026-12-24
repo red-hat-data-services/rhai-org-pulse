@@ -8,11 +8,12 @@
       </button>
       <div v-show="showHelp" :id="helpId"
         class="absolute right-0 z-10 mt-2 w-80 max-w-[calc(100vw-3rem)] rounded-lg border border-gray-200 bg-white p-4 text-sm text-gray-700 shadow-lg dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200">
-        <p class="font-semibold">The counts use the active filters.</p>
+        <p class="font-semibold">The Jira and run counts can differ.</p>
+        <p class="mt-2">Unique Jira Issues and the charts use the Jira reporter query. The table and occurrence counts use the selected run filters.</p>
         <p class="mt-2">Each finding either opened a Jira ticket, matched a known ticket, or had no recorded outcome. The same ticket can appear in several findings.</p>
         <p class="mt-2">Each Jira ticket counts once. Closed includes Jira’s Done status category. When displayed, internal bugs are included in the status counts. Assignment applies to open bugs.</p>
         <p class="mt-2">Select a count to open its Jira search. Each linked ticket appears once in Jira.</p>
-        <p class="mt-2">If validation files ticket A, encounters it twice again, and encounters an older ticket B once, the counts are 4 occurrences, 1 new issue, 2 unique issues, and 3 existing issue occurrences.</p>
+        <p class="mt-2">If validation files ticket A, encounters it twice again, and encounters an older ticket B once, the runs show 4 occurrences, 1 new filing, and 3 matches to existing issues.</p>
       </div>
     </div>
 
@@ -23,6 +24,7 @@
             <JiraCountLink :value="loading ? null : counts.total" :url="occurrenceLinks?.total" label="tickets from all occurrences" />
           </p>
           <h3 :id="`${helpId}-occurrences`" :class="headingClass">Issue Occurrences</h3>
+          <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">From run records</p>
         </div>
         <dl class="grid content-center gap-2 text-sm sm:border-l sm:border-gray-100 sm:pl-5 dark:sm:border-gray-700/60">
           <div :class="rowClass">
@@ -43,9 +45,10 @@
       <section :aria-labelledby="`${helpId}-tickets`" :class="cardClass">
         <div>
           <p :class="totalClass">
-            <JiraCountLink :value="loading ? null : tickets?.total ?? counts.distinctJira" :url="ticketLinks?.total" label="all unique issues" />
+            <JiraCountLink :value="tickets?.total" :url="ticketLinks?.total" label="all unique issues" />
           </p>
           <h3 :id="`${helpId}-tickets`" :class="headingClass">Unique Jira Issues</h3>
+          <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">From Jira</p>
         </div>
         <dl v-if="tickets" class="grid content-start gap-2 text-sm sm:border-l sm:border-gray-100 sm:pl-5 dark:sm:border-gray-700/60">
           <div class="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 text-gray-700 dark:text-gray-200">
@@ -76,7 +79,7 @@
           </div>
         </dl>
         <p v-else class="self-center text-sm text-gray-500 sm:border-l sm:border-gray-100 sm:pl-5 dark:text-gray-400 dark:sm:border-gray-700/60">
-          {{ statusLoading ? 'Loading Jira statuses…' : 'Jira status totals unavailable.' }}
+          {{ statusLoading ? 'Loading Jira summary…' : 'Jira summary unavailable.' }}
         </p>
       </section>
     </div>
@@ -92,6 +95,7 @@ const props = defineProps({
   counts: { type: Object, required: true },
   existingCount: { type: Number, required: true },
   breakdown: { type: Object, default: null },
+  occurrenceLinks: { type: Object, default: null },
   loading: { type: Boolean, default: false },
   statusLoading: { type: Boolean, default: false }
 })
@@ -105,6 +109,5 @@ const helpId = useId()
 const showHelp = ref(false)
 const tickets = computed(() => props.breakdown?.tickets)
 const ticketLinks = computed(() => props.breakdown?.ticketLinks)
-const occurrenceLinks = computed(() => props.breakdown?.occurrenceLinks)
 const otherOccurrences = computed(() => props.counts.total - props.counts.opened - props.existingCount)
 </script>
