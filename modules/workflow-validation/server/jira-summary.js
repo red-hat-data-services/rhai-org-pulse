@@ -1,4 +1,4 @@
-const { jiraIssueFields, jiraSearchUrl, withinDeadline } = require('./bug-tickets');
+const { jiraIssueFields, jiraSearchUrl, jiraKeyClause, boundedJiraSearch, withinDeadline } = require('./bug-tickets');
 const { jiraBreakdown } = require('./jira-breakdown');
 const { issueUrl } = require('./open-priority-bugs');
 
@@ -98,11 +98,16 @@ function selectRelease(issues, version, parseVersion) {
   };
 }
 
-async function summarize(client, includeInternal, version, snapshot) {
+async function summarize(client, includeInternal, version, snapshot, testKeys) {
   const { parseVersion } = await versionRules;
-  const { issues, filters: releaseFilters } = selectRelease(snapshot.issues, version, parseVersion);
-  const scope = includeInternal ? BASE : DEFAULT_SCOPE;
-  const link = (...filters) => jiraSearchUrl(client.JIRA_HOST, [...scope, ...releaseFilters, ...filters]);
+  const release = selectRelease(snapshot.issues, version, parseVersion);
+  const scope = [...(includeInternal ? BASE : DEFAULT_SCOPE), ...release.filters];
+  let issues = release.issues;
+  if (testKeys !== undefined) {
+    issues = new Map([...issues].filter(([key]) => testKeys.has(key)));
+    scope.push(jiraKeyClause(testKeys));
+  }
+  const link = (...filters) => boundedJiraSearch(jiraSearchUrl(client.JIRA_HOST, [...scope, ...filters]));
   const decisions = new Map([...issues].map(([key, fields]) => [
     key, { eligible: !snapshot.internal.has(key), details: jiraIssueFields(fields) }
   ]));
@@ -162,13 +167,13 @@ async function summarize(client, includeInternal, version, snapshot) {
 
 function createJiraSummary(getClient) {
   const scopesByClient = new WeakMap();
-  return async function readJiraSummary(includeInternal, refresh, version) {
+  return async function readJiraSummary(includeInternal, refresh, version, testKeys) {
     const client = getClient();
     if (!scopesByClient.has(client)) scopesByClient.set(client, new Map());
     const scopes = scopesByClient.get(client);
     const entry = scopes.get(includeInternal);
     if (entry && (!entry.expiresAt || (!refresh && entry.expiresAt > Date.now()))) {
-      return summarize(client, includeInternal, version, await entry.promise);
+      return summarize(client, includeInternal, version, await entry.promise, testKeys);
     }
     const current = {};
     current.promise = loadIssues(client, includeInternal).then(result => {
@@ -179,7 +184,7 @@ function createJiraSummary(getClient) {
       throw error;
     });
     scopes.set(includeInternal, current);
-    return summarize(client, includeInternal, version, await current.promise);
+    return summarize(client, includeInternal, version, await current.promise, testKeys);
   };
 }
 

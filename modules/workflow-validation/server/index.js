@@ -590,6 +590,21 @@ module.exports = function registerRoutes(router, context) {
     return addFilter(query, { bool: { should: matches, minimum_should_match: 1 } });
   }
 
+  async function resolveJiraIssueGroups(query, excludeInternal, isClosed) {
+    const { keys, occurrences } = await readJiraIssueGroups(osSearch, query, isClosed);
+    if (isClosed()) return null;
+    const decisions = await readJiraIssueDecisions(keys, enrichBugTickets.lookupPriorityIssues);
+    if (isClosed()) return null;
+    const hidden = new Set(excludeInternal ? keys.filter(key => isInternalJiraIssue(decisions.get(key))) : []);
+    const visibleKeys = keys.filter(key => !hidden.has(key));
+    const aliases = new Map();
+    for (const key of visibleKeys) {
+      const current = jiraKey(decisions.get(key)?.jiraKey) || jiraKey(key);
+      if (current && current !== key) aliases.set(key, current);
+    }
+    return { occurrences, decisions, hidden, visibleKeys, aliases };
+  }
+
   async function jiraFbcRows(rows, isClosed) {
     if (!rows.length) return [];
     const { client } = await getRuntimeClient();
@@ -1446,16 +1461,33 @@ module.exports = function registerRoutes(router, context) {
    *     tags: [Workflow Validation]
    *     parameters:
    *       - { in: query, name: version, schema: { type: string }, description: Match the selected RHOAI release against Jira Affects versions. }
+   *       - { in: query, name: workflow, schema: { type: string }, description: Restrict the Jira query to keys from this test in the filtered run records. }
+   *       - { in: query, name: testSuite, schema: { type: string }, description: Filter linked runs when a test is selected. }
+   *       - { in: query, name: invocationId, schema: { type: string }, description: Filter linked runs when a test is selected. }
+   *       - { in: query, name: dateFrom, schema: { type: string, format: date }, description: Start of the run date range when a test is selected. }
+   *       - { in: query, name: dateTo, schema: { type: string, format: date }, description: End of the run date range when a test is selected. }
+   *       - { in: query, name: fbc, schema: { type: string }, description: Match a linked FBC fragment when a test is selected. }
+   *       - { in: query, name: q, schema: { type: string }, description: Match the run findings search when a test is selected. }
    *       - { in: query, name: includeInternal, schema: { type: boolean, default: false }, description: Remove the Team and component exclusions }
    *       - { in: query, name: refresh, schema: { type: boolean, default: false }, description: Refresh the cached Jira result }
    *     responses:
-   *       200: { description: Jira counts and links scoped by the selected RHOAI version and internal-issue preference }
-   *       502: { description: Jira search unavailable or incomplete }
+   *       200: { description: "Jira counts and links scoped by version, internal-issue preference and the selected test" }
+   *       502: { description: Jira search or test issue lookup unavailable or incomplete }
    */
   router.get('/bugs/jira-summary', requireAuth, async function (req, res) {
     try {
-      const version = typeof req.query.version === 'string' ? req.query.version.trim() : '';
-      const summary = await readJiraSummary(req.query.includeInternal === 'true', req.query.refresh === 'true', version);
+      const q = req.query;
+      const version = typeof q.version === 'string' ? q.version.trim() : '';
+      let testKeys;
+      if (typeof q.workflow === 'string' && q.workflow) {
+        const isClosed = () => Boolean(res.destroyed);
+        const executionQuery = q.fbc ? await jiraExecutionQuery(q, isClosed) : undefined;
+        const query = visibleJiraIssues(await jiraIssueQuery(q, executionQuery));
+        const groups = await resolveJiraIssueGroups(query, q.includeInternal === 'false', isClosed);
+        if (!groups) return;
+        testKeys = new Set(groups.visibleKeys.map(key => groups.aliases.get(key) ?? key));
+      }
+      const summary = await readJiraSummary(q.includeInternal === 'true', q.refresh === 'true', version, testKeys);
       if (!res.destroyed) res.json(summary);
     } catch {
       if (!res.destroyed) res.status(502).json({ error: 'Jira summary unavailable' });
@@ -1594,20 +1626,15 @@ module.exports = function registerRoutes(router, context) {
     let createdOrder;
     let distinctCount;
     let links;
-    const aliases = new Map();
+    let aliases = new Map();
     let decisions;
     if (byCreated || q.includeInternal === 'false' || includeLinks) {
-      const { keys, occurrences } = await readJiraIssueGroups(osSearch, query, isClosed);
-      if (isClosed()) return;
-      decisions = await readJiraIssueDecisions(keys, enrichBugTickets.lookupPriorityIssues);
-      if (isClosed()) return;
-      const hidden = q.includeInternal === 'false' ? new Set(keys.filter(key => isInternalJiraIssue(decisions.get(key)))) : new Set();
+      const groups = await resolveJiraIssueGroups(query, q.includeInternal === 'false', isClosed);
+      if (!groups) return;
+      const { hidden, visibleKeys, occurrences } = groups;
+      decisions = groups.decisions;
+      aliases = groups.aliases;
       if (hidden.size) query = addFilter(query, { bool: { must_not: [{ terms: { bug_key: [...hidden] } }] } });
-      const visibleKeys = keys.filter(key => !hidden.has(key));
-      for (const key of visibleKeys) {
-        const current = jiraKey(decisions.get(key)?.jiraKey) || jiraKey(key);
-        if (current && current !== key) aliases.set(key, current);
-      }
       distinctCount = new Set(visibleKeys.map(key => aliases.get(key) ?? key)).size;
       if (includeLinks) {
         links = jiraGroupLinks(jiraHost, {

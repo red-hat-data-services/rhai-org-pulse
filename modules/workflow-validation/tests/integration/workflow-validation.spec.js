@@ -2363,6 +2363,59 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     }).toBe(true)
   })
 
+  test('scopes the Jira query to test run issues and explains differences in the counts', async ({ page }) => {
+    const projects = 'https://jira.example.test/issues/?jql='
+    const link = clause => projects + encodeURIComponent(`reporter = "workflow-reporter"${clause} ORDER BY created DESC`)
+    await page.route('**/api/modules/workflow-validation/filters', route => route.fulfill({ json: {
+      versions: [], testSuites: [],
+      workflows: [{ value: 'model-test', label: 'Model test' }]
+    } }))
+    await page.route('**/api/modules/workflow-validation/bugs?**', route => {
+      const query = new URL(route.request().url()).searchParams
+      const selected = query.get('workflow') === 'model-test'
+      const total = selected ? (query.get('q') ? 2 : 3) : 8
+      return route.fulfill({ json: {
+        total, nextCursor: null, kpis: { total, opened: 0, distinctJira: total }, byAction: [],
+        bugs: [{ id: 'test-finding', bug_key: 'RHAI-3', category: 'PRODUCT_BUG', error_summary: 'Only the run table includes this issue.' }]
+      } })
+    })
+    await page.route('**/api/modules/workflow-validation/bugs/jira-summary?**', route => {
+      const query = new URL(route.request().url()).searchParams
+      const selected = query.get('workflow') === 'model-test'
+      const search = query.get('q')
+      const total = selected ? (search ? 1 : 2) : 6
+      const clause = selected ? (search ? ' AND key IN (RHAI-1, RHAI-3)' : ' AND key IN (RHAI-1, RHAI-2, RHAI-3)') : ''
+      return route.fulfill({ json: { breakdown: {
+        tickets: { total, open: total, closed: 0, openBugs: { total, unassigned: 0, assigned: total } },
+        ticketLinks: { total: link(clause) },
+        components: [{ label: 'Storage', count: total, url: link(clause + ' AND component = "Storage"') }]
+      } } })
+    })
+    await page.goto('/#/workflow-validation/activity')
+    const card = page.getByRole('region', { name: 'Unique Jira Issues' })
+    const allIssuesLink = card.getByRole('link', { name: 'View all unique issues in Jira (6)' })
+    await expect(allIssuesLink).toHaveAttribute('href', link(''))
+
+    const testFilter = page.getByRole('combobox', { name: 'Test', exact: true })
+    await testFilter.selectOption('model-test')
+    await expect(card.getByRole('link', { name: 'View all unique issues in Jira (2)' }))
+      .toHaveAttribute('href', link(' AND key IN (RHAI-1, RHAI-2, RHAI-3)'))
+    await expect(page.getByRole('link', { name: 'Storage', exact: true }))
+      .toHaveAttribute('href', link(' AND key IN (RHAI-1, RHAI-2, RHAI-3) AND component = "Storage"'))
+    await expect(page.getByText('The Jira query matches 2 of 3 distinct run issues.')).toBeVisible()
+    await expect(page.getByText('Only the run table includes this issue.')).toBeVisible()
+
+    const search = page.getByPlaceholder('Search issues')
+    await search.fill('model error')
+    await search.press('Enter')
+    await expect(card.getByRole('link', { name: 'View all unique issues in Jira (1)' }))
+      .toHaveAttribute('href', link(' AND key IN (RHAI-1, RHAI-3)'))
+    await expect(page.getByText('The Jira query matches 1 of 2 distinct run issues.')).toBeVisible()
+    await testFilter.selectOption('')
+    await expect(allIssuesLink).toHaveAttribute('href', link(''))
+    await expect(page.getByText(/The Jira query matches/)).toHaveCount(0)
+  })
+
   test('updates FBC run links while Jira counts and interactive charts keep their own scope', async ({ page }) => {
     const digest = 'sha256:' + 'a'.repeat(58) + 'fed321'
     const tag = 'quay.io/example/catalog:example'

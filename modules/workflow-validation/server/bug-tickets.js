@@ -24,9 +24,12 @@ function bugSearchUrl(host, keys, { summary = false, includeInternal = false } =
 
 /** Generate a JQL search for the exact keys in a displayed group. */
 function jiraKeySearchUrl(host, keys, conditions = []) {
+  return jiraSearchUrl(host, [jiraKeyClause(keys), ...conditions]);
+}
+
+function jiraKeyClause(keys) {
   const safeKeys = [...new Set([...keys].filter(key => typeof key === 'string' && JIRA_ISSUE_KEY.test(key)))];
-  const selection = safeKeys.length ? `key IN (${safeKeys.join(', ')})` : 'statusCategory = Done AND statusCategory != Done';
-  return jiraSearchUrl(host, [selection, ...conditions]);
+  return safeKeys.length ? `key IN (${safeKeys.join(', ')})` : 'statusCategory = Done AND statusCategory != Done';
 }
 
 function jiraSearchUrl(host, conditions) {
@@ -299,4 +302,4 @@ function createBugTickets({ getJiraClient }) {
   return bugTickets;
 }
 
-module.exports = { createBugTickets, bugSearchUrl, boundedJiraSearch, jiraGroupLinks, isInternalJiraIssue, jiraSearchUrl, jiraIssueFields, withinDeadline };
+module.exports = { createBugTickets, bugSearchUrl, boundedJiraSearch, jiraGroupLinks, isInternalJiraIssue, jiraSearchUrl, jiraKeyClause, jiraIssueFields, withinDeadline };

@@ -3,7 +3,7 @@
     <div class="mb-3">
       <h2 class="text-xl font-bold text-gray-900 dark:text-gray-100">Jira</h2>
       <p class="text-sm text-gray-500 dark:text-gray-400 mt-0.5">
-        RHOAI Version filters the Jira summary by Affects versions. Other run filters and search apply to issue occurrences and the table.
+        The Jira summary follows the selected RHOAI version and test. Occurrences and the table come from run records.
       </p>
     </div>
 
@@ -33,6 +33,9 @@
                   label="issues in this activity view" :suffix="distinct ? 'issues' : 'occurrences'" />
                 <span class="ml-2">From run records</span>
               </span>
+              <p v-if="showTestCountDifference" class="mt-1 text-xs text-gray-600 dark:text-gray-300">
+                The Jira query matches {{ summary.breakdown.tickets.total }} of {{ kpis.distinctJira }} distinct run issues.
+              </p>
             </div>
             <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300 cursor-pointer">
               <input v-model="distinct" type="checkbox" class="accent-blue-600" @change="reload">
@@ -97,7 +100,7 @@ const filtersLoading = ref(true)
 const loading = ref(false)
 const hasLoaded = ref(false)
 const unreachable = ref('')
-const kpis = reactive({ total: 0, opened: 0, existing: null })
+const kpis = reactive({ total: 0, opened: 0, existing: null, distinctJira: null })
 const byAction = ref([])
 const runLinks = ref(null)
 const summary = ref(null)
@@ -111,9 +114,20 @@ const existingCount = computed(() => kpis.existing ?? byAction.value
   .filter((item) => ['EXISTING', 'MATCH'].includes(item.action))
   .reduce((total, item) => total + item.count, 0))
 
+const showTestCountDifference = computed(() => {
+  const jiraTotal = summary.value?.breakdown?.tickets?.total
+  return filters.value.workflow && !loading.value && !summaryLoading.value
+    && Number.isInteger(jiraTotal) && jiraTotal < kpis.distinctJira
+})
+
 function issueScope({ version, testSuite, invocationId, workflow, q, dateFrom, dateTo, fbc, includeInternal }) {
   return { version, testSuite, invocationId, workflow, q, dateFrom, dateTo, fbc, includeInternal }
 }
+
+const summaryScope = computed(() => {
+  const { workflow, version, includeInternal } = filters.value
+  return workflow ? issueScope(filters.value) : { version, includeInternal }
+})
 
 async function load(target = paging.current()) {
   if (!target || !filtersReady.value) return
@@ -132,7 +146,7 @@ async function load(target = paging.current()) {
     bugs.value = data.bugs
     paging.accept(target, data.bugs.length, data.total, data.nextCursor)
     runLinks.value = data.links ?? null
-    Object.assign(kpis, { existing: null }, data.kpis)
+    Object.assign(kpis, { existing: null, distinctJira: null }, data.kpis)
     byAction.value = data.byAction || []
     hasLoaded.value = true
     writingParams = true
@@ -162,7 +176,7 @@ async function loadSummary(refresh = false) {
   summary.value = null
   try {
     const data = await getJiraSummary({
-      version: filters.value.version, includeInternal: filters.value.includeInternal, ...(refresh ? { refresh: true } : {})
+      ...summaryScope.value, ...(refresh ? { refresh: true } : {})
     }, { signal: request.signal })
     if (!request.signal.aborted) summary.value = data
   } catch {
@@ -177,7 +191,7 @@ async function loadSummary(refresh = false) {
 
 function reload() { paging.reset(); load() }
 function openTest(executionId) { nav.navigateTo('run-detail', { runKey: executionId }) }
-watch([() => Boolean(filters.value.includeInternal), () => filters.value.version], () => loadSummary(), { immediate: true })
+watch(() => JSON.stringify(summaryScope.value), () => loadSummary(), { immediate: true })
 watch(filtersReady, ready => {
   if (ready) return
   issueRequest?.abort()

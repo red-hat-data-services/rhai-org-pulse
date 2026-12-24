@@ -10,6 +10,7 @@
         class="absolute right-0 z-10 mt-2 w-80 max-w-[calc(100vw-3rem)] rounded-lg border border-gray-200 bg-white p-4 text-sm text-gray-700 shadow-lg dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200">
         <p class="font-semibold">The Jira and run counts can differ.</p>
         <p class="mt-2">Unique Jira Issues and the charts use the Jira reporter query. A selected RHOAI version matches Jira’s Affects versions. The table and occurrence counts use the selected run filters.</p>
+        <p class="mt-2">Selecting a test limits the Jira summary to tickets linked to its filtered runs. Jira’s reporter and version rules can still exclude some of those tickets.</p>
         <p class="mt-2">Each finding either opened a Jira ticket, matched a known ticket, or had no recorded outcome. The same ticket can appear in several findings.</p>
         <p class="mt-2">Each Jira ticket counts once. Closed includes Jira’s Done status category. When displayed, internal bugs are included in the status counts. Assignment applies to open bugs.</p>
         <p class="mt-2">Select a count to open its Jira search. Each linked ticket appears once in Jira.</p>

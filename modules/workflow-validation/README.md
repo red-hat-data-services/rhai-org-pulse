@@ -269,6 +269,8 @@ Important rules:
 - The RHOAI Version filter also scopes the Jira query by **Affects versions**.
   For example, 3.6.0 matches Jira's 3.6 GA RHOAI release. Tickets without a
   matching Jira affected version appear under **All versions**.
+- Selecting a test adds the Jira keys from its filtered run records to the
+  summary query. The Jira reporter and affected-version rules still apply.
 - Each Jira count or chart slice opens its Jira query with the matching
   status, assignment, priority, or component filter. Results sort by Jira
   creation date, newest first. Issues with several components count in each

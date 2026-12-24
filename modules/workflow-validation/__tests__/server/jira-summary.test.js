@@ -102,6 +102,29 @@ describe('Workflow Validation reporter summary', () => {
     expect(jiraRequest).toHaveBeenCalledTimes(1)
   })
 
+  it('adds the selected run issue keys to the Jira scope without broadening its eligibility rules', async () => {
+    const { jiraRequest, read } = setup()
+    const ga = [{ id: '108914', name: '3.6 GA RHOAI RELEASE' }]
+    const early = [{ id: '108911', name: '3.6 EA2 RHOAI RELEASE' }]
+    jiraRequest.mockResolvedValueOnce({ isLast: true, issues: [
+      ticket('RHAI-1', { versions: ga, priority: { name: 'Blocker' }, components: [{ name: 'Storage' }] }),
+      ticket('RHAI-2', { versions: early, priority: { name: 'Critical' } }),
+      ticket('RHAI-3', { versions: ga })
+    ] })
+    const { breakdown, priority } = await read(false, false, '3.6.0', new Set(['RHAI-1', 'RHAI-2', 'RHAI-4']))
+    expect(breakdown.tickets.total).toBe(1)
+    expect(priority.issues.map(issue => issue.key)).toEqual(['RHAI-1'])
+    for (const link of [breakdown.ticketLinks.total, breakdown.components[0].url, priority.links.total]) {
+      expect(jql(link)).toContain('affectedVersion IN (108914) AND key IN (RHAI-1, RHAI-2, RHAI-4)')
+      expect(jql(link)).toContain('reporter = ')
+    }
+    const empty = await read(false, false, '3.6.0', new Set())
+    expect(empty.breakdown.tickets.total).toBe(0)
+    expect(jql(empty.breakdown.ticketLinks.total)).toContain('statusCategory = Done AND statusCategory != Done')
+    expect((await read(false, false, '3.6.0')).breakdown.tickets.total).toBe(2)
+    expect(jiraRequest).toHaveBeenCalledTimes(1)
+  })
+
   it('does not cache an incomplete summary as a verified count', async () => {
     const { jiraRequest, read } = setup()
     jiraRequest.mockResolvedValueOnce({ issues: [ticket('RHAI-1')], isLast: false })
