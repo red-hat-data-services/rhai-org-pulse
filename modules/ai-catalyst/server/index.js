@@ -8,6 +8,7 @@ const {
   mergePillarMetadata,
   normalizeShowcaseData,
   parseArrayField,
+  isDraftEntry,
 } = require('./showcase/feed-sync');
 const { getConfig: getShowcaseConfig, saveConfig: saveShowcaseConfig } = require('./showcase/config');
 const { getConfig: getBoardConfig, saveConfig: saveBoardConfig } = require('./board-config');
@@ -844,9 +845,91 @@ module.exports = function registerRoutes(router, context) {
    *   get:
    *     tags: [AI Catalyst]
    *     summary: List all active showcase entries with strategy pillars
+   *     description: |
+   *       Entries in producer `portal_v1.projects` display order. When the
+   *       portal sequence is missing, malformed, partial, foreign, duplicated
+   *       or contains drafts, the whole list falls back to stable ascending
+   *       legacy `sortOrder` (999 default). Draft entries (status equals
+   *       "draft" after trimming and lowercasing) are always excluded.
+   *
+   *       Each entry carries `featured` (boolean, true only for the
+   *       `site_config.featured_slug` entry, independent of ordering),
+   *       `publishedAt` (null or a UTC date-time string with a `Z` suffix)
+   *       and an optional plain-text `diagram`. The diagram, when present,
+   *       has a `description`, `nodes` with `id`/`label` and `edges` with
+   *       `from`/`to`/`label`: unique node ids, connected endpoints, 1..40
+   *       nodes, at most 60 edges, at most 120 Unicode code points per field,
+   *       nonblank except an empty edge label. Mermaid source is never
+   *       returned.
    *     responses:
    *       200:
-   *         description: Entries, pillars, and metadata
+   *         description: Entries (portal or legacy order), pillar metadata, fetch timestamp, and entry count
+   *         content:
+   *           application/json:
+   *             schema:
+   *               type: object
+   *               properties:
+   *                 entries:
+   *                   type: array
+   *                   items:
+   *                     type: object
+   *                     properties:
+   *                       slug:
+   *                         type: string
+   *                         description: Exact lowercase slug with digits and internal hyphens
+   *                       title:
+   *                         type: string
+   *                       status:
+   *                         type: string
+   *                         enum: [active, archived]
+   *                       sortOrder:
+   *                         type: number
+   *                         description: Legacy rank used by the fallback order
+   *                       featured:
+   *                         type: boolean
+   *                         description: True only for the site_config featured_slug entry, independent of ordering
+   *                       publishedAt:
+   *                         type: string
+   *                         nullable: true
+   *                         description: UTC date-time with a Z suffix, or null when unknown or fallen back
+   *                       diagram:
+   *                         type: object
+   *                         nullable: true
+   *                         description: Plain-text architecture graph; present only when valid
+   *                         properties:
+   *                           description:
+   *                             type: string
+   *                           nodes:
+   *                             type: array
+   *                             items:
+   *                               type: object
+   *                               properties:
+   *                                 id:
+   *                                   type: string
+   *                                 label:
+   *                                   type: string
+   *                           edges:
+   *                             type: array
+   *                             items:
+   *                               type: object
+   *                               properties:
+   *                                 from:
+   *                                   type: string
+   *                                 to:
+   *                                   type: string
+   *                                 label:
+   *                                   type: string
+   *                       strategyPillarKey:
+   *                         type: string
+   *                 pillars:
+   *                   type: array
+   *                   items:
+   *                     type: object
+   *                 fetchedAt:
+   *                   type: string
+   *                   nullable: true
+   *                 totalEntries:
+   *                   type: number
    */
   router.get('/showcase/entries', requireAuth, requireScope('ai-catalyst:showcase'), async function(req, res) {
     try {
@@ -860,7 +943,7 @@ module.exports = function registerRoutes(router, context) {
       data = normalizeShowcaseData(data);
 
       const entries = (data.entries || []).filter(function(e) {
-        return e.status !== 'draft';
+        return !isDraftEntry(e);
       });
 
       res.json({
@@ -881,17 +964,84 @@ module.exports = function registerRoutes(router, context) {
    *   get:
    *     tags: [AI Catalyst]
    *     summary: Get a single showcase entry by slug
+   *     description: |
+   *       Full entry detail with its resolved strategy pillar. Returns 404
+   *       for unknown slugs and for draft entries (status equals "draft"
+   *       after trimming and lowercasing), the same exclusion the list and
+   *       the producer's portal apply. The entry carries `featured`
+   *       (boolean), `publishedAt` (null or a UTC date-time string with a `Z`
+   *       suffix) and an optional plain-text `diagram` (description plus
+   *       nodes id/label and edges from/to/label; unique node ids, connected
+   *       endpoints, 1..40 nodes, at most 60 edges, at most 120 Unicode code
+   *       points per field, nonblank except an empty edge label). Mermaid
+   *       source is never returned.
    *     parameters:
    *       - in: path
    *         name: slug
    *         required: true
    *         schema:
    *           type: string
+   *         description: Exact entry slug (lowercase letters, digits and internal hyphens)
    *     responses:
    *       200:
    *         description: Full entry detail with its strategy pillar
+   *         content:
+   *           application/json:
+   *             schema:
+   *               type: object
+   *               properties:
+   *                 entry:
+   *                   type: object
+   *                   properties:
+   *                     slug:
+   *                       type: string
+   *                     title:
+   *                       type: string
+   *                     status:
+   *                       type: string
+   *                       enum: [active, archived]
+   *                     sortOrder:
+   *                       type: number
+   *                     featured:
+   *                       type: boolean
+   *                     publishedAt:
+   *                       type: string
+   *                       nullable: true
+   *                       description: UTC date-time with a Z suffix, or null
+   *                     diagram:
+   *                       type: object
+   *                       nullable: true
+   *                       description: Plain-text architecture graph; present only when valid
+   *                       properties:
+   *                         description:
+   *                           type: string
+   *                         nodes:
+   *                           type: array
+   *                           items:
+   *                             type: object
+   *                             properties:
+   *                               id:
+   *                                 type: string
+   *                               label:
+   *                                 type: string
+   *                         edges:
+   *                           type: array
+   *                           items:
+   *                             type: object
+   *                             properties:
+   *                               from:
+   *                                 type: string
+   *                               to:
+   *                                 type: string
+   *                               label:
+   *                                 type: string
+   *                     strategyPillarKey:
+   *                       type: string
+   *                 pillar:
+   *                   type: object
+   *                   nullable: true
    *       404:
-   *         description: Entry not found
+   *         description: Entry not found or draft
    */
   router.get('/showcase/entries/:slug', requireAuth, requireScope('ai-catalyst:showcase'), async function(req, res) {
     try {
@@ -908,7 +1058,9 @@ module.exports = function registerRoutes(router, context) {
         return e.slug === req.params.slug;
       });
 
-      if (!entry) {
+      // Drafts are excluded from the public list and return 404 on detail,
+      // the same rule the producer's portal applies.
+      if (!entry || isDraftEntry(entry)) {
         return res.status(404).json({ error: 'Entry not found' });
       }
 

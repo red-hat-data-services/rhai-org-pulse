@@ -1,0 +1,46 @@
+/*
+ * Core 2.0.107 keeps the fixed 260px sidebar on screen at every width and
+ * exposes no sidebar API. While an AI Catalyst view is active below lg, move
+ * the closed sidebar off-canvas (and out of the tab order) and release the
+ * main padding; the core mobile menu button and overlay still control it.
+ * Leaving the module removes the [data-ai-catalyst-view] marker, so the shell
+ * restores itself without any DOM mutation.
+ */
+@media (max-width: 1023.98px) {
+  #app:has(main [data-ai-catalyst-view]) > aside {
+    visibility: hidden;
+    transform: translateX(-100%);
+  }
+
+  /* The core mobile overlay only exists in the DOM while the menu is open. */
+  #app:has(main [data-ai-catalyst-view]):has(> div.fixed.inset-0.z-20) > aside {
+    visibility: visible;
+    transform: none;
+  }
+
+  #app:has(main [data-ai-catalyst-view]) > div.min-h-screen {
+    padding-left: 0;
+    /* The core 300ms padding transition would animate 260px to 0, showing the
+       offset on the first frames after mount; skip it on this narrow scope. */
+    transition: none;
+  }
+}
+
+/*
+ * Long unbroken feed text must wrap in place. `overflow-wrap: anywhere`
+ * (unlike the `break-words` utility) also shrinks the min-content width
+ * that flex and grid tracks are sized from, so nothing can push a view
+ * wider than its container.
+ */
+[data-ai-catalyst-view] h1,
+[data-ai-catalyst-view] h2,
+[data-ai-catalyst-view] h3,
+[data-ai-catalyst-view] p,
+[data-ai-catalyst-view] li,
+[data-ai-catalyst-view] span,
+[data-ai-catalyst-view] a,
+[data-ai-catalyst-view] button,
+[data-ai-catalyst-view] code {
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}

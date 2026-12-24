@@ -78,7 +78,7 @@ const cards = computed(() => [
       :class="[card.borderColor, card.clickable && card.candidate ? 'cursor-pointer hover:border-primary-400 dark:hover:border-primary-500 transition-colors' : '']"
       @click="card.clickable && card.candidate ? emit('select', card.candidate) : null"
     >
-      <p class="text-[10px] font-bold uppercase tracking-wider text-gray-400 dark:text-gray-500 mb-1">
+      <p class="text-[10px] font-bold uppercase tracking-wider text-gray-600 dark:text-gray-400 mb-1">
         {{ card.label }}
       </p>
       <p class="text-lg font-bold text-gray-900 dark:text-gray-100 truncate">

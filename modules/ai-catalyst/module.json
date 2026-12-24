@@ -9,9 +9,9 @@
   "client": {
     "entry": "./client/index.js",
     "navItems": [
-      { "id": "board", "label": "Monthly Board", "icon": "LayoutGrid", "default": true },
-      { "id": "report", "label": "Report", "icon": "BarChart3" },
-      { "id": "catalog", "label": "Catalog", "icon": "Trophy" }
+      { "id": "catalog", "label": "Catalog", "icon": "Trophy", "default": true },
+      { "id": "board", "label": "Scout results", "icon": "LayoutGrid" },
+      { "id": "report", "label": "Report overview", "icon": "BarChart3" }
     ],
     "hiddenRoutes": {
       "candidate-detail": "board",

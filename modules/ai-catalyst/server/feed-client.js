@@ -6,6 +6,10 @@ const nativeFetch = globalThis.fetch;
 
 const DEFAULT_TIMEOUT_MS = 30000;
 
+// Operator limit for the showcase feed: the portal payload is capped at
+// 2 MiB of decoded bytes, counted before parsing and also on error bodies.
+const MAX_SHOWCASE_BYTES = 2 * 1024 * 1024;
+
 // Loopback is the dev/test carve-out: a token sent to loopback stays on the
 // machine. It is strictly opt-in via POC_EXPLORER_ALLOW_LOOPBACK=1 so a
 // stored settings URL can never aim the production token at a local listener.
@@ -90,6 +94,37 @@ function parseJsonBody(text) {
 }
 
 /**
+ * Read a response body as text, aborting once it exceeds maxBytes of decoded
+ * bytes. Streams when the response exposes one (real fetch) so an oversized
+ * body is cancelled instead of buffered; stubs without a body stream fall
+ * back to text() with the same cap.
+ */
+async function readBodyText(response, maxBytes, path) {
+  if (maxBytes == null) return await response.text();
+  if (response.body && typeof response.body.getReader === 'function') {
+    const reader = response.body.getReader();
+    const chunks = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new FeedError(`POC Explorer feed response at ${path} exceeded the ${maxBytes}-byte limit`);
+      }
+      chunks.push(Buffer.from(value));
+    }
+    return Buffer.concat(chunks).toString('utf8');
+  }
+  const text = await response.text();
+  if (Buffer.byteLength(text, 'utf8') > maxBytes) {
+    throw new FeedError(`POC Explorer feed response at ${path} exceeded the ${maxBytes}-byte limit`);
+  }
+  return text;
+}
+
+/**
  * Validate the feed destination BEFORE the bearer token leaves the process:
  * HTTPS only (except opt-in loopback), and — when callers pass an allowlist —
  * only operator-approved origins. A URL from stored module settings must land
@@ -138,7 +173,7 @@ function createFeedClient({ baseUrl, token, timeoutMs = DEFAULT_TIMEOUT_MS, fetc
   const root = String(baseUrl || '').replace(/\/+$/, '');
 
   /** Fetch one feed path with bearer auth, timeout and destination validation. */
-  async function request(path) {
+  async function request(path, { maxBytes } = {}) {
     if (!token) {
       throw new FeedError('POC Explorer feed token is not configured — set POC_EXPLORER_FEED_TOKEN');
     }
@@ -169,7 +204,7 @@ function createFeedClient({ baseUrl, token, timeoutMs = DEFAULT_TIMEOUT_MS, fetc
       // version (CI runs Node 22 with undici 8, prod runs Node 26 with 7).
       const doFetch = options.dispatcher && fetchFn === nativeFetch ? undiciFetch : fetchFn;
       const response = await doFetch(url, options);
-      const text = await response.text();
+      const text = await readBodyText(response, maxBytes, path);
       const body = parseJsonBody(text);
 
       if (response.status === 401) {
@@ -250,7 +285,9 @@ function createFeedClient({ baseUrl, token, timeoutMs = DEFAULT_TIMEOUT_MS, fetc
       return body;
     },
     async getShowcase() {
-      const body = await request('/feed/showcase.json');
+      // ?portal=1 opts into the producer's portal_v1.projects display order;
+      // older producers omit portal_v1 and the consumer keeps legacy order.
+      const body = await request('/feed/showcase.json?portal=1', { maxBytes: MAX_SHOWCASE_BYTES });
       for (const key of ['showcase_entries', 'strategy_pillars']) {
         if (!Array.isArray(body[key])) {
           throw new FeedError(`unexpected response shape from /feed/showcase.json — expected a "${key}" array`);
@@ -266,4 +303,4 @@ function createFeedClient({ baseUrl, token, timeoutMs = DEFAULT_TIMEOUT_MS, fetc
   };
 }
 
-module.exports = { createFeedClient, FeedError, proxyDispatcherFromEnv, validateFeedDestination, redactUrl, redactText };
+module.exports = { createFeedClient, FeedError, proxyDispatcherFromEnv, validateFeedDestination, redactUrl, redactText, MAX_SHOWCASE_BYTES };

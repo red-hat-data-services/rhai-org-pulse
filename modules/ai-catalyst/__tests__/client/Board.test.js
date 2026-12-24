@@ -43,7 +43,7 @@ describe('Board', () => {
         }
       }
     })
-    expect(wrapper.text()).toContain('Monthly Board')
+    expect(wrapper.text()).toContain('Scout results')
   })
 
   it('shows empty state when no candidates', async () => {

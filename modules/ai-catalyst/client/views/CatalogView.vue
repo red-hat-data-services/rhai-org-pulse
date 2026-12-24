@@ -1,10 +1,10 @@
 <template>
-  <div class="max-w-7xl mx-auto px-4 py-6">
+  <div data-ai-catalyst-view class="max-w-7xl mx-auto px-4 py-6">
     <!-- Header -->
     <div class="mb-8">
       <h1 class="text-2xl font-bold text-gray-900 dark:text-gray-100">AI Catalyst Showcase</h1>
-      <p class="mt-2 text-gray-600 dark:text-gray-400">
-        Browse AI catalyst projects across strategy pillars. Filter by area, search by keyword, or explore by capability.
+      <p class="mt-2 text-gray-600 dark:text-gray-400 break-words">
+        Browse completed proofs of concept, demos and architecture diagrams.
       </p>
     </div>
 
@@ -28,9 +28,10 @@
 
     <!-- Content -->
     <template v-else>
-      <!-- Pillar filter tiles -->
+      <!-- Pillar filter pills -->
       <PillarFilterTiles
         :pillars="pillars"
+        :entries="entries"
         :selected-pillar="selectedPillar"
         :total-count="entries.length"
         @update:selected-pillar="selectedPillar = $event"
@@ -48,6 +49,7 @@
             v-model="searchInput"
             type="text"
             placeholder="Search projects..."
+            aria-label="Search projects"
             class="w-full pl-9 pr-3 py-2 text-sm border border-gray-200 dark:border-gray-600
                    bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 rounded-lg
                    focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none"
@@ -55,7 +57,8 @@
         </div>
         <select
           v-model="selectedNeed"
-          class="px-3 py-2 text-sm border border-gray-200 dark:border-gray-600
+          aria-label="Customer need"
+          class="px-3 py-2 text-sm border border-gray-200 dark:border-gray-600 min-w-0 max-w-full w-full sm:w-auto
                  bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 rounded-lg
                  focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none"
         >
@@ -64,7 +67,8 @@
         </select>
         <select
           v-model="selectedCapability"
-          class="px-3 py-2 text-sm border border-gray-200 dark:border-gray-600
+          aria-label="Capability"
+          class="px-3 py-2 text-sm border border-gray-200 dark:border-gray-600 min-w-0 max-w-full w-full sm:w-auto
                  bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 rounded-lg
                  focus:ring-2 focus:ring-primary-500 focus:border-primary-500 outline-none"
         >
@@ -92,7 +96,7 @@
           :entry="entry"
           :pillar-title="pillarMap[entry.strategyPillarKey]?.title || ''"
           :pillar="pillarMap[entry.strategyPillarKey]"
-          :featured="entry.sortOrder === 1"
+          :featured="entry.featured === true"
           @click="nav.navigateTo('showcase-detail', { slug: entry.slug })"
         />
       </div>
@@ -107,7 +111,7 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, inject, onUnmounted } from 'vue'
+import { ref, computed, watch, inject, onMounted, onUnmounted } from 'vue'
 import { Search as SearchIcon, AlertCircle as AlertCircleIcon } from 'lucide-vue-next'
 import { useShowcase } from '../composables/useShowcase.js'
 import ShowcaseCard from '../components/ShowcaseCard.vue'
@@ -118,6 +122,9 @@ import { useCategories } from '../composables/useCategories.js'
 const nav = inject('moduleNav')
 const { entries, pillars, loading, error, loadEntries } = useShowcase()
 const { getPillarRegistry } = useCategories()
+
+// Refetch on every view entry so a stale catalog never survives navigation.
+onMounted(loadEntries)
 
 const selectedPillar = ref(null)
 const searchInput = ref('')
@@ -178,7 +185,6 @@ const filteredEntries = computed(() => {
         || (e.capabilityTags || []).some(t => t.toLowerCase().includes(q))
         || (e.customerNeedTags || []).some(t => t.toLowerCase().includes(q))
     })
-    .sort((a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999))
 })
 
 function clearFilters() {

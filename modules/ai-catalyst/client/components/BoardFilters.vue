@@ -49,11 +49,12 @@ const sortOptions = [
       </button>
     </div>
 
-    <div class="flex items-center gap-2 ml-auto">
+    <div class="flex flex-wrap items-center gap-2 min-w-0">
       <!-- Status filter -->
       <select
         :value="selectedStatus"
-        class="text-xs bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-md px-2 py-1.5 text-gray-700 dark:text-gray-300"
+        aria-label="Status"
+        class="text-xs bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-md px-2 py-1.5 text-gray-700 dark:text-gray-300 max-w-full"
         @change="emit('update:selectedStatus', $event.target.value)"
       >
         <option value="">All statuses</option>
@@ -63,7 +64,8 @@ const sortOptions = [
       <!-- Source filter -->
       <select
         :value="selectedSource"
-        class="text-xs bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-md px-2 py-1.5 text-gray-700 dark:text-gray-300"
+        aria-label="Source"
+        class="text-xs bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-md px-2 py-1.5 text-gray-700 dark:text-gray-300 max-w-full"
         @change="emit('update:selectedSource', $event.target.value)"
       >
         <option value="">All sources</option>
@@ -73,7 +75,8 @@ const sortOptions = [
       <!-- Sort -->
       <select
         :value="selectedSort"
-        class="text-xs bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-md px-2 py-1.5 text-gray-700 dark:text-gray-300"
+        aria-label="Sort order"
+        class="text-xs bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-md px-2 py-1.5 text-gray-700 dark:text-gray-300 max-w-full"
         @change="emit('update:selectedSort', $event.target.value)"
       >
         <option v-for="opt in sortOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>

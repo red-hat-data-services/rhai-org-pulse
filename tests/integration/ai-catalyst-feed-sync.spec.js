@@ -131,6 +131,9 @@ function startFeedStub() {
     requests: [],
     malformedBoards: new Set(),
     showcasePayload: null,
+    // Raw bytes (Buffer/string) served verbatim for /feed/showcase.json, so
+    // tests can exercise the real streaming client against producer bytes.
+    showcaseRaw: null,
     boards: new Map([[defaultBoardName, structuredClone(STUB_BOARD_PAYLOAD)]]),
     get boardPayload() {
       return this.boards.get(defaultBoardName);
@@ -163,6 +166,13 @@ function startFeedStub() {
       return send(404, { error: 'unknown board', known: [...stub.boards.keys()] });
     }
     if (url.pathname === '/feed/showcase.json') {
+      if (url.searchParams.get('portal') !== '1') {
+        return send(404, { error: 'not found' });
+      }
+      if (stub.showcaseRaw !== null) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(stub.showcaseRaw);
+      }
       if (stub.showcasePayload) return send(200, stub.showcasePayload);
       return send(200, {
         showcase_entries: [...toFeedRows(fixtureShowcase.entries, SHOWCASE_ENTRY_FEED_KEYS), STUB_SHOWCASE_MARKER_ENTRY],
@@ -636,7 +646,7 @@ test.describe('AI Catalyst feed sync (local stub) @ai-catalyst', () => {
 
     await page.getByRole('button', { name: 'Back', exact: true }).click();
     await expect(page).toHaveURL(/\/board\?month=2026-07$/);
-    await expect(page.locator('h1').filter({ hasText: 'Monthly Board' })).toBeVisible();
+    await expect(page.locator('h1').filter({ hasText: 'Scout results' })).toBeVisible();
     await expect(page.locator('select').first()).toHaveValue('2026-07');
 
     // Switch to flag-only board.
@@ -740,5 +750,233 @@ test.describe('AI Catalyst feed sync (local stub) @ai-catalyst', () => {
     expect(configAfter.lastSyncAttemptTime).not.toBe(configBefore.lastSyncAttemptTime);
     expect(configAfter.lastSyncError).toContain('board-2026-07');
     expect(configAfter.lastSyncError).toContain('feasible');
+  });
+
+  // --- Showcase portal v1 (producer bytes through the real client) ---
+
+  const PRODUCER_PORTAL_FIXTURE = path.join(
+    __dirname, '..', '..', 'modules', 'ai-catalyst', '__tests__', 'fixtures', 'showcase_portal_v1.json'
+  );
+
+  async function seedShowcaseFromProducer(request) {
+    stub.showcaseRaw = fs.readFileSync(PRODUCER_PORTAL_FIXTURE);
+    const saveRes = await request.post('/api/modules/ai-catalyst/showcase/config', {
+      data: { feedUrl: stub.baseUrl },
+    });
+    expect(saveRes.ok()).toBe(true);
+    const refreshRes = await request.post('/api/modules/ai-catalyst/showcase/refresh');
+    expect(refreshRes.ok()).toBe(true);
+    expect(await refreshRes.json()).toMatchObject({ status: 'refreshed', entries: 5, pillars: 5 });
+    return refreshRes;
+  }
+
+  test('should sync the producer portal fixture and serve portal order, badge, and diagram', async ({ page, request, backend }) => {
+    test.setTimeout(120000);
+    await seedShowcaseFromProducer(request);
+
+    const portalRequest = stub.requests.find(r => r.path.includes('/feed/showcase.json'));
+    expect(portalRequest.path).toBe('/feed/showcase.json?portal=1');
+    expect(portalRequest.auth).toBe('Bearer integration-dummy-token');
+
+    const entriesRes = await request.get('/api/modules/ai-catalyst/showcase/entries');
+    expect(entriesRes.ok()).toBe(true);
+    const data = await entriesRes.json();
+    expect(data.entries.map(e => e.slug)).toEqual([
+      'openclaw-mcp', 'kagenti', 'vector-store-service', 'older-portal-tool',
+    ]);
+    expect(data.totalEntries).toBe(4);
+
+    const bySlug = Object.fromEntries(data.entries.map(e => [e.slug, e]));
+    expect(bySlug['openclaw-mcp'].publishedAt).toBe('2026-12-20T09:30:00Z');
+    expect(bySlug.kagenti.publishedAt).toBe('2026-12-01T10:00:00Z');
+    expect(bySlug['vector-store-service'].publishedAt).toBeNull();
+    expect(bySlug['older-portal-tool']).toMatchObject({ featured: true, publishedAt: null });
+    expect(data.entries.filter(e => e.featured)).toHaveLength(1);
+    expect(data.entries.some(e => 'mermaidSource' in e)).toBe(false);
+    expect(bySlug.kagenti.diagram).toMatchObject({
+      description: 'Client calls the agent service on OpenShift',
+      nodes: [{ id: 'client', label: 'Client' }, { id: 'agent', label: 'Agent service' }, { id: 'store', label: 'Vector store' }],
+      edges: [
+        { from: 'client', to: 'agent', label: 'HTTPS' },
+        { from: 'agent', to: 'store', label: 'Embeddings' },
+      ],
+    });
+
+    const detailRes = await request.get('/api/modules/ai-catalyst/showcase/entries/kagenti');
+    expect(detailRes.ok()).toBe(true);
+    expect(await detailRes.json()).toMatchObject({
+      entry: expect.objectContaining({ slug: 'kagenti', featured: false, publishedAt: '2026-12-01T10:00:00Z' }),
+      pillar: expect.objectContaining({ pillarKey: 'agentic-ai' }),
+    });
+
+    // Drafts stay invisible on detail even though they are stored.
+    const draftRes = await request.get('/api/modules/ai-catalyst/showcase/entries/draft-idea');
+    expect(draftRes.status()).toBe(404);
+
+    const persisted = JSON.parse(fs.readFileSync(
+      path.join(backend.dataDir, 'ai-catalyst/showcase/showcase-data.json'), 'utf-8',
+    ));
+    expect(persisted.featuredSlug).toBe('older-portal-tool');
+    expect(persisted.portalV1.projects.map(p => p.slug)).toEqual([
+      'openclaw-mcp', 'kagenti', 'vector-store-service', 'older-portal-tool',
+    ]);
+    expect(persisted.entries.map(e => e.slug)).toContain('draft-idea');
+
+    // The loaded shell renders the portal order with the non-first badge.
+    setupErrorTracking(page);
+    await page.goto('/#/ai-catalyst/catalog');
+    await page.waitForLoadState('networkidle');
+
+    const cardTitles = page.locator('main .grid h3');
+    await expect(cardTitles.first()).toBeVisible({ timeout: 30000 });
+    await expect(cardTitles).toHaveText([
+      'OpenClaw MCP', 'Kagenti', 'Vector Store Service', 'Older Portal Tool',
+    ]);
+    await expect(page.locator('main .grid')).not.toContainText('Draft Idea');
+    // Exactly one badge, on the last (non-first) card, not the first.
+    await expect(page.locator('main .grid').getByText('Featured')).toHaveCount(1);
+    const featuredCard = page.locator('main .grid > div')
+      .filter({ has: page.locator('h3', { hasText: 'Older Portal Tool' }) });
+    await expect(featuredCard).toContainText('Featured');
+    await expect(page.locator('main .grid > div').first()).not.toContainText('Featured');
+
+    // Open Kagenti and verify the exact fixture prose and the plain-text
+    // architecture flow reconstructed from the diagram.
+    await page.locator('main .grid h3').filter({ hasText: 'Kagenti' }).click();
+    await expect(page.locator('main h1')).toHaveText('Kagenti');
+    await expect(page.locator('main')).toContainText('Published');
+    await expect(page.locator('main')).toContainText('Multi-agent orchestration on OpenShift.');
+    await expect(page.locator('main')).toContainText('Customers want sub-agents in separate pods.');
+    await expect(page.locator('main')).toContainText('AI Catalyst packaged an agent orchestration POC.');
+    await expect(page.locator('main')).toContainText('Runs across OpenShift workloads.');
+    await expect(page.locator('main')).toContainText('Ships as a UBI-based image.');
+
+    const flow = page.locator('[data-testid="architecture-flow"]');
+    await expect(flow).toBeVisible();
+    await expect(flow).toContainText('Client calls the agent service on OpenShift');
+    await expect(flow.getByLabel('Architecture flow')).toBeVisible();
+    await expect(flow.locator('li')).toHaveCount(2);
+    await expect(flow.locator('li').nth(0))
+      .toHaveAttribute('aria-label', 'Client connects to Agent service via HTTPS');
+    await expect(flow.locator('li').nth(1))
+      .toHaveAttribute('aria-label', 'Agent service connects to Vector store via Embeddings');
+    await expect(flow).toContainText('Agent service');
+    await expect(flow).toContainText('Vector store');
+
+    // The Showcase permalink stays on the fixed production origin even
+    // though the feed URL points at the local stub.
+    await expect(page.getByRole('link', { name: 'View on the AI Catalyst Showcase' }))
+      .toHaveAttribute('href', 'https://showcase.redhataicatalyst.com/p/kagenti');
+
+    const appErrors = page.errors.filter(e => !/status of (429|404)/.test(e.message));
+    expect(appErrors).toHaveLength(0);
+    logCapturedErrors(page, { title: 'producer portal fixture catalog and detail' });
+  });
+
+  for (const [label, mutate] of [
+    ['absent', payload => { delete payload.portal_v1; }],
+    ['incomplete', payload => { payload.portal_v1.projects = payload.portal_v1.projects.slice(0, 3); }],
+  ]) {
+    test(`should fall back to legacy rank when the portal sequence is ${label} and keep the badge`, async ({ page, request }) => {
+      test.setTimeout(120000);
+      const producerPayload = JSON.parse(fs.readFileSync(PRODUCER_PORTAL_FIXTURE, 'utf-8'));
+      mutate(producerPayload);
+      stub.showcasePayload = producerPayload;
+
+      expect((await request.post('/api/modules/ai-catalyst/showcase/config', {
+        data: { feedUrl: stub.baseUrl },
+      })).ok()).toBe(true);
+      const refreshRes = await request.post('/api/modules/ai-catalyst/showcase/refresh');
+      expect(refreshRes.ok()).toBe(true);
+
+      const data = await (await request.get('/api/modules/ai-catalyst/showcase/entries')).json();
+      // Legacy ascending sortOrder: Kagenti first; the badge never reorders.
+      expect(data.entries.map(e => e.slug)).toEqual([
+        'kagenti', 'openclaw-mcp', 'vector-store-service', 'older-portal-tool',
+      ]);
+      expect(data.entries.every(e => e.publishedAt === null && e.diagram === undefined)).toBe(true);
+      expect(data.entries.at(-1).featured).toBe(true);
+      expect(data.entries.filter(e => e.featured)).toHaveLength(1);
+
+      // The loaded shell renders the same legacy order, badge last, and no
+      // published dates from the unusable sequence.
+      setupErrorTracking(page);
+      await page.goto('/#/ai-catalyst/catalog');
+      await page.waitForLoadState('networkidle');
+
+      const cardTitles = page.locator('main .grid h3');
+      await expect(cardTitles.first()).toBeVisible({ timeout: 30000 });
+      await expect(cardTitles).toHaveText([
+        'Kagenti', 'OpenClaw MCP', 'Vector Store Service', 'Older Portal Tool',
+      ]);
+      await expect(page.locator('main .grid')).not.toContainText('Published');
+      await expect(page.locator('main .grid').getByText('Featured')).toHaveCount(1);
+      await expect(page.locator('main .grid > div')
+        .filter({ has: page.locator('h3', { hasText: 'Older Portal Tool' }) }))
+        .toContainText('Featured');
+
+      const appErrors = page.errors.filter(e => !/status of (429|404)/.test(e.message));
+      expect(appErrors).toHaveLength(0);
+      logCapturedErrors(page, { title: `legacy rank fallback (${label} portal sequence)` });
+    });
+  }
+
+  test('should preserve the stored showcase across failed refreshes, reads, and a restart', async ({ request, backend }) => {
+    await seedShowcaseFromProducer(request);
+    const showcaseFile = path.join(backend.dataDir, 'ai-catalyst/showcase/showcase-data.json');
+    const goodBytes = fs.readFileSync(showcaseFile);
+
+    stub.showcasePayload = { showcase_entries: [null], strategy_pillars: [] };
+    stub.showcaseRaw = null;
+    await new Promise(resolve => setTimeout(resolve, 25));
+
+    const failedRefresh = await request.post('/api/modules/ai-catalyst/showcase/refresh');
+    expect(failedRefresh.status()).toBe(500);
+    expect(fs.readFileSync(showcaseFile)).toEqual(goodBytes);
+
+    // Reads keep serving the preserved catalog from warm memory...
+    const warm = await (await request.get('/api/modules/ai-catalyst/showcase/entries')).json();
+    expect(warm.entries.map(e => e.slug)).toEqual([
+      'openclaw-mcp', 'kagenti', 'vector-store-service', 'older-portal-tool',
+    ]);
+
+    // ...and after a restart (fresh module memory) from storage, without
+    // rewriting the stored file on either read.
+    const { clearCache } = require('../../modules/ai-catalyst/server/showcase/feed-sync');
+    clearCache();
+    const restarted = await (await request.get('/api/modules/ai-catalyst/showcase/entries')).json();
+    expect(restarted.entries.map(e => e.slug)).toEqual([
+      'openclaw-mcp', 'kagenti', 'vector-store-service', 'older-portal-tool',
+    ]);
+    expect((await request.get('/api/modules/ai-catalyst/showcase/entries/kagenti')).ok()).toBe(true);
+    expect(fs.readFileSync(showcaseFile)).toEqual(goodBytes);
+
+    // A repeat sync against a recovered feed publishes fresh data again.
+    await seedShowcaseFromProducer(request);
+    const repeat = await (await request.get('/api/modules/ai-catalyst/showcase/entries')).json();
+    expect(repeat.entries.map(e => e.slug)).toEqual([
+      'openclaw-mcp', 'kagenti', 'vector-store-service', 'older-portal-tool',
+    ]);
+  });
+
+  test('should reject an oversized showcase response through the real client', async ({ request, backend }) => {
+    await seedShowcaseFromProducer(request);
+    const showcaseFile = path.join(backend.dataDir, 'ai-catalyst/showcase/showcase-data.json');
+    const goodBytes = fs.readFileSync(showcaseFile);
+
+    stub.showcaseRaw = Buffer.from(JSON.stringify({
+      showcase_entries: [], strategy_pillars: [], filler: 'x'.repeat(3 * 1024 * 1024),
+    }));
+
+    const failedRefresh = await request.post('/api/modules/ai-catalyst/showcase/refresh');
+    expect(failedRefresh.status()).toBe(500);
+    expect((await failedRefresh.json()).details).toContain('byte limit');
+    expect(fs.readFileSync(showcaseFile)).toEqual(goodBytes);
+
+    // The read path still serves the preserved catalog.
+    const data = await (await request.get('/api/modules/ai-catalyst/showcase/entries')).json();
+    expect(data.entries.map(e => e.slug)).toEqual([
+      'openclaw-mcp', 'kagenti', 'vector-store-service', 'older-portal-tool',
+    ]);
   });
 });
