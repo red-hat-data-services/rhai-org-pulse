@@ -3834,9 +3834,15 @@ Portal rules:
   unaffected.
 - Graph-less entries link to the Showcase project page at the fixed
   production origin `https://showcase.redhataicatalyst.com/p/<slug>` even
-  when the feed URL is overridden.
-- The public list excludes drafts and entry detail returns 404 for drafts, the
-  same rule the producer's portal applies.
+  when the feed URL is overridden. Feed sync converts scalar slugs to strings
+  and trims surrounding whitespace. Detail lookup matches the stored slug
+  exactly. The client links only nonempty strings made up of ASCII letters,
+  digits, hyphens and underscores. It preserves case, so `demo_v2` and
+  `Demo_v2` link to different pages. Any remaining whitespace or URL syntax
+  suppresses the link.
+- The public list excludes drafts and entry detail returns 404 for drafts.
+  The legacy Showcase can still show drafts; Org Pulse has no separate draft
+  permission.
 
 Pillar keys are stable identifiers used by both board candidates (`category`)
 and showcase entries (`strategyPillarKey`). New pillars are added to the

@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { isBoardRoute } from '../../client/board-route.js'
+import manifest from '../../module.json'
 
 function setHash(hash) {
   window.location.hash = hash
@@ -13,6 +14,16 @@ describe('isBoardRoute', () => {
     expect(isBoardRoute('board')).toBe(false)
     expect(isBoardRoute('catalog')).toBe(true)
     expect(isBoardRoute('report')).toBe(false)
+  })
+
+  it('resolves the bare module route to the default declared in module.json', () => {
+    const defaults = manifest.client.navItems.filter(item => item.default)
+    expect(defaults).toHaveLength(1)
+    setHash('#/ai-catalyst')
+    expect(isBoardRoute(defaults[0].id)).toBe(true)
+    for (const item of manifest.client.navItems) {
+      if (!item.default) expect(isBoardRoute(item.id)).toBe(false)
+    }
   })
 
   it('matches explicit view segments, including legacy double-slash links', () => {

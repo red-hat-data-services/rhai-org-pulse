@@ -876,7 +876,7 @@ module.exports = function registerRoutes(router, context) {
    *                     properties:
    *                       slug:
    *                         type: string
-   *                         description: Exact lowercase slug with digits and internal hyphens
+   *                         description: Exact case-sensitive slug as stored; the ASCII safe subset is a client link rule, not server validation
    *                       title:
    *                         type: string
    *                       status:
@@ -968,7 +968,10 @@ module.exports = function registerRoutes(router, context) {
    *       Full entry detail with its resolved strategy pillar. Returns 404
    *       for unknown slugs and for draft entries (status equals "draft"
    *       after trimming and lowercasing), the same exclusion the list and
-   *       the producer's portal apply. The entry carries `featured`
+   *       the producer's portal apply. The draft 404 is deliberate: Org Pulse
+   *       has no separate draft permission, so auth and scope stay unchanged
+   *       and drafts gain no new exposure through this route.
+   *       The entry carries `featured`
    *       (boolean), `publishedAt` (null or a UTC date-time string with a `Z`
    *       suffix) and an optional plain-text `diagram` (description plus
    *       nodes id/label and edges from/to/label; unique node ids, connected
@@ -981,7 +984,7 @@ module.exports = function registerRoutes(router, context) {
    *         required: true
    *         schema:
    *           type: string
-   *         description: Exact entry slug (lowercase letters, digits and internal hyphens)
+   *         description: Exact case-sensitive entry slug, matched as stored; the server enforces no slug grammar
    *     responses:
    *       200:
    *         description: Full entry detail with its strategy pillar

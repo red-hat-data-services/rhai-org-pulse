@@ -1,6 +1,7 @@
 const SHOWCASE_ORIGIN = 'https://showcase.redhataicatalyst.com'
 
-const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+// The producer admits looser slugs; only this safe subset earns a link.
+const SLUG_RE = /^[A-Za-z0-9_-]+$/
 
 /** Feed-sourced links and media render only over http(s), never with URL
  *  userinfo, which can disguise a host as a trusted one. */
@@ -17,10 +18,10 @@ export function safeHttpUrl(value) {
   }
 }
 
-/** Showcase project permalink; null for slugs the producer would reject. */
+/** Showcase project permalink; null unless the slug is a single safe ASCII
+ *  segment, case preserved. */
 export function showcasePermalink(slug) {
-  const value = String(slug ?? '').trim()
-  return SLUG_RE.test(value) ? `${SHOWCASE_ORIGIN}/p/${value}` : null
+  return typeof slug === 'string' && SLUG_RE.test(slug) ? `${SHOWCASE_ORIGIN}/p/${slug}` : null
 }
 
 /** Locale date for a publishedAt timestamp; '' for missing or invalid values. */

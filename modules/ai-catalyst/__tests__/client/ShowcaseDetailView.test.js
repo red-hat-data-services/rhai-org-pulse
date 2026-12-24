@@ -111,9 +111,26 @@ describe('ShowcaseDetailView diagram and links', () => {
     expect(link.attributes('rel')).toBe('noopener noreferrer')
   })
 
-  it('omits the permalink when the slug is not producer-shaped', async () => {
-    apiRequest.mockResolvedValue({ entry: { ...baseEntry, slug: 'Bad_Slug' }, pillar: null })
-    const { wrapper } = mountDetail('Bad_Slug')
+  it('keeps the permalink for underscore and mixed-case slugs, diagram absent', async () => {
+    apiRequest.mockResolvedValue({ entry: { ...baseEntry, slug: 'demo_v2' }, pillar: null })
+    const { wrapper } = mountDetail('demo_v2')
+    await flushPromises()
+
+    expect(wrapper.findComponent(ArchitectureFlow).exists()).toBe(false)
+    expect(wrapper.findAll('a').map(a => a.attributes('href')))
+      .toContain('https://showcase.redhataicatalyst.com/p/demo_v2')
+
+    apiRequest.mockResolvedValue({ entry: { ...baseEntry, slug: 'Demo_v2' }, pillar: null })
+    const { wrapper: mixed } = mountDetail('Demo_v2')
+    await flushPromises()
+
+    expect(mixed.findAll('a').map(a => a.attributes('href')))
+      .toContain('https://showcase.redhataicatalyst.com/p/Demo_v2')
+  })
+
+  it('omits the permalink when the slug is not a safe single segment', async () => {
+    apiRequest.mockResolvedValue({ entry: { ...baseEntry, slug: 'draft idea' }, pillar: null })
+    const { wrapper } = mountDetail('draft idea')
     await flushPromises()
 
     const hrefs = wrapper.findAll('a').map(a => a.attributes('href'))
