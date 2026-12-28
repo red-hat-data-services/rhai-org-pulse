@@ -33,7 +33,7 @@
                   <th scope="col" class="gmt-left">Quality gate</th>
                   <th scope="col">Result</th>
                   <th scope="col">Passed · Failed · Skipped</th>
-                  <th scope="col">Jenkins build</th>
+                  <th scope="col">Jenkins builds</th>
                 </tr>
               </thead>
               <tbody>
@@ -68,15 +68,17 @@
                     <template v-else>—</template>
                   </td>
                   <td class="gmt-build">
-                    <a
-                      v-if="safeHttpUrl(row.cell.buildUrl)"
-                      :href="safeHttpUrl(row.cell.buildUrl)"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      class="run-inline-link"
-                      :aria-label="`${row.gate.label} build ${buildLabel(row.cell)} in Jenkins`"
-                    >{{ buildLabel(row.cell) }}</a>
-                    <template v-else>—</template>
+                    <div v-for="build in linkedBuilds(row.cell)" :key="build.url">
+                      <a
+                        :href="build.url"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="run-inline-link"
+                        :aria-label="`${row.gate.label} build ${buildLabel(build)} in Jenkins`"
+                      >{{ buildLabel(build) }}</a>
+                      <span v-if="row.cell.builds.length > 1" class="gmt-build-note">{{ ` ${buildNote(build)}` }}</span>
+                    </div>
+                    <template v-if="linkedBuilds(row.cell).length === 0">—</template>
                   </td>
                 </tr>
               </tbody>
@@ -192,8 +194,18 @@ function runLabel(run) {
   return num ? `#${String(num).replace(/^#/, '')}` : ''
 }
 
-function buildLabel(cell) {
-  return cell.buildNumber == null ? 'Open' : `#${cell.buildNumber}`
+function linkedBuilds(cell) {
+  return cell.builds.filter((build) => safeHttpUrl(build.url))
+}
+
+function buildLabel(build) {
+  return build.number == null ? 'Open' : `#${build.number}`
+}
+
+/** For a gate that ran more than once: which build the row shows, and how the others ended. */
+function buildNote(build) {
+  if (build.counts) return 'shown'
+  return build.result ? build.result.toLowerCase() : 'running'
 }
 
 function cellClass(cell) {
@@ -320,6 +332,12 @@ function cellClass(cell) {
 .cp { color: #16a34a; }
 .cf { color: #dc2626; }
 .cs { color: #d97706; }
+
+.gmt-build-note {
+  font-size: 10px;
+  font-weight: 400;
+  color: var(--te-text-muted, #6b7280);
+}
 
 .gmt-bvt {
   font-size: 10px;

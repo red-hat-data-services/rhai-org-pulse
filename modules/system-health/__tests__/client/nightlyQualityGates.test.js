@@ -96,16 +96,16 @@ describe('qualityGatesForRun', () => {
     expect(componentRunSlots(old, renamed, days).slice(0, 2).map((s) => s.tone)).toEqual(['green', 'green'])
   })
 
-  it('keeps the Jenkins build of every gate that ran', () => {
+  it('keeps the Jenkins builds of every gate that ran', () => {
     const cells = cellsByGate(run('bvt:59', undefined, {
       jenkins_url: 'https://jenkins.example/job/bvt/59/',
       quality_gates: [gate('smoke', { components: [counts('Dashboard', 1, 0)] }), gate('sanity', { running: true }), gate('tier1', { reason: HEALTH_STOP })]
     }))
-    expect(cells.bvt).toMatchObject({ buildUrl: 'https://jenkins.example/job/bvt/59/', buildNumber: 59 })
+    expect(cells.bvt.builds).toMatchObject([{ url: 'https://jenkins.example/job/bvt/59/', number: 59, counts: true }])
     for (const id of ['smoke', 'sanity', 'tier1']) {
-      expect(cells[id]).toMatchObject({ buildUrl: 'https://jenkins.example/job/smoke/1611/', buildNumber: 1611 })
+      expect(cells[id].builds).toMatchObject([{ url: 'https://jenkins.example/job/smoke/1611/', number: 1611, counts: true }])
     }
-    expect(cells.upgrade.buildUrl).toBeNull()
+    expect(cells.upgrade.builds).toEqual([])
   })
 
   it('does not make up results for a run published without gate data', () => {
@@ -340,7 +340,8 @@ describe('NightlyHealthTable build view', () => {
     const data = JSON.parse(JSON.stringify(payload))
     const shown = data.days[0].runs[1]
     shown.jenkins_url = 'https://jenkins.example/job/bvt/59/'
-    shown.quality_gates.push(gate('sanity', { build_url: 'javascript:alert(1)' }))
+    const unsafe = 'javascript:alert(1)'
+    shown.quality_gates.push(gate('sanity', { build_url: unsafe, attempts: [{ build_number: 1611, build_url: unsafe, result: 'UNSTABLE' }] }))
     const { dialog } = await openDashboardGates(data)
     const links = [...dialog.querySelectorAll('.gmt-gates tbody tr')].map((row) => row.querySelector('.gmt-build a'))
     expect(links[0].getAttribute('href')).toBe('https://jenkins.example/job/bvt/59/')
@@ -348,6 +349,19 @@ describe('NightlyHealthTable build view', () => {
     expect(links[1].textContent).toBe('#1611')
     expect(links[1].rel).toBe('noopener noreferrer')
     expect(links.slice(2)).toEqual([null, null, null, null, null, null])
+  })
+
+  it('links every run of a gate that ran again and marks the one that counts', async () => {
+    const data = JSON.parse(JSON.stringify(payload))
+    const attempt = (n, result) => ({ build_number: n, build_url: `https://jenkins.example/job/smoke/${n}/`, result })
+    // the aborted rerun does not replace the finished first run
+    data.days[0].runs[1].quality_gates[0].attempts = [attempt(1611, 'UNSTABLE'), attempt(1612, 'ABORTED'), attempt(1613, null)]
+    const { dialog } = await openDashboardGates(data)
+    const cell = dialog.querySelectorAll('.gmt-gates tbody tr')[1].querySelector('.gmt-build')
+    expect([...cell.children].map((div) => div.textContent.replace(/\s+/g, ' ').trim())).toEqual(['#1611 shown', '#1612 aborted', '#1613 running'])
+    expect([...cell.querySelectorAll('a')].map((a) => a.pathname)).toEqual(['/job/smoke/1611/', '/job/smoke/1612/', '/job/smoke/1613/'])
+    // a gate that ran once needs no note
+    expect(dialog.querySelector('.gmt-gates tbody tr').querySelector('.gmt-build-note')).toBeNull()
   })
 
   it.each([['ready', 'Ready'], ['failed', 'Not Ready'], ['unknown', 'Unknown'], ['not_run', 'Not run']])(

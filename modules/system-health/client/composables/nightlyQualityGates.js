@@ -14,7 +14,8 @@
  *   reason: string,           // why there is no result, or why it failed
  *   knownIssues: string[],    // Jira keys already open for the failing component when the nightly started
  *   attempts: number,         // builds of this gate for the nightly
- *   buildUrl, buildNumber     // Jenkins build the result comes from (null when unknown); check the URL before linking
+ *   builds: { number, url, result, counts }[] // Jenkins builds, oldest first; `counts`: the shown result is this
+ *                             // build's. Check the URL before linking
  * }
  */
 
@@ -60,7 +61,7 @@ export function failedBvtStage(run) {
 }
 
 function newCell(gate, fields) {
-  return { gate, state: 'tested', passed: 0, failed: 0, skipped: 0, reason: '', knownIssues: [], attempts: 1, buildUrl: null, buildNumber: null, ...fields }
+  return { gate, state: 'tested', passed: 0, failed: 0, skipped: 0, reason: '', knownIssues: [], attempts: 1, builds: [], ...fields }
 }
 
 function countsOf(source) {
@@ -95,8 +96,8 @@ function runComponent(run, component, days) {
  * @returns {object} gate cell
  */
 export function bvtCellForRun(run, component, days = null) {
-  const build = { buildUrl: run?.jenkins_url ?? null, buildNumber: run?.build_number ?? null }
-  return { ...bvtResult(run, runComponent(run, component, days)), ...build }
+  const build = { number: run?.build_number ?? null, url: run?.jenkins_url ?? null, result: null, counts: true }
+  return { ...bvtResult(run, runComponent(run, component, days)), builds: [build] }
 }
 
 function bvtResult(run, comp) {
@@ -135,10 +136,15 @@ function laterGateCell(run, component, gate, alias) {
     }
     return newCell(gate.id, { state: 'not_reported', reason: 'No result of this gate for this build.', attempts: 0 })
   }
+  const attempts = Array.isArray(entry.attempts) && entry.attempts.length > 0 ? entry.attempts : [entry]
   const build = {
-    attempts: Array.isArray(entry.attempts) ? entry.attempts.length : 1,
-    buildUrl: entry.build_url ?? null,
-    buildNumber: entry.build_number ?? null
+    attempts: attempts.length,
+    builds: attempts.map((a) => ({
+      number: a?.build_number ?? null,
+      url: a?.build_url ?? null,
+      result: a?.result ?? null,
+      counts: a?.build_number === entry.build_number
+    }))
   }
   if (entry.running) return newCell(gate.id, { state: 'running', reason: 'Build in progress.', ...build })
   const comp = findComponent(entry.components, component, alias)
