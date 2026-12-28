@@ -3398,9 +3398,9 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await page.goto('/#/workflow-validation/runs')
     await expect(page.getByRole('option', { name: 'Error', exact: true })).toHaveCount(1)
     await expect(page.getByRole('option', { name: 'Failed or error' })).toHaveCount(1)
-    await expect(page.getByRole('button', { name: 'When ↓' })).toBeVisible()
+    await expect(page.getByRole('columnheader', { name: 'When' })).toHaveAttribute('aria-sort', 'descending')
     await page.getByRole('button', { name: 'Test', exact: true }).click()
-    await expect(page.getByRole('button', { name: 'Test ↓' })).toBeVisible()
+    await expect(page.getByRole('columnheader', { name: 'Test' })).toHaveAttribute('aria-sort', 'descending')
 
   })
 
