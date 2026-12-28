@@ -1,7 +1,9 @@
-const { CATALOG_SNAPSHOTS_INDEX, RUNS_INDEX, BUGS_INDEX, readAll } = require('./opensearch');
+const { CATALOG_SNAPSHOTS_INDEX, RUNS_INDEX, BUGS_INDEX, readAll, selectedVersionFamily, versionFilter, exactVersionValues } = require('./opensearch');
 const externalSuiteValues = require('../lib/external-suites.json');
 
 const externalSuites = Object.keys(externalSuiteValues);
+const versionRules = import('../lib/versions.js');
+
 const RUN_SORT = [{ timestamp: 'desc' }, { execution_id: 'asc' }];
 const FINDING_SORT = [{ timestamp: 'desc' }, { root_cause_id: 'asc' }];
 const failedRun = run => ['FAIL', 'ERROR'].includes(run?.verdict);
@@ -69,7 +71,7 @@ function runQuery(branch, ids, names, scope) {
   if (ids.length) identities.push(terms('workflow_id', ids));
   if (names.length) identities.push(terms('workflow', names));
   const clauses = [branchFilter, either(...identities)];
-  if (scope.version) clauses.push(term('rhoai_version', scope.version));
+  if (scope.version) clauses.push(versionFilter(scope.version));
   if (scope.days) clauses.push({ range: { timestamp: { gte: `now-${scope.days}d/d` } } });
   const query = filters(...clauses);
   if (scope.suites?.length) {
@@ -289,7 +291,11 @@ function registerCatalog(router, { requireAuth, safe, search, visibleJiraIssues 
     ]);
     const versions = [...new Set((allVersions || []).map(run => run.rhoai_version).filter(Boolean))]
       .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
-    const scoped = (allVersions || []).filter(run => !scope.version || scope.version === run.rhoai_version);
+    const family = selectedVersionFamily(scope.version);
+    const { releaseFamily } = await versionRules;
+    const exactVersions = exactVersionValues(scope.version);
+    const scoped = (allVersions || []).filter(run => !scope.version || (family
+      ? releaseFamily(run.rhoai_version) === family : exactVersions.includes(run.rhoai_version)));
     const ids = new Map();
     const names = new Map();
     for (const run of scoped) {

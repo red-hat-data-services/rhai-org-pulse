@@ -9,10 +9,10 @@
     <div v-if="open" :id="optionsId" role="group" :aria-labelledby="labelId"
       class="absolute left-0 right-0 z-30 mt-1 max-h-72 overflow-y-auto rounded-lg border border-gray-300 bg-white p-2 shadow-lg dark:border-gray-600 dark:bg-gray-900">
       <label class="flex cursor-pointer items-center gap-2 rounded px-2 py-2 hover:bg-gray-100 dark:hover:bg-gray-700">
-        <input type="checkbox" :checked="!selected.size" @change="selectAll">{{ allLabel }}
+        <input type="checkbox" :checked="allChecked" @change="selectAll">{{ allLabel }}
       </label>
       <label v-for="choice in choices" :key="choice" class="flex cursor-pointer items-center gap-2 rounded px-2 py-2 hover:bg-gray-100 dark:hover:bg-gray-700">
-        <input type="checkbox" :checked="selected.has(choice)" :disabled="!selected.has(choice) && selected.size >= 50" @change="toggle(choice)"><span>{{ formatLabel(choice) }}</span>
+        <input type="checkbox" :checked="selected.has(choice)" :disabled="!canToggle(choice)" @change="toggle(choice)"><span>{{ formatLabel(choice) }}</span>
       </label>
     </div>
   </div>
@@ -25,6 +25,8 @@ const props = defineProps({
   label: { type: String, required: true },
   allLabel: { type: String, required: true },
   formatLabel: { type: Function, required: true },
+  selectionSummary: { type: String, default: undefined },
+  hasSelection: { type: Boolean, default: undefined },
   normalize: { type: Function, default: values => [...new Set(values)].sort() }
 })
 const emit = defineEmits(['update:modelValue'])
@@ -34,17 +36,21 @@ const selectionId = `recent-filter-selection-${instanceId}`
 const root = ref(null), trigger = ref(null), open = ref(false)
 const choices = computed(() => props.normalize([...props.options, ...props.modelValue]))
 const selected = computed(() => new Set(props.normalize(props.modelValue)))
-const summary = computed(() => selected.value.size ? [...selected.value].map(props.formatLabel).join(', ') : props.allLabel)
+const allChecked = computed(() => !(props.hasSelection ?? selected.value.size))
+const summary = computed(() => props.selectionSummary ?? (allChecked.value ? props.allLabel : [...selected.value].map(props.formatLabel).join(', ')))
 function selectAll(event) {
-  if (!selected.value.size) event.target.checked = true
+  if (allChecked.value) event.target.checked = true
   else emit('update:modelValue', [])
 }
-/** Add or remove a choice without exceeding the API selection limit. */
+/** Scheduled selections can cover more versions than the API accepts as individual choices. */
+function canToggle(choice) {
+  return selected.value.has(choice) ? selected.value.size <= 51 : selected.value.size < 50
+}
 function toggle(choice) {
+  if (!canToggle(choice)) return
   const next = new Set(selected.value)
   if (next.has(choice)) next.delete(choice)
-  else if (next.size < 50) next.add(choice)
-  else return
+  else next.add(choice)
   emit('update:modelValue', props.normalize([...next]))
 }
 /** Close the popup and return keyboard focus to its trigger. */

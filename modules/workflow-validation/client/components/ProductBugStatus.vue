@@ -14,6 +14,7 @@
           <span v-else class="border-b border-dotted border-gray-400 cursor-help">{{ issue.bug_key }}</span>
           <span> — {{ issueDescription(issue) }}</span>
         </span>
+        <JiraIssueDetails :issue="issue" />
       </template>
     </template>
     <span
@@ -29,6 +30,7 @@
 
 <script setup>
 import { computed } from 'vue'
+import JiraIssueDetails from './JiraIssueDetails.vue'
 import { safeExternalUrl } from '../utils/external-url'
 import { isVisibleJiraIssue } from '../utils/product-bugs'
 

@@ -7,15 +7,16 @@
     <div class="mb-6 rounded-xl border border-gray-100 bg-white p-3 shadow-sm dark:border-gray-700/60 dark:bg-gray-800">
       <fieldset aria-label="Trend filters" :disabled="loading && !filtersReady" class="flex min-w-0 flex-wrap items-center gap-3">
         <label class="flex flex-col gap-1 text-xs font-semibold text-gray-500 dark:text-gray-400"
-          >Test Suite<select v-model="selectedRun" aria-label="Test Suite" :class="inputClass" @change="load()">
+          >Test Suite<select v-model="selectedRun" aria-label="Test Suite" :class="inputClass" @change="changeSuite">
             <option v-for="run in runOptions" :key="run.value" :value="run.value">
               {{ formatSuiteName(run.value) }}
             </option>
           </select></label
         >
         <label class="flex flex-col gap-1 text-xs font-semibold text-gray-500 dark:text-gray-400"
-          >RHOAI Version<select v-model="selectedVersion" aria-label="RHOAI Version" :class="inputClass" @change="load()">
+          >RHOAI Version<select v-model="selectedVersion" aria-label="RHOAI Version" :class="inputClass" @change="changeVersion">
             <option value="">All versions</option>
+            <option v-for="version in releaseVersionChoices([selectedVersion])" :key="version" :value="version">{{ releaseVersionLabel(version) }}</option>
             <option v-for="version in versionOptions" :key="version.value" :value="version.value">
               {{ version.value }}
             </option>
@@ -30,7 +31,7 @@
           </select></label
         >
         <template v-if="datePreset === 'custom'"
-          ><label class="flex flex-col gap-1 text-xs font-semibold text-gray-500 dark:text-gray-400">Start Date<input v-model="dateFrom" type="date" aria-label="Start Date" :max="dateTo || undefined" :class="inputClass" @change="load()" /></label><span class="self-end pb-2 text-xs text-gray-400">to</span><label class="flex flex-col gap-1 text-xs font-semibold text-gray-500 dark:text-gray-400">End Date<input v-model="dateTo" type="date" aria-label="End Date" :min="dateFrom || undefined" :class="inputClass" @change="load()" /></label
+          ><label class="flex flex-col gap-1 text-xs font-semibold text-gray-500 dark:text-gray-400">Start Date<input v-model="dateFrom" type="date" aria-label="Start Date" :max="dateTo || undefined" :class="inputClass" @change="changeDates" /></label><span class="self-end pb-2 text-xs text-gray-400">to</span><label class="flex flex-col gap-1 text-xs font-semibold text-gray-500 dark:text-gray-400">End Date<input v-model="dateTo" type="date" aria-label="End Date" :min="dateFrom || undefined" :class="inputClass" @change="changeDates" /></label
         ></template>
       </fieldset>
     </div>
@@ -63,7 +64,7 @@
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="row in versionRows" :key="row.version" class="border-b border-gray-50 dark:border-gray-700/40">
+                <tr v-for="row in visibleVersions" :key="row.version" class="border-b border-gray-50 dark:border-gray-700/40">
                   <td class="px-5 py-3 font-mono text-xs">{{ row.version }}</td>
                   <td class="px-4 py-3 text-right font-mono">{{ row.runs }}</td>
                   <td class="px-4 py-3 text-right font-mono">{{ row.tests }}</td>
@@ -80,6 +81,8 @@
               </tbody>
             </table>
           </div>
+          <WorkflowPagination label="RHOAI version pages" items="versions" :page="versionPage" :loading="loading" multiple-only
+            @previous="goToVersionPage" @next="goToVersionPage" />
         </div>
         <div class="overflow-hidden rounded-xl border border-gray-100 bg-white shadow-sm dark:border-gray-700/60 dark:bg-gray-800">
           <div class="border-b border-gray-100 px-6 py-4 dark:border-gray-700/60">
@@ -111,7 +114,7 @@
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="run in sortedRuns" :key="run.invocationId" tabindex="0" class="cursor-pointer border-b border-gray-50 hover:bg-gray-50 dark:border-gray-700/40 dark:hover:bg-gray-700/30" @click="openRun(run)" @keydown.enter="openRun(run)">
+                <tr v-for="run in visibleRuns" :key="run.invocationId" tabindex="0" class="cursor-pointer border-b border-gray-50 hover:bg-gray-50 dark:border-gray-700/40 dark:hover:bg-gray-700/30" @click="openRun(run)" @keydown.enter="openRun(run)">
                   <td class="whitespace-nowrap px-5 py-3 text-xs text-gray-500 dark:text-gray-400">
                     {{ formatDate(run.timestamp) }}
                   </td>
@@ -147,6 +150,8 @@
               </tbody>
             </table>
           </div>
+          <WorkflowPagination label="Trend run pages" items="runs" :page="runPage" :loading="loading" multiple-only
+            @previous="goToRunPage" @next="goToRunPage" />
         </div>
       </template>
     </WorkflowLoadingResults>
@@ -159,19 +164,29 @@ import TestRunBugChart from '../components/TestRunBugChart.vue'
 import TestRunBugVersionChart from '../components/TestRunBugVersionChart.vue'
 import TestRunOutcomeChart from '../components/TestRunOutcomeChart.vue'
 import WorkflowLoadingResults from '../components/WorkflowLoadingResults.vue'
+import WorkflowPagination from '../components/WorkflowPagination.vue'
+import { useListPagination } from '../composables/useWorkflowPagination'
 import { isVisibleJiraIssue } from '../utils/product-bugs'
 import { compareTableValues, defaultDateRange, formatBuildId, formatDate, formatDuration, formatPercent, formatSuiteName, runOutcomeCounts, syncQueryParams, useWorkflowValidation } from '../composables/useWorkflowValidation'
+import { singleFilterValue, suiteOption, useSharedWorkflowFilters, versionOption } from '../composables/useSharedWorkflowFilters'
+import { releaseVersionFromParams, releaseVersionChoices, releaseVersionLabel } from '../composables/useReleaseDefault'
+
 const nav = inject('moduleNav')
+const sharedFilters = useSharedWorkflowFilters(nav)
 const urlParams = new URLSearchParams(window.location.hash.split('?')[1] || '')
 const { getFilters, getTestSuites } = useWorkflowValidation()
 const inputClass = 'text-sm rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100 px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-red-500/40'
 const runOptions = ref([])
 const versionOptions = ref([])
-const selectedRun = ref(urlParams.get('testRun') || urlParams.get('suite') || '')
-const selectedVersion = ref(urlParams.get('version') || '')
-const datePreset = ref(urlParams.get('datePreset') || '90')
-const dateFrom = ref(urlParams.get('dateFrom') || '')
-const dateTo = ref(urlParams.get('dateTo') || '')
+const savedSuite = urlParams.get('testRun') ?? urlParams.get('suite')
+const sharedSuite = savedSuite == null ? singleFilterValue(sharedFilters.suites) : ''
+const selectedRun = ref(savedSuite ?? sharedSuite ?? '')
+const selectedVersion = ref(releaseVersionFromParams({ version: urlParams.get('version') ?? singleFilterValue(sharedFilters.versions) }))
+const hasSavedDates = ['datePreset', 'dateFrom', 'dateTo'].some(key => urlParams.has(key))
+const sharedDates = !hasSavedDates && sharedFilters.dates?.datePreset !== '365' ? sharedFilters.dates : undefined
+const datePreset = ref(urlParams.get('datePreset') || sharedDates?.datePreset || '90')
+const dateFrom = ref(urlParams.get('dateFrom') ?? sharedDates?.dateFrom ?? '')
+const dateTo = ref(urlParams.get('dateTo') ?? sharedDates?.dateTo ?? '')
 const runs = ref([])
 const loading = ref(true)
 const filtersReady = ref(false)
@@ -216,6 +231,9 @@ const versionRows = computed(() => {
     }))
     .sort((a, b) => compareTableValues(a.version, b.version, 'desc'))
 })
+const scope = [selectedRun, selectedVersion, datePreset, dateFrom, dateTo]
+const { rows: visibleVersions, page: versionPage, goTo: goToVersionPage } = useListPagination(versionRows, scope)
+const { rows: visibleRuns, page: runPage, goTo: goToRunPage } = useListPagination(sortedRuns, [...scope, sortBy, sortDir])
 function openRun(run) {
   nav.navigateTo('overview', {
     version: run.rhoaiVersion || '',
@@ -233,6 +251,23 @@ function setSort(column) {
 function sortMark(column) {
   return sortBy.value === column ? (sortDir.value === 'desc' ? '↓' : '↑') : ''
 }
+function changeSuite() {
+  sharedFilters.suites = selectedRun.value ? [selectedRun.value] : []
+  load()
+}
+
+function changeVersion() {
+  sharedFilters.versions = selectedVersion.value ? [selectedVersion.value] : []
+  load()
+}
+
+function changeDates() {
+  if (!(dateFrom.value && dateTo.value && dateFrom.value > dateTo.value)) {
+    sharedFilters.dates = { datePreset: datePreset.value, dateFrom: dateFrom.value, dateTo: dateTo.value }
+  }
+  load()
+}
+
 function applyDatePreset() {
   if (datePreset.value === 'all') {
     dateFrom.value = ''
@@ -242,7 +277,7 @@ function applyDatePreset() {
     dateFrom.value = range.dateFrom
     dateTo.value = range.dateTo
   }
-  load()
+  changeDates()
 }
 async function load(initialize = false) {
   request?.abort()
@@ -284,6 +319,8 @@ async function initializeFilters(signal) {
   if (signal.aborted) return
   runOptions.value = options.testSuites || []
   versionOptions.value = options.versions || []
+  if (sharedSuite) selectedRun.value = suiteOption(sharedSuite, runOptions.value)
+  selectedVersion.value = versionOption(selectedVersion.value, versionOptions.value)
   if (!dateFrom.value && !dateTo.value && !['all', 'custom'].includes(datePreset.value)) {
     const range = defaultDateRange(Number(datePreset.value))
     dateFrom.value = range.dateFrom

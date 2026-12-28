@@ -134,10 +134,30 @@ function timestampRange(q = {}) {
   return { range: { timestamp: range } };
 }
 
+function selectedVersionFamily(value) {
+  return typeof value === 'string' ? /^family:(\d{1,8}\.\d{1,8})$/.exec(value)?.[1] || '' : '';
+}
+
+function exactVersionValues(version) {
+  return version === '3.6' || version === '3.6.0' ? ['3.6', '3.6.0'] : [version];
+}
+
+function versionFilter(version) {
+  const family = selectedVersionFamily(version);
+  if (!family) {
+    const values = exactVersionValues(version);
+    return values.length > 1 ? { terms: { rhoai_version: values } } : { term: { rhoai_version: version } };
+  }
+  const [major, minor] = family.split('.');
+  const separators = '([ ._]|-)*';
+  const value = `v?${major}\\.${minor}(\\.[0-9]+)?(${separators}((ea|rc|alpha|beta)${separators}[0-9]+|ga))?`;
+  return { regexp: { rhoai_version: { value, case_insensitive: true } } };
+}
+
 function commonFilters(q = {}, { includeVerdict = true } = {}) {
   const filter = [];
   const must = [];
-  if (q.version) filter.push({ term: { rhoai_version: q.version } });
+  if (q.version) filter.push(versionFilter(q.version));
   if (includeVerdict && q.verdict === 'UNSUCCESSFUL') {
     filter.push({ terms: { verdict: ['FAIL', 'ERROR'] } });
   } else if (includeVerdict && q.verdict) {
@@ -168,7 +188,7 @@ function runFilters(q = {}) {
 function bugFilters(q = {}, jiraAliases = []) {
   const filter = [];
   const must = [];
-  if (q.version) filter.push({ term: { rhoai_version: q.version } });
+  if (q.version) filter.push(versionFilter(q.version));
   if (q.testSuite) filter.push({ term: { telemetry_suite: q.testSuite } });
   const categories = String(q.category || '').split(',').map((value) => value.trim()).filter(Boolean);
   if (categories.length === 1) filter.push({ term: { category: categories[0] } });
@@ -209,5 +229,5 @@ function taskFilters(q = {}) {
 module.exports = {
   RUNS_INDEX, TASKS_INDEX, BUGS_INDEX, CATALOG_INDEX, CATALOG_SNAPSHOTS_INDEX, IMAGES_INDEX, SUITE_RUNS_INDEX,
   getOpenSearchConfig, createOpenSearchClient, readAll,
-  runFilters, taskFilters, bugFilters, timestampRange
+  runFilters, taskFilters, bugFilters, timestampRange, selectedVersionFamily, versionFilter, exactVersionValues
 };

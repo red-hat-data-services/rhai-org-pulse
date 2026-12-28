@@ -23,15 +23,16 @@
           </select>
         </label>
         <label v-if="filters.jiraSuiteMode === 'run'" :class="labelClass" class="col-span-2">Test Run
-          <select v-model="filters.invocationId" aria-label="Test Run" :class="inputClass" :disabled="!ready" @change="changeRun">
+          <select v-model="filters.invocationId" aria-label="Test Run" :class="inputClass" :disabled="!ready" @change="emitChange">
             <option v-for="run in suiteRuns" :key="run.invocationId" :value="run.invocationId">{{ formatDate(run.timestamp) }}</option>
           </select>
         </label>
       </template>
 
       <label v-if="filters.jiraScope === 'all' || filters.jiraScope === 'release'" :class="labelClass">RHOAI Version
-        <select v-model="filters.version" aria-label="RHOAI Version" :class="inputClass" @change="emitChange">
-          <option v-if="filters.jiraScope === 'all'" value="">All versions</option>
+        <select v-model="filters.version" aria-label="RHOAI Version" :class="inputClass" @change="changeVersion">
+          <option value="">All versions</option>
+          <option v-for="version in releaseVersionChoices([filters.version])" :key="version" :value="version">{{ releaseVersionLabel(version) }}</option>
           <option v-for="version in options.versions" :key="version.value" :value="version.value">{{ version.value }}</option>
         </select>
       </label>
@@ -52,21 +53,6 @@
           <input v-model="filters.dateTo" type="date" aria-label="End Date" :min="filters.dateFrom || undefined" :class="inputClass" @change="useCustomDates" />
         </label>
       </template>
-
-      <label :class="labelClass" class="col-span-2">Test
-        <select v-model="filters.workflow" aria-label="Test" :class="inputClass" :disabled="!ready" @change="emitChange">
-          <option value="">All tests</option>
-          <option v-for="workflow in workflows" :key="workflow.value" :value="workflow.value">{{ workflow.label }}</option>
-        </select>
-      </label>
-
-      <label :class="labelClass" class="col-span-2 sm:max-w-60">FBC fragment
-        <select v-model="filters.fbc" aria-label="FBC fragment" :class="inputClass" @change="emitChange">
-          <option value="">All fragments</option>
-          <option v-if="filters.fbc && !fragmentReferences.includes(filters.fbc)" :value="filters.fbc">{{ fragmentOptionLabel(filters.fbc) }}</option>
-          <option v-for="reference in fragmentReferences" :key="reference" :value="reference">{{ fragmentOptionLabel(reference) }}</option>
-        </select>
-      </label>
 
       <label :class="labelClass" class="col-span-2 flex-1 sm:min-w-[15rem]">Search
         <span class="relative">
@@ -90,42 +76,31 @@
       Could not load Jira filters.
       <button type="button" class="ml-1 font-semibold underline" @click="retry">Retry</button>
     </div>
-    <p v-if="fragmentsError" role="status" class="mt-3 text-xs text-gray-600 dark:text-gray-300">
-      FBC fragment options unavailable.
-      <button type="button" class="ml-1 font-semibold underline" @click="loadFragments">Retry</button>
-    </p>
   </div>
 </template>
 
 <script setup>
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { inject, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Search as SearchIcon } from 'lucide-vue-next'
-import { defaultDateRange, formatDate, formatSuiteName, highestNumberedVersion, useWorkflowValidation } from '../composables/useWorkflowValidation'
-import { fbcFragmentLabel } from '../utils/fbc-reference'
+import { defaultDateRange, formatDate, formatSuiteName, useWorkflowValidation } from '../composables/useWorkflowValidation'
+import { jiraDateFilter, singleFilterValue, suiteOption, useSharedWorkflowFilters, versionOption } from '../composables/useSharedWorkflowFilters'
+import { initialReleaseVersion, releaseVersionChoices, releaseVersionLabel } from '../composables/useReleaseDefault'
 import { compareVersions } from '../../lib/versions'
 
+const sharedFilters = useSharedWorkflowFilters(inject('moduleNav', null))
 const filters = defineModel('filters', { type: Object, required: true })
 const search = ref(filters.value.q)
 const emit = defineEmits(['change'])
 const ready = defineModel('ready', { type: Boolean, default: false })
 const loading = defineModel('loading', { type: Boolean, default: true })
-const { getFilters, getTestSuite, getTestSuites, getWorkflows, getJiraFbcFragments } = useWorkflowValidation()
-const options = ref({ versions: [], workflows: [], testSuites: [] })
-const workflows = ref([])
+const { getFilters, getTestSuites } = useWorkflowValidation()
+const options = ref({ versions: [], testSuites: [] })
 const suiteRuns = ref([])
 const initialized = ref(false)
 const loadError = ref(false)
-const fragmentReferences = ref([])
-const fragmentsError = ref(false)
-let fragmentsRequest
 let selectionRequest = 0
 const inputClass = 'min-w-0 max-w-full text-sm font-normal rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100 px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-red-500/40'
 const labelClass = 'flex min-w-0 max-w-full flex-col gap-1 text-xs font-semibold text-gray-500 dark:text-gray-400'
-
-function fragmentOptionLabel(reference) {
-  const digest = reference.match(/(?:^|@)(sha256:[a-f0-9]{64})$/i)?.[1]
-  return digest ? fbcFragmentLabel({ digest }) : reference
-}
 
 function emitChange() {
   if (ready.value) emit('change')
@@ -138,41 +113,20 @@ function applySearch(event) {
   emitChange()
 }
 
-function setWorkflows(rows) {
-  workflows.value = (rows || []).map((test) => ({
-    value: test.value || test.workflow,
-    label: test.label || test.workflowLabel || test.workflow_label || test.workflow
-  })).filter((test, index, items) => test.value && items.findIndex((item) => item.value === test.value) === index)
-    .sort((a, b) => a.label.localeCompare(b.label))
-  if (filters.value.workflow && !workflows.value.some((workflow) => workflow.value === filters.value.workflow)) filters.value.workflow = ''
-}
-
-async function loadSelection({ reuseRuns = false } = {}) {
+async function loadSelection() {
   const request = ++selectionRequest
-  const { jiraScope, jiraSuiteMode, testSuite, dateFrom, dateTo } = filters.value
-  let invocationId = filters.value.invocationId
-  let runs = []
-  let tests = options.value.workflows
+  const { jiraScope, jiraSuiteMode, testSuite, invocationId } = filters.value
   ready.value = false
   loading.value = true
   loadError.value = false
 
   try {
-    if (jiraScope === 'suite' && testSuite) {
-      if (jiraSuiteMode === 'date') {
-        const response = await getWorkflows({ version: '', q: '', testSuite, dateFrom, dateTo })
-        tests = response.workflows
-      } else {
-        runs = reuseRuns ? suiteRuns.value : (await getTestSuites({ suite: testSuite })).rows || []
-        if (request !== selectionRequest) return
-        invocationId = runs.find(run => run.invocationId === invocationId)?.invocationId || runs[0]?.invocationId || ''
-        tests = invocationId ? (await getTestSuite(testSuite, invocationId)).tests : []
-      }
-    }
+    const runs = jiraScope === 'suite' && jiraSuiteMode === 'run' && testSuite
+      ? (await getTestSuites({ suite: testSuite })).rows || []
+      : []
     if (request !== selectionRequest) return
     suiteRuns.value = runs
-    filters.value.invocationId = invocationId
-    setWorkflows(tests)
+    filters.value.invocationId = runs.find(run => run.invocationId === invocationId)?.invocationId || runs[0]?.invocationId || ''
     ready.value = true
     emit('change')
   } catch (error) {
@@ -187,17 +141,15 @@ async function loadSelection({ reuseRuns = false } = {}) {
 }
 
 function changeSuite() {
+  sharedFilters.suites = filters.value.testSuite ? [filters.value.testSuite] : []
   filters.value.invocationId = ''
-  filters.value.workflow = ''
   loadSelection()
 }
 
 function changeSuiteMode() {
   filters.value.invocationId = ''
-  filters.value.workflow = ''
   if (filters.value.jiraSuiteMode === 'date') {
-    filters.value.datePreset = '90'
-    Object.assign(filters.value, defaultDateRange(90))
+    restoreDates()
   } else {
     filters.value.dateFrom = ''
     filters.value.dateTo = ''
@@ -205,37 +157,52 @@ function changeSuiteMode() {
   loadSelection()
 }
 
-function changeRun() {
-  loadSelection({ reuseRuns: true })
-}
-
 function changeScope() {
   filters.value.version = ''
   filters.value.testSuite = ''
   filters.value.jiraSuiteMode = 'run'
   filters.value.invocationId = ''
-  filters.value.workflow = ''
   filters.value.dateFrom = ''
   filters.value.dateTo = ''
   if (filters.value.jiraScope === 'suite') {
-    filters.value.testSuite = options.value.testSuites[0]?.value || ''
-  } else {
-    if (filters.value.jiraScope === 'release') filters.value.version = highestNumberedVersion(options.value.versions) || ''
-    if (filters.value.jiraScope === 'date') {
-      filters.value.datePreset = '90'
-      Object.assign(filters.value, defaultDateRange(90))
-    }
+    filters.value.testSuite = suiteOption(singleFilterValue(sharedFilters.suites), options.value.testSuites) || options.value.testSuites[0]?.value || ''
+  } else if (filters.value.jiraScope === 'release') {
+    const version = singleFilterValue(sharedFilters.versions) ?? initialReleaseVersion()
+    filters.value.version = versionOption(version, options.value.versions)
+  } else if (filters.value.jiraScope === 'date') {
+    restoreDates()
   }
   loadSelection()
 }
 
+function restoreDates() {
+  const saved = jiraDateFilter(sharedFilters.dates)
+  const datePreset = saved?.datePreset || '90'
+  const bounds = saved && (datePreset === 'custom' || saved.dateFrom || saved.dateTo)
+    ? { dateFrom: saved.dateFrom, dateTo: saved.dateTo }
+    : defaultDateRange(Number(datePreset))
+  Object.assign(filters.value, { datePreset, ...bounds })
+}
+
+function changeVersion() {
+  sharedFilters.versions = filters.value.version ? [filters.value.version] : []
+  emitChange()
+}
+
+function rememberDates() {
+  const { datePreset, dateFrom, dateTo } = filters.value
+  if (!(dateFrom && dateTo && dateFrom > dateTo)) sharedFilters.dates = { datePreset, dateFrom, dateTo }
+}
+
 function applyDatePreset() {
   if (filters.value.datePreset !== 'custom') Object.assign(filters.value, defaultDateRange(Number(filters.value.datePreset)))
+  rememberDates()
   loadSelection()
 }
 
 function useCustomDates() {
   filters.value.datePreset = 'custom'
+  rememberDates()
   loadSelection()
 }
 
@@ -247,8 +214,11 @@ async function initialize() {
     const response = await getFilters({ requireOptions: true })
     if (request !== selectionRequest) return
     const versions = new Set(response.versions.map(({ value }) => value === '3.6' ? '3.6.0' : value))
-    options.value = { ...response, versions: [...versions].sort((a, b) => compareVersions(b, a)).map(value => ({ value })) }
-    if (filters.value.version === '3.6') filters.value.version = '3.6.0'
+    options.value = {
+      testSuites: response.testSuites,
+      versions: [...versions].sort((a, b) => compareVersions(b, a)).map(value => ({ value }))
+    }
+    filters.value.version = versionOption(filters.value.version, options.value.versions)
   } catch {
     if (request === selectionRequest) {
       loadError.value = true
@@ -259,10 +229,12 @@ async function initialize() {
   initialized.value = true
   if (filters.value.jiraScope === 'suite') {
     filters.value.version = ''
-    if (!filters.value.testSuite) filters.value.testSuite = options.value.testSuites[0]?.value || ''
+    filters.value.testSuite = suiteOption(filters.value.testSuite, options.value.testSuites) || options.value.testSuites[0]?.value || ''
     if (filters.value.jiraSuiteMode === 'date') {
       filters.value.invocationId = ''
-      if (!filters.value.dateFrom && !filters.value.dateTo) Object.assign(filters.value, defaultDateRange(90))
+      if (!filters.value.dateFrom && !filters.value.dateTo && filters.value.datePreset !== 'custom') {
+        Object.assign(filters.value, defaultDateRange(Number(filters.value.datePreset) || 90))
+      }
     } else {
       filters.value.dateFrom = ''
       filters.value.dateTo = ''
@@ -275,9 +247,6 @@ async function initialize() {
       Object.assign(filters.value, defaultDateRange(Number(filters.value.datePreset) || 90))
     }
   } else {
-    if (filters.value.jiraScope === 'release' && !filters.value.version) {
-      filters.value.version = highestNumberedVersion(options.value.versions) || ''
-    }
     filters.value.testSuite = ''
     filters.value.invocationId = ''
     filters.value.dateFrom = ''
@@ -291,19 +260,6 @@ function retry() {
   else initialize()
 }
 
-async function loadFragments() {
-  fragmentsRequest?.abort()
-  const controller = new AbortController()
-  fragmentsRequest = controller
-  fragmentsError.value = false
-  try {
-    const { references } = await getJiraFbcFragments({ signal: controller.signal })
-    if (!controller.signal.aborted) fragmentReferences.value = references || []
-  } catch {
-    if (!controller.signal.aborted) fragmentsError.value = true
-  }
-}
-
-onMounted(() => { initialize(); loadFragments() })
-onBeforeUnmount(() => { selectionRequest += 1; fragmentsRequest?.abort() })
+onMounted(initialize)
+onBeforeUnmount(() => { selectionRequest += 1 })
 </script>

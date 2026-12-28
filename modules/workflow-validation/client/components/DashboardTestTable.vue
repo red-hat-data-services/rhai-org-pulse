@@ -13,7 +13,7 @@
       </thead>
       <tbody>
         <tr
-          v-for="test in sortedTests"
+          v-for="test in visibleTests"
           :key="test.id"
           class="border-b border-gray-50 dark:border-gray-700/40 hover:bg-gray-50 dark:hover:bg-gray-700/30 cursor-pointer"
           @click="$emit('select', test)"
@@ -40,12 +40,16 @@
       </tbody>
     </table>
   </div>
+  <WorkflowPagination label="Run test result pages" items="tests" :page="page" :loading="loading" multiple-only
+    @previous="goToPage" @next="goToPage" />
 </template>
 
 <script setup>
 import { computed, ref } from 'vue'
 import StatusBadge from './StatusBadge.vue'
 import ProductBugStatus from './ProductBugStatus.vue'
+import WorkflowPagination from './WorkflowPagination.vue'
+import { useListPagination } from '../composables/useWorkflowPagination'
 import WorkflowSummary from './WorkflowSummary.vue'
 import { compareTableValues, formatDate, formatUsd, recordedTestOutcome } from '../composables/useWorkflowValidation'
 
@@ -63,6 +67,7 @@ const sortedTests = computed(() => [...props.tests].sort((a, b) => {
   const value = (test) => sortBy.value === 'verdict' ? recordedTestOutcome(test) : test[sortBy.value] ?? test.workflow_label
   return compareTableValues(value(a), value(b), sortDir.value)
 }))
+const { rows: visibleTests, page, goTo: goToPage } = useListPagination(sortedTests, [() => props.tests, sortBy, sortDir])
 function setSort(column) {
   sortDir.value = sortBy.value === column && sortDir.value === 'desc' ? 'asc' : 'desc'
   sortBy.value = column

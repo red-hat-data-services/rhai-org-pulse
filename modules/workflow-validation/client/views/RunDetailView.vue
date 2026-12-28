@@ -59,7 +59,7 @@
               <span class="text-xs text-gray-500 dark:text-gray-400">{{ visibleBugs.length }} finding{{ visibleBugs.length === 1 ? '' : 's' }}</span>
             </div>
             <div v-if="visibleBugs.length" class="divide-y divide-gray-50 dark:divide-gray-700/40">
-              <BugRow v-for="b in visibleBugs" :key="b.id" :bug="b" />
+              <BugRow v-for="b in pagedBugs" :key="b.id" :bug="b" />
             </div>
             <div v-else class="px-6 py-10 text-center">
               <p class="text-sm text-gray-500 dark:text-gray-400">
@@ -70,6 +70,8 @@
                 <StatusBadge :value="run.classification" />
               </div>
             </div>
+            <WorkflowPagination label="Test finding pages" items="findings" :page="bugsPage" :loading="loading" multiple-only
+              @previous="goToBugsPage" @next="goToBugsPage" />
         </div>
 
         <!-- Tasks -->
@@ -78,7 +80,7 @@
             <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">Tasks</h3>
           </div>
           <div v-if="tasks.length">
-            <div v-for="(t, i) in tasks" :key="i"
+            <div v-for="(t, i) in pagedTasks" :key="t.id || t.task_execution_id || tasksPage.start + i"
               class="px-6 py-3 border-b border-gray-50 dark:border-gray-700/40 last:border-0">
               <div class="flex items-center gap-3">
                 <StatusBadge :value="t.status" />
@@ -91,6 +93,8 @@
             </div>
           </div>
           <p v-else class="px-6 py-8 text-center text-sm text-gray-400 dark:text-gray-500">No per-task detail recorded for this test</p>
+          <WorkflowPagination label="Test task pages" items="tasks" :page="tasksPage" :loading="loading" multiple-only
+            @previous="goToTasksPage" @next="goToTasksPage" />
         </div>
 
         <!-- Summary text -->
@@ -112,8 +116,10 @@ import StatusBadge from '../components/StatusBadge.vue'
 import BugRow from '../components/BugRow.vue'
 import MarkdownContent from '../components/MarkdownContent.vue'
 import WorkflowLoadingResults from '../components/WorkflowLoadingResults.vue'
+import WorkflowPagination from '../components/WorkflowPagination.vue'
 import { catalogFilters, catalogHref, catalogLink } from '../composables/useWorkflowCatalog'
 import { isVisibleFinding } from '../utils/product-bugs'
+import { useListPagination } from '../composables/useWorkflowPagination'
 import { useCostVisibility } from '../composables/useCostVisibility'
 import { recordedTestOutcome, useWorkflowValidation, formatUsd, formatDuration, formatDate, formatRatio } from '../composables/useWorkflowValidation'
 
@@ -123,7 +129,8 @@ const catalogReturn = computed(() => {
   if (!query) return ''
   const values = Object.fromEntries(new URLSearchParams(query))
   if (!values.workflowId) return ''
-  return catalogHref('catalog-detail', { ...catalogFilters(values), workflowId: values.workflowId, catalogTab })
+  return catalogHref('catalog-detail', { ...catalogFilters(values), workflowId: values.workflowId,
+    catalogTab, detailCursor: values.detailCursor })
 })
 const { getRun } = useWorkflowValidation()
 const costsVisible = useCostVisibility()
@@ -132,6 +139,9 @@ const run = ref(null)
 const bugs = ref([])
 const visibleBugs = computed(() => bugs.value.filter(isVisibleFinding))
 const tasks = ref([])
+const runKey = () => nav.params.value?.runKey
+const { rows: pagedBugs, page: bugsPage, goTo: goToBugsPage } = useListPagination(visibleBugs, [runKey])
+const { rows: pagedTasks, page: tasksPage, goTo: goToTasksPage } = useListPagination(tasks, [runKey])
 const loading = ref(false)
 const error = ref('')
 const hasPassedTestWithFailedTask = computed(() =>
@@ -142,7 +152,7 @@ const hasPassedTestWithFailedTask = computed(() =>
 
 function openTrend() { nav.navigateTo('workflow-history', { workflow: run.value.workflow }) }
 
-watch(() => nav.params.value?.runKey, async (runKey, _, onCleanup) => {
+watch(runKey, async (runKey, _, onCleanup) => {
   if (!runKey) {
     loading.value = false
     error.value = 'No test specified'

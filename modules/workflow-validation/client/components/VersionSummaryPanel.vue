@@ -74,46 +74,76 @@
         </div>
       </section>
 
-      <dl aria-label="Run and Jira totals" class="summary-context grid gap-2">
-        <div data-testid="summary-suiteRuns" class="min-w-0 rounded-lg px-2.5 py-2 text-center" :class="neutralCardClass">
+      <div class="summary-context grid gap-2">
+        <dl data-testid="summary-suiteRuns" class="grid min-w-0 content-center rounded-lg px-2.5 py-2 text-center" :class="neutralCardClass">
           <dt class="text-xs font-semibold">Runs</dt>
           <dd class="mt-0.5 text-lg font-bold leading-tight tabular-nums [overflow-wrap:anywhere]">{{ formatCount(summary.suiteRuns) }}</dd>
           <dd v-if="summary.suiteRuns == null" class="text-xs text-gray-600 dark:text-gray-300">Count unavailable</dd>
           <dd v-else-if="summary.workflowCoverage?.suiteRuns != null" class="text-xs text-gray-600 dark:text-gray-300">
             {{ formatCount(summary.workflowCoverage.suiteRuns) }} {{ summary.workflowCoverage.suiteRuns === 1 ? 'suite run' : 'suite runs' }}
           </dd>
-        </div>
-        <div data-testid="summary-bugs" class="min-w-0 rounded-lg px-2.5 py-2 text-center" :class="neutralCardClass">
-          <dt class="text-xs font-semibold">Total bugs</dt>
-          <dd class="mt-0.5 text-lg font-bold leading-tight tabular-nums [overflow-wrap:anywhere]"
-            :title="summary.bugsIncomplete ? 'Some Jira issue references could not be verified.' : undefined">
-            <a v-if="summary.bugs > 0 && bugUrl" :href="bugUrl" target="_blank" rel="noopener noreferrer"
-              :aria-label="summary.bugJql ? 'Open Jira advanced search (opens in a new tab)' : `Open ${formatCount(summary.bugs)} verified Jira issues (opens in a new tab)`"
-              class="text-primary-700 underline underline-offset-2 hover:decoration-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:text-primary-300">{{ formatCount(summary.bugs) }}</a>
-            <template v-else>{{ formatCount(summary.bugs) }}</template>
-          </dd>
-          <dd v-if="summary.bugs == null || !summary.bugsIncomplete" class="text-xs text-gray-600 dark:text-gray-300">{{ summary.bugs == null ? 'Count unavailable' : 'Unique Jira issues' }}</dd>
-        </div>
-      </dl>
+        </dl>
+        <section data-testid="summary-bugs" aria-labelledby="bug-occurrences-heading" class="min-w-0 rounded-lg px-3 py-2.5" :class="neutralCardClass">
+          <div class="relative flex flex-wrap items-center gap-x-1.5 gap-y-1" @keydown.esc.stop="showBugHelp = false">
+            <h4 id="bug-occurrences-heading" class="text-xs font-semibold">Bug occurrences</h4>
+            <button type="button" aria-label="How bug occurrences are counted" :aria-controls="bugHelpId" :aria-expanded="showBugHelp"
+              class="inline-flex size-6 items-center justify-center rounded-full text-gray-500 hover:bg-gray-200 hover:text-gray-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 dark:text-gray-300 dark:hover:bg-gray-700 dark:hover:text-white"
+              @click="showBugHelp = !showBugHelp">
+              <InfoIcon aria-hidden="true" :size="15" />
+            </button>
+            <div v-show="showBugHelp" :id="bugHelpId"
+              class="absolute inset-x-0 top-full z-20 mt-1 max-w-sm rounded-lg border border-gray-200 bg-white p-3 text-xs leading-relaxed text-gray-700 shadow-lg dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200">
+              <p>Each Jira issue counts once per matching run.</p>
+              <p class="mt-1.5">If one run opens an issue and a later run encounters it again, that counts as two occurrences and one unique Jira issue.</p>
+            </div>
+          </div>
+          <dl class="mt-1 grid gap-1">
+            <div class="flex flex-wrap items-baseline gap-x-1.5">
+              <dt class="order-last text-xs text-gray-600 dark:text-gray-300">
+                <span class="sr-only">Total bug occurrences</span>
+                <span v-if="summary.bugOccurrences && summary.bugsIncomplete">Partial total</span>
+                <span v-else-if="summary.bugOccurrences && summary.suiteRuns != null">
+                  across {{ formatCount(summary.suiteRuns) }} matching {{ summary.suiteRuns === 1 ? 'run' : 'runs' }}
+                </span>
+                <span v-else-if="!summary.bugOccurrences">Counts unavailable.</span>
+              </dt>
+              <dd class="text-xl font-bold leading-tight tabular-nums">
+                <RunBugCount :count="summary.bugOccurrences?.total" :available="showBugPreviews && Boolean(summary.bugPreviews?.total)"
+                  label="Preview total Jira issues" @open="$emit('preview', 'total', $event)" />
+              </dd>
+            </div>
+            <div class="flex flex-wrap gap-x-4 gap-y-1">
+              <div v-for="{ key, label } in bugMetrics" :key="key" class="flex items-baseline gap-x-1.5 text-xs">
+                <dt class="order-last text-gray-600 dark:text-gray-300">{{ label }}</dt>
+                <dd class="font-semibold tabular-nums">
+                  <RunBugCount :count="summary.bugOccurrences?.[key]" :available="showBugPreviews && Boolean(summary.bugPreviews?.[key])"
+                    :label="key === 'opened' ? 'Preview new Jira issues' : 'Preview existing Jira issues'"
+                    @open="$emit('preview', key, $event)" />
+                </dd>
+              </div>
+            </div>
+          </dl>
+        </section>
+      </div>
     </div>
-
-    <details v-if="bugUrl && summary.bugJql" class="px-4 pb-4 text-sm text-gray-700 dark:text-gray-300 sm:px-5">
-      <summary class="cursor-pointer font-medium">Show Jira query</summary>
-      <label class="mt-2 block">Copy this query into Jira’s advanced search.
-        <textarea readonly :value="summary.bugJql" rows="3" class="mt-1 block w-full rounded border border-gray-300 bg-transparent p-2 font-mono text-xs dark:border-gray-600" @focus="$event.target.select()" />
-      </label>
-    </details>
   </section>
 </template>
 
 <script setup>
 import '../styles/workflow-colors.css'
-import { computed } from 'vue'
+import { computed, ref, useId } from 'vue'
+import { Info as InfoIcon } from 'lucide-vue-next'
 import OutcomeDonut from './OutcomeDonut.vue'
-import { safeExternalUrl } from '../utils/external-url'
+import RunBugCount from './RunBugCount.vue'
 
-const props = defineProps({ summary: { type: Object, required: true }, showBugSearch: { type: Boolean, default: true } })
-const bugUrl = computed(() => props.showBugSearch ? safeExternalUrl(props.summary.bugUrl) : '')
+const props = defineProps({ summary: { type: Object, required: true }, showBugPreviews: { type: Boolean, default: true } })
+defineEmits(['preview'])
+const bugHelpId = useId()
+const showBugHelp = ref(false)
+const bugMetrics = computed(() => [
+  { key: 'opened', label: 'opened during a run' }, { key: 'existing', label: 'existing issues encountered' },
+  ...(props.summary.bugOccurrences?.unknown > 0 ? [{ key: 'unknown', label: 'Unknown outcome' }] : [])
+])
 
 const formatter = new Intl.NumberFormat('en-US')
 const formatCount = value => value == null ? '—' : formatter.format(value)
@@ -178,7 +208,12 @@ function formatPercent(count, total) {
   container-type: inline-size;
 }
 @container (min-width: 14rem) {
-  .summary-task-cards, .summary-context {
+  .summary-task-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (min-width: 24rem) {
+  .summary-context {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

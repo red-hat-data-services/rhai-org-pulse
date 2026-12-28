@@ -25,7 +25,7 @@
     </div>
 
     <ul v-if="issues.length" aria-label="Open high-priority Jira bugs" class="divide-y divide-gray-100 border-t border-gray-100 dark:divide-gray-700 dark:border-gray-700">
-      <li v-for="issue in issues" :key="issue.key" class="grid min-w-0 gap-x-4 gap-y-2 px-4 py-3 text-sm sm:px-5 lg:grid-cols-[10rem_minmax(0,1fr)_minmax(0,10rem)_7rem]">
+      <li v-for="issue in visibleIssues" :key="issue.key" class="grid min-w-0 gap-x-4 gap-y-2 px-4 py-3 text-sm sm:px-5 lg:grid-cols-[10rem_minmax(0,1fr)_minmax(0,10rem)_7rem]">
         <div class="flex flex-wrap items-baseline gap-x-2 gap-y-1 [overflow-wrap:anywhere]">
           <a v-if="issue.url" :href="issue.url" target="_blank" rel="noopener noreferrer"
             class="font-semibold text-primary-700 underline underline-offset-2 hover:text-primary-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-500 dark:text-primary-300">
@@ -33,10 +33,11 @@
           </a>
           <span v-else class="font-semibold text-gray-900 dark:text-gray-100">{{ issue.key }}</span>
           <span class="text-xs font-semibold" :class="issue.priority === 'Blocker' ? 'text-rose-800 dark:text-rose-300' : 'text-red-700 dark:text-red-300'">{{ issue.priority }}</span>
+          <span class="basis-full text-xs text-gray-600 dark:text-gray-300">Jira status: {{ issue.statusName || 'Unavailable' }}</span>
         </div>
         <dl class="grid min-w-0 grid-cols-2 gap-x-4 gap-y-2 lg:contents">
           <div class="col-span-full min-w-0 lg:col-span-1">
-            <dt class="text-xs text-gray-600 dark:text-gray-300">Affected workflows</dt>
+            <dt class="text-xs text-gray-600 dark:text-gray-300">{{ issue.workflows?.length ? 'Affected workflows' : 'Summary' }}</dt>
             <dd class="text-gray-900 [overflow-wrap:anywhere] dark:text-gray-100">{{ issue.workflowLabel }}</dd>
           </div>
           <div class="min-w-0">
@@ -53,12 +54,16 @@
         </dl>
       </li>
     </ul>
+    <WorkflowPagination label="High-priority Jira issue pages" items="issues" :page="page" :loading="loading" multiple-only
+      @previous="goToPage" @next="goToPage" />
   </section>
 </template>
 
 <script setup>
 import { computed } from 'vue'
 import JiraCountLink from './JiraCountLink.vue'
+import WorkflowPagination from './WorkflowPagination.vue'
+import { useListPagination } from '../composables/useWorkflowPagination'
 import { safeExternalUrl } from '../utils/external-url'
 
 const props = defineProps({ summary: { type: Object, default: null }, loading: { type: Boolean, default: false } })
@@ -70,9 +75,10 @@ const hasCount = computed(() => Number.isSafeInteger(props.summary?.total)
 const issues = computed(() => (props.summary?.issues ?? []).map(issue => ({
   ...issue,
   url: safeExternalUrl(issue.url),
-  workflowLabel: issue.workflows?.join(', ') || 'Unavailable',
+  workflowLabel: issue.workflows?.join(', ') || issue.summary || 'Unavailable',
   age: filedAge(issue.createdAt),
 })))
+const { rows: visibleIssues, page, goTo: goToPage } = useListPagination(issues, [() => props.summary])
 
 function filedAge(createdAt) {
   const elapsed = Date.now() - Date.parse(createdAt)

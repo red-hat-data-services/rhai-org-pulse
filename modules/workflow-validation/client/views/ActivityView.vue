@@ -3,14 +3,17 @@
     <div class="mb-3">
       <h2 class="text-xl font-bold text-gray-900 dark:text-gray-100">Jira</h2>
       <p class="text-sm text-gray-500 dark:text-gray-400 mt-0.5">
-        Jira issues opened or encountered during workflow validation.
+        The Jira summary follows the selected RHOAI version. Occurrences and the table come from run records.
       </p>
     </div>
 
     <JiraFilterBar :key="filterRevision" v-model:ready="filtersReady" v-model:loading="filtersLoading"
       v-model:filters="filters" @change="reload" />
-    <WorkflowLoadingResults label="Loading Jira issues…" :loading="loadingResults" :placeholder="!hasLoaded || !filtersReady">
-      <OpenPriorityBugsPanel v-if="filtersReady" :summary="openPriority" :loading="priorityLoading" @refresh="refreshJira" />
+    <WorkflowLoadingResults label="Loading Jira issues…" :loading="loadingResults" :placeholder="!hasLoaded && !unreachable">
+      <OpenPriorityBugsPanel :summary="summary?.priority" :loading="summaryLoading" @refresh="loadSummary(true)" />
+      <JiraIssueCounts :counts="kpis" :existing-count="existingCount" :breakdown="summary?.breakdown"
+        :occurrence-links="runLinks" :loading="loading || !hasLoaded || Boolean(unreachable)" :status-loading="summaryLoading" />
+      <JiraBreakdownCharts :breakdown="summary?.breakdown" />
 
       <div v-if="filtersReady && unreachable" class="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-xl p-10 text-center">
         <ServerCrashIcon :size="28" class="mx-auto mb-3 text-amber-500" />
@@ -19,19 +22,16 @@
       </div>
 
       <template v-else-if="filtersReady">
-        <JiraIssueCounts :counts="kpis" :existing-count="existingCount" :breakdown="breakdown"
-          :loading="loading" :status-loading="priorityLoading" />
-        <JiraBreakdownCharts :breakdown="breakdown" />
-
         <!-- Activity feed -->
         <div class="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-100 dark:border-gray-700/60 overflow-hidden">
           <div class="px-4 py-3 border-b border-gray-100 dark:border-gray-700/60 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">{{ distinct ? 'Jira Issues' : 'Jira Issue Occurrences' }}</h3>
               <span v-if="!loading" class="text-xs text-gray-500 dark:text-gray-400">
-                <JiraCountLink :value="total"
-                  :url="distinct ? breakdown?.ticketLinks?.total : breakdown?.occurrenceLinks?.total"
-                  label="issues in this activity view" :suffix="distinct ? 'issues' : 'occurrences'" />
+                <JiraCountLink :value="page.total"
+                  :url="distinct ? runLinks?.tickets : runLinks?.total"
+                  label="issues linked to runs" :suffix="distinct ? 'issues' : 'occurrences'" />
+                <span class="ml-2">Linked to runs</span>
               </span>
             </div>
             <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300 cursor-pointer">
@@ -39,40 +39,10 @@
               Show unique issues only
             </label>
           </div>
-          <table v-if="bugs.length" class="w-full table-fixed text-left">
-            <thead class="border-b border-gray-100 text-xs font-semibold text-gray-600 dark:border-gray-700/60 dark:text-gray-300">
-              <tr>
-                <th scope="col" class="px-4 py-2 sm:px-6">Issue details</th>
-                <th scope="col" aria-sort="descending" class="w-24 px-2 py-2 sm:w-32 sm:px-4">
-                  <span class="inline-flex items-center gap-1">Jira Created <ArrowDownIcon :size="12" aria-hidden="true" /></span>
-                </th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-gray-50 dark:divide-gray-700/40">
-              <tr v-for="b in bugs" :key="b.id">
-                <td class="align-top">
-                  <BugRow :bug="b" show-fbc class="max-sm:px-3" @open-test="openTest" />
-                </td>
-                <td class="px-2 py-4 align-top text-xs tabular-nums text-gray-600 dark:text-gray-300 sm:px-4 sm:text-sm">
-                  <time v-if="b.jiraCreatedAt" :datetime="b.jiraCreatedAt" :title="b.jiraCreatedAt">{{ jiraDate.format(new Date(b.jiraCreatedAt)) }}</time>
-                  <span v-else aria-label="Jira creation date unavailable">—</span>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-          <p v-else-if="!loading" class="px-6 py-10 text-center text-sm text-gray-400 dark:text-gray-500">No Jira issues match the current filters</p>
+          <JiraIssueTable :label="distinct ? 'Jira tickets' : 'Jira ticket occurrences'" :issues="bugs" :loading="loading" @open-test="openTest" />
 
-          <div class="flex items-center justify-between px-4 py-2 border-t border-gray-100 dark:border-gray-700/60 text-sm">
-            <span class="text-gray-500 dark:text-gray-400">
-              <template v-if="!loading">Showing {{ bugs.length }} of {{ total }}</template>
-            </span>
-            <div class="flex items-center gap-2">
-              <button class="px-3 py-1 rounded-lg border border-gray-200 dark:border-gray-600 text-gray-600 dark:text-gray-300 disabled:opacity-40 hover:bg-gray-50 dark:hover:bg-gray-700"
-                :disabled="!cursorHistory.length || loading" @click="previous">Prev</button>
-              <button class="px-3 py-1 rounded-lg border border-gray-200 dark:border-gray-600 text-gray-600 dark:text-gray-300 disabled:opacity-40 hover:bg-gray-50 dark:hover:bg-gray-700"
-                :disabled="!nextCursor || loading" @click="next">Next</button>
-            </div>
-          </div>
+          <WorkflowPagination label="Jira issue pages" :items="distinct ? 'issues' : 'occurrences'" :page="page"
+            :loading="loading" @previous="load(paging.previous())" @next="load(paging.next())" />
         </div>
       </template>
     </WorkflowLoadingResults>
@@ -81,36 +51,54 @@
 
 <script setup>
 import { computed, inject, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { ArrowDown as ArrowDownIcon, ServerCrash as ServerCrashIcon } from 'lucide-vue-next'
+import { ServerCrash as ServerCrashIcon } from 'lucide-vue-next'
+import { jiraDateFilter, singleFilterValue, useSharedWorkflowFilters } from '../composables/useSharedWorkflowFilters'
+import { releaseVersionFromParams } from '../composables/useReleaseDefault'
 import JiraFilterBar from '../components/JiraFilterBar.vue'
 import JiraIssueCounts from '../components/JiraIssueCounts.vue'
 import JiraCountLink from '../components/JiraCountLink.vue'
-import BugRow from '../components/BugRow.vue'
+import JiraIssueTable from '../components/JiraIssueTable.vue'
 import OpenPriorityBugsPanel from '../components/OpenPriorityBugsPanel.vue'
 import JiraBreakdownCharts from '../components/JiraBreakdownCharts.vue'
 import WorkflowLoadingResults from '../components/WorkflowLoadingResults.vue'
+import WorkflowPagination from '../components/WorkflowPagination.vue'
 import '../styles/mobile-menu.css'
-import { syncQueryParams, useWorkflowValidation } from '../composables/useWorkflowValidation'
+import { useCursorPagination } from '../composables/useWorkflowPagination'
+import { useWorkflowValidation } from '../composables/useWorkflowValidation'
 
-const { getBugs, getOpenPriorityBugs } = useWorkflowValidation()
-const jiraDate = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeZone: 'UTC' })
+const { getBugs, getJiraSummary } = useWorkflowValidation()
 const nav = inject('moduleNav')
 const initialParams = nav?.params?.value || {}
+const sharedFilters = useSharedWorkflowFilters(nav)
 function filtersFromParams(params) {
-  const hasDates = Boolean(params.dateFrom || params.dateTo)
+  const savedDates = jiraDateFilter(params)
+  const hasSavedScope = ['jiraScope', 'testSuite', 'invocationId', 'version', 'dateFrom', 'dateTo', 'datePreset']
+    .some(key => Object.hasOwn(params, key))
+  const dates = hasSavedScope ? savedDates : jiraDateFilter(sharedFilters.dates)
+  const testSuite = params.testSuite ?? (hasSavedScope ? '' : singleFilterValue(sharedFilters.suites) ?? '')
+  const selectedVersion = params.version ?? (hasSavedScope ? '' : singleFilterValue(sharedFilters.versions))
+  const datePreset = dates?.datePreset || '90'
+  const dateFrom = params.dateFrom ?? dates?.dateFrom ?? ''
+  const dateTo = params.dateTo ?? dates?.dateTo ?? ''
+  const hasDates = Boolean(dateFrom || dateTo || dates)
+  const version = releaseVersionFromParams({ version: selectedVersion })
+  let jiraScope = params.jiraScope
+  if (!jiraScope) {
+    if (testSuite) jiraScope = 'suite'
+    else if (version && (selectedVersion || !hasDates)) jiraScope = 'release'
+    else jiraScope = hasDates ? 'date' : 'all'
+  }
   return {
-    jiraScope: params.jiraScope || (params.testSuite ? 'suite' : params.version ? 'release' : hasDates ? 'date' : 'all'),
+    jiraScope,
     jiraSuiteMode: params.jiraSuiteMode || (hasDates && !params.invocationId ? 'date' : 'run'),
-    version: params.version || '',
-    testSuite: params.testSuite || '',
+    version: ['release', 'all'].includes(jiraScope) ? version : '',
+    testSuite,
     invocationId: params.invocationId || '',
-    workflow: params.workflow || '',
-    fbc: params.fbc || '',
     q: params.q || '',
     includeInternal: params.includeInternal === 'true',
-    datePreset: params.datePreset || '90',
-    dateFrom: params.dateFrom || '',
-    dateTo: params.dateTo || ''
+    datePreset,
+    dateFrom,
+    dateTo
   }
 }
 const filters = ref(filtersFromParams(initialParams))
@@ -119,36 +107,29 @@ let writingParams = false
 
 const bugs = ref([])
 const distinct = ref(initialParams.distinct !== 'false')
-const total = ref(0)
-const size = ref(50)
-const cursor = ref('')
-const nextCursor = ref(null)
-const cursorHistory = ref([])
+const paging = useCursorPagination()
+const { page } = paging
 const filtersReady = ref(false)
 const filtersLoading = ref(true)
 const loading = ref(false)
 const hasLoaded = ref(false)
 const unreachable = ref('')
-const kpis = reactive({ total: 0, opened: 0, existing: null, distinctJira: 0 })
+const kpis = reactive({ total: 0, opened: 0, existing: null })
 const byAction = ref([])
-const openPriority = ref(null)
-const breakdown = computed(() => openPriority.value?.breakdown)
-const priorityLoading = ref(false)
-const waitingForPriority = ref(false)
-const loadingResults = computed(() => filtersLoading.value || loading.value || waitingForPriority.value)
-let priorityRequest
+const runLinks = ref(null)
+const summary = ref(null)
+const summaryLoading = ref(false)
+const hasLoadedSummary = ref(false)
+const loadingResults = computed(() => filtersLoading.value || loading.value || (!hasLoadedSummary.value && summaryLoading.value))
+let summaryRequest
 let issueRequest
 
 const existingCount = computed(() => kpis.existing ?? byAction.value
   .filter((item) => ['EXISTING', 'MATCH'].includes(item.action))
   .reduce((total, item) => total + item.count, 0))
 
-function issueScope({ version, testSuite, invocationId, workflow, q, dateFrom, dateTo, fbc, includeInternal }) {
-  return { version, testSuite, invocationId, workflow, q, dateFrom, dateTo, fbc, includeInternal }
-}
-
-async function load() {
-  if (!filtersReady.value) return
+async function load(target = paging.current()) {
+  if (!target || !filtersReady.value) return
   issueRequest?.abort()
   const request = new AbortController()
   issueRequest = request
@@ -157,24 +138,28 @@ async function load() {
   loading.value = true
   unreachable.value = ''
   try {
+    const { version, testSuite, invocationId, q, dateFrom, dateTo, includeInternal } = applied
     const data = await getBugs({
-      ...issueScope(applied), cursor: cursor.value, size: size.value, distinct: useDistinct, includeFbc: true, sortBy: 'jiraCreated'
+      version, testSuite, invocationId, q, dateFrom, dateTo, includeInternal,
+      cursor: target.cursor, size: 50, distinct: useDistinct, includeFbc: true, includeLinks: true, sortBy: 'jiraCreated'
     }, { signal: request.signal })
     if (request.signal.aborted) return
     bugs.value = data.bugs
-    total.value = data.total
-    nextCursor.value = data.nextCursor
+    paging.accept(target, data.bugs.length, data.total, data.nextCursor)
+    runLinks.value = data.links ?? null
     Object.assign(kpis, { existing: null }, data.kpis)
     byAction.value = data.byAction || []
     hasLoaded.value = true
     writingParams = true
-    try { syncQueryParams(nav, { ...applied, includeInternal: applied.includeInternal ? 'true' : '', distinct: useDistinct ? '' : 'false' }) }
-    finally { writingParams = false }
+    try {
+      nav?.updateParams?.({
+        ...applied, workflow: null, fbc: null, includeInternal: includeInternal ? 'true' : '', distinct: useDistinct ? '' : 'false'
+      }, { push: false })
+    } finally { writingParams = false }
   } catch (err) {
     if (request.signal.aborted) return
-    if (cursor.value && err.data?.code === 'STALE_CURSOR') {
-      cursor.value = ''
-      cursorHistory.value = []
+    if (target.cursor && err.data?.code === 'STALE_CURSOR') {
+      paging.reset()
       return load()
     }
     if (err.status === 503 || err.data?.code === 'OS_UNREACHABLE') {
@@ -187,49 +172,34 @@ async function load() {
   }
 }
 
-async function loadPriority(refresh = false) {
-  if (!filtersReady.value) return
-  priorityRequest?.abort()
+async function loadSummary(refresh = false) {
+  summaryRequest?.abort()
   const request = new AbortController()
-  priorityRequest = request
-  priorityLoading.value = true
-  waitingForPriority.value = !refresh
-  openPriority.value = null
+  summaryRequest = request
+  summaryLoading.value = true
+  summary.value = null
   try {
-    const data = await getOpenPriorityBugs({
-      ...issueScope(filters.value), includeBreakdown: true, ...(refresh ? { refresh: true } : {})
+    const data = await getJiraSummary({
+      version: filters.value.version, includeInternal: filters.value.includeInternal, ...(refresh ? { refresh: true } : {})
     }, { signal: request.signal })
-    if (request.signal.aborted) return false
-    openPriority.value = data
-    return true
+    if (!request.signal.aborted) summary.value = data
   } catch {
-    // The panel reports an unavailable count while the activity feed stays visible.
+    // A Jira summary error does not hide the findings returned by OpenSearch.
   } finally {
     if (!request.signal.aborted) {
-      priorityLoading.value = false
-      waitingForPriority.value = false
+      summaryLoading.value = false
+      hasLoadedSummary.value = true
     }
   }
 }
 
-async function refreshJira() {
-  if (await loadPriority(true)) await load()
-}
-
-function reload() { cursor.value = ''; cursorHistory.value = []; load(); loadPriority() }
+function reload() { paging.reset(); load() }
 function openTest(executionId) { nav.navigateTo('run-detail', { runKey: executionId }) }
-function next() { cursorHistory.value.push(cursor.value); cursor.value = nextCursor.value; load() }
-function previous() { cursor.value = cursorHistory.value.pop() || ''; load() }
-function abortRequests() {
-  priorityRequest?.abort()
-  issueRequest?.abort()
-}
+watch([() => filters.value.version, () => filters.value.includeInternal], () => loadSummary(), { immediate: true })
 watch(filtersReady, ready => {
   if (ready) return
-  abortRequests()
+  issueRequest?.abort()
   loading.value = false
-  priorityLoading.value = false
-  waitingForPriority.value = false
 }, { flush: 'sync' })
 watch(() => nav?.params?.value, params => {
   if (writingParams) return
@@ -239,5 +209,8 @@ watch(() => nav?.params?.value, params => {
   distinct.value = params?.distinct !== 'false'
   filterRevision.value += 1
 }, { flush: 'sync' })
-onBeforeUnmount(abortRequests)
+onBeforeUnmount(() => {
+  issueRequest?.abort()
+  summaryRequest?.abort()
+})
 </script>

@@ -17,13 +17,32 @@ the module toggles their visibility for the lifetime of the loaded SPA. This is 
 preference, not an authorization boundary: cost fields remain present in the
 authenticated backend responses.
 
-Every user-selectable filter is mirrored in the current view's hash query
-string using Org Pulse module navigation. Views hydrate their filters before
-their first data request and replace the current history entry when filters
-change, so copied URLs reproduce the same scope without making browser Back
-step through each filter edit. Empty values are intentional: they preserve
-explicit choices such as “All versions” and “All time” instead of allowing
-future defaults to change a saved view.
+Views read saved filters from the URL before their first data request. They
+replace the current history entry when filters change. Explicit URL choices
+take priority over compatible filters from other Workflow Validation tabs in
+the same session. Empty values preserve choices such as **All versions** and
+**All time**.
+
+The default version follows the releases registry and includes all phases in
+the nearest upcoming RHOAI GA family. The family stays eligible through its
+GA date in UTC. A link that uses the default follows that schedule. An explicit
+version or a saved pagination cursor retains its release scope.
+
+## Pagination
+
+Workflow Validation lists use a shared pager with a row range and Previous and
+Next controls. Each list keeps its own page. Applying filters, search, or sorting
+starts that list at the first page. Lists that load all results display 20 rows
+per page. Runs, Jira, Test Results, and Catalog use the sizes supplied to their
+existing APIs. Runs and Catalog can restore pages from saved links. Totals and
+charts use the full filtered results.
+
+## Jira issue details
+
+Linked Jira tickets show the current workflow status and assignee from Jira.
+**Unassigned** means Jira confirmed the ticket has no assignee. **Unavailable**
+means the dashboard could not verify that field. Filing outcomes such as
+**New Jira issue opened** describe what the test run did.
 
 ## Version summary
 
@@ -46,23 +65,19 @@ run, the count is unavailable. The workflow outcome chart uses recorded executio
 Task counts come from execution counters. A missing counter makes that total
 unavailable. The task outcome chart requires complete task outcome counts.
 
-Bug totals count distinct linked Jira issues across the matching runs.
-Per-run counts deduplicate tickets within that run. Both use the Jira
-association rules and exclude issues labelled `rca-scope-internal`. The
-summary count and its Jira link also exclude tickets assigned to
-**AI Testing + Workflow Validation**. A bug seen in multiple runs counts once
-in the summary. The bug filter includes a run with any verified
-eligible issue, even when other keys in that run remain unresolved. Its exact
-count stays unavailable in that case. The filter runs before pagination and
-reports incomplete coverage.
+Bug occurrences count each linked Jira issue once per matching run. The
+summary and per-run counts exclude issues labelled `rca-scope-internal`. The
+summary also excludes issues in the **AI Testing + Workflow Validation**
+component. Select a total, new, or existing count to preview the unique Jira
+issues behind it and open the corresponding search in Jira. The bug filter
+includes runs with a verified eligible issue and runs before pagination.
+The summary marks partial totals when Jira cannot verify every issue.
 Verified labels from completed Jira batches or the cache remain available if a
 later batch fails or times out. Runs with unresolved keys keep unavailable exact
 counts, while a verified eligible issue still keeps the run in the bug filter.
 
-The table shows suite/run ID, version, FBC fragment, execution time, and Jira
-links. Workflow, task, passed, failed, skipped, and bug counts follow those
-columns. The suite column uses 20% of the table. Narrow screens can scroll the
-table.
+The table shows suite and run ID, version, FBC fragment, execution time, and
+workflow, task, and bug counts. Narrow screens can scroll the table.
 
 The client requests `includeSummary=true` on the existing paged `/test-suites`
 API. OpenSearch aggregates execution counts. Org Pulse caches run metadata for
@@ -242,19 +257,25 @@ Important rules:
   issue panels each appear when they have linked issues to show.
 - No-issue table cells show an em dash. Keyboard focus and hover explain that
   no Jira-linked issue was recorded.
-- Jira opens in All Issues with All versions selected. The RHOAI Version
-  options are sorted newest first. The filter matches versions on linked workflow executions for both the issue
-  list and the open priority bugs panel. View By also supports test suites,
-  individual runs, releases, and date ranges. The issue cards display the
-  linked execution version when available.
-- Jira charts count unique issues in the selected scope. Issues with more than
-  one Jira component count in each component. Each slice and legend link opens
-  its issue keys in Jira. Large groups show the full query to copy into Jira’s
-  advanced search. Unassigned bugs counts currently open bugs across all
-  priorities. Missing Jira metadata is reported separately.
-- The FBC fragment filter matches the full reference on linked runs. Rows display
-  the final six digest characters, **View tag**, or the recorded fallback.
-  Unique mode uses the latest occurrence that matches the selected fragment.
+- Jira uses the scheduled release family when the URL and shared filters
+  leave the scope open. It uses All versions when no upcoming family is
+  available. RHOAI version, suite, run, run date, and search filter the
+  OpenSearch issue list and occurrence counts. The version filter uses
+  linked executions.
+- **Unique Jira Issues**, the charts, and **Open Blocker and Critical bugs**
+  use the Workflow Validation reporter query in Jira. It excludes AIPCC and
+  defaults to excluding the configured Team and the AI Testing + Workflow
+  Validation component. **Display internal bugs** removes the Team and
+  component exclusions. The Jira totals can differ from the run results.
+- The RHOAI Version filter also scopes the Jira query by **Affects versions**.
+  For example, 3.6.0 matches Jira's 3.6 GA RHOAI release. Tickets without a
+  matching Jira affected version appear under **All versions**.
+- Each Jira count or chart slice opens its Jira query with the matching
+  status, assignment, priority, or component filter. Results sort by Jira
+  creation date, newest first. Issues with several components count in each
+  component. The assigned and unassigned counts cover open Jira bugs.
+- Linked run records can display their FBC fragment as the final six digest
+  characters, **View tag**, or the recorded fallback.
 - The Jira issue list shows one row per Jira key by default, using the latest
   matching occurrence as its representative and showing the number of matching
   occurrences. Renamed keys count under the current Jira ticket. The checkbox
@@ -266,14 +287,13 @@ Important rules:
   issues, and findings with no recorded outcome. **Unique Jira Issues** groups
   current Jira tickets by open, closed, Internal, and unknown status.
   The assignment split covers the open Jira bugs within those tickets.
-  Select a count to open its Jira query for the current dashboard filters.
-  Jira lists each matching ticket once, including searches from occurrence counts.
+  Occurrence and table count links list the distinct Jira keys found in the
+  filtered OpenSearch records. Each linked Jira ticket appears once.
 - Jira filings imported from Jira use `source: jira`. They contribute a filing
   occurrence and show **Run link unavailable** until their test execution is known.
-  The open priority bugs panel uses findings with run evidence.
-- Trends defaults to Release Gate when it is available and the URL does not
-  specify a suite. Otherwise it uses the most recently active test suite across
-  all RHOAI versions. It charts pass rate, test volume, newly opened Jira issues,
+- Trends uses the suite from the URL or the current session when available.
+  It falls back to Release Gate, then to the most recently active suite in the
+  selected version and date range. It charts pass rate, test volume, newly opened Jira issues,
   and existing issues per invocation, with version rollups and exact-run links
   back to the dashboard. Date and release filters remain shareable in the URL.
 - Compare requires a test-run group and two dated invocations. Each side is one

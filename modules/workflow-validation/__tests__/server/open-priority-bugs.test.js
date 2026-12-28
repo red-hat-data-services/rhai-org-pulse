@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-const { createBugTickets, isInternalJiraIssue } = require('../../server/bug-tickets')
+const { INTERNAL_TEAM_ID, createBugTickets, isInternalJiraIssue } = require('../../server/bug-tickets')
 const { readJiraIssueDecisions, readOpenPriorityBugs } = require('../../server/open-priority-bugs')
 const { readJiraIssueGroups } = require('../../server/jira-breakdown')
 const { BUGS_INDEX, RUNS_INDEX } = require('../../server/opensearch')
@@ -41,15 +41,16 @@ describe('Open Blocker and Critical bugs', () => {
       findings: [finding('RHOAIENG-100723', 'run-a', 'workflow-a'), finding('RHAI-10253', 'run-b', 'other', ['workflow-b']),
         finding('RHAI-2', 'run-b', 'workflow-a'), finding('RHAI-3', 'run-a', 'workflow-a'),
         finding('RHAI-4', 'run-b', 'workflow-b'), finding('RHAI-5', 'run-b', 'workflow-b')],
-      pages: [{ issues: [jiraIssue('RHAI-10253', { created: '2026-11-17T12:00:00.000+0000' })], nextPageToken: 'next' },
+      pages: [{ issues: [jiraIssue('RHAI-10253', { created: '2026-11-17T12:00:00.000+0000',
+        status: { name: 'Pending review', statusCategory: { key: 'new' } } })], nextPageToken: 'next' },
         { issues: [jiraIssue('RHAI-3', { priority: { name: 'Critical' }, assignee: null }),
           jiraIssue('RHAI-4', { status: { statusCategory: { key: 'done' } } }),
           jiraIssue('RHAI-5', { labels: ['rca-scope-internal'] })], isLast: true }]
     })
     expect(await get()).toEqual({ total: 2, blocker: 1, critical: 1, incomplete: false, issues: [
-      { key: 'RHAI-10253', priority: 'Blocker', workflows: ['Deploy a model', 'Upgrade a model'], assignee: 'Unavailable',
+      { key: 'RHAI-10253', priority: 'Blocker', workflows: ['Deploy a model', 'Upgrade a model'], assignee: 'Unavailable', statusName: 'Pending review',
         createdAt: '2026-11-17T12:00:00.000Z', url: `${jiraHost}/browse/RHAI-10253` },
-      { key: 'RHAI-3', priority: 'Critical', workflows: ['Deploy a model'], assignee: 'Unassigned',
+      { key: 'RHAI-3', priority: 'Critical', workflows: ['Deploy a model'], assignee: 'Unassigned', statusName: null,
         createdAt: null, url: `${jiraHost}/browse/RHAI-3` }
     ] })
     expect(jiraRequest.mock.calls[0][1].body.jql).toBe('key IN (RHAI-10253, RHAI-3, RHAI-4, RHAI-5)')
@@ -158,29 +159,31 @@ describe('Open Blocker and Critical bugs', () => {
   it('uses one Jira lookup and applies the internal scope to counts, priority bugs, and Jira searches', async () => {
     const component = 'AI Testing + Workflow Validation'
     const fields = { assignee: null, status: { name: 'Open', statusCategory: { key: 'new' } } }
-    const keys = ['RHOAIENG-100723', 'RHAI-2', 'RHAI-3']
+    const keys = ['RHOAIENG-100723', 'RHAI-2', 'RHAI-3', 'RHAI-4']
     const { get, jiraRequest, lookup } = setup({
       findings: keys.map(key => finding(key, 'run-a', 'workflow-a')),
       pages: [{ isLast: true, issues: [
         jiraIssue('RHAI-10253', { ...fields, components: [{ name: component }] }),
         jiraIssue('RHAI-2', { ...fields, labels: ['rca-scope-internal'], components: [] }),
-        jiraIssue('RHAI-3', { ...fields, components: [{ name: 'Storage' }] })
+        jiraIssue('RHAI-3', { ...fields, components: [{ name: 'Storage' }], customfield_10001: { id: 'another-team' } }),
+        jiraIssue('RHAI-4', { ...fields, components: [], customfield_10001: { id: INTERNAL_TEAM_ID } })
       ] }]
     })
     const occurrences = { total: keys }
     const [decisions, visible] = await Promise.all([readJiraIssueDecisions(keys, lookup), get(keys, occurrences, false)])
     const hidden = keys.filter(key => isInternalJiraIssue(decisions.get(key)))
-    expect(hidden).toEqual(['RHOAIENG-100723', 'RHAI-2'])
+    expect(hidden).toEqual(['RHOAIENG-100723', 'RHAI-2', 'RHAI-4'])
+    expect(jiraRequest.mock.calls[0][1].body.fields).toContain('customfield_10001')
     expect(visible).toMatchObject({ total: 1, issues: [{ key: 'RHAI-3' }], breakdown: {
       tickets: { total: 1, open: 1, internal: 0 }, components: [{ label: 'Storage', count: 1 }]
     } })
     expect(issueSearchFilter(visible.breakdown.occurrenceLinks.total)).toBe('key IN (RHAI-3)')
 
     const expanded = await get(keys, occurrences, true)
-    expect(expanded).toMatchObject({ total: 3, breakdown: { tickets: { total: 3, open: 3, internal: 2, openBugs: { unassigned: 3 } } } })
-    expect(issueSearchFilter(expanded.breakdown.occurrenceLinks.total)).toBe('key IN (RHAI-10253, RHAI-2, RHAI-3)')
+    expect(expanded).toMatchObject({ total: 4, breakdown: { tickets: { total: 4, open: 4, internal: 3, openBugs: { unassigned: 4 } } } })
+    expect(issueSearchFilter(expanded.breakdown.occurrenceLinks.total)).toBe('key IN (RHAI-10253, RHAI-2, RHAI-3, RHAI-4)')
     expect(issueSearchFilter(expanded.breakdown.components.find(slice => slice.label === component).url)).toBe('key IN (RHAI-10253)')
-    expect(issueSearchFilter(expanded.breakdown.components.find(slice => slice.label === 'No component').url)).toBe('key IN (RHAI-2)')
+    expect(issueSearchFilter(expanded.breakdown.components.find(slice => slice.label === 'No component').url)).toBe('key IN (RHAI-2, RHAI-4)')
     expect(jiraRequest).toHaveBeenCalledTimes(1)
   })
 

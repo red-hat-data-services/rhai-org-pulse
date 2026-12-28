@@ -96,12 +96,14 @@
                 <dd class="font-semibold tabular-nums">{{ missingWorkflowCount }}</dd>
               </dl>
               <ul v-if="workflowsWithoutResult.length" aria-label="Workflows with no result recorded" class="mt-3 grid gap-x-8 lg:grid-cols-2">
-                <li v-for="{ workflowId, title } in workflowsWithoutResult" :key="workflowId"
+                <li v-for="{ workflowId, title } in pagedMissingWorkflows" :key="workflowId"
                   class="min-w-0 border-t border-gray-100 py-2.5 [overflow-wrap:anywhere] dark:border-gray-700/60">
                   <p v-if="title" class="font-medium text-gray-900 dark:text-gray-100">{{ title }}</p>
                   <p class="font-mono" :class="title ? 'mt-1 text-xs text-gray-500 dark:text-gray-400' : 'text-gray-700 dark:text-gray-200'">{{ workflowId }}</p>
                 </li>
               </ul>
+              <WorkflowPagination label="Unrecorded workflow pages" items="workflows" :page="missingPage" :loading="loading"
+                multiple-only @previous="goToMissingPage" @next="goToMissingPage" />
             </template>
           </template>
           <h3 v-else-if="selectedSuiteExecution?.suiteRun === false" class="text-base font-semibold text-gray-900 dark:text-gray-100">Ad hoc run</h3>
@@ -116,8 +118,10 @@
               <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">Jira issues first opened during this test run.</p>
             </div>
             <div class="divide-y divide-gray-100 dark:divide-gray-700/60">
-              <BugRow v-for="bug in visibleNewIssues" :key="bug.id" :bug="bug" />
+              <BugRow v-for="bug in pagedNewIssues" :key="bug.id" :bug="bug" />
             </div>
+            <WorkflowPagination label="New Jira issue pages" items="issues" :page="newIssuePage" :loading="loading"
+              multiple-only @previous="goToNewIssuePage" @next="goToNewIssuePage" />
           </div>
           <div v-if="visibleKnownIssues.length" class="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-100 dark:border-gray-700/60 overflow-hidden">
             <div class="px-6 py-4 border-b border-gray-100 dark:border-gray-700/60">
@@ -125,8 +129,10 @@
               <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">Previously reported Jira issues encountered again during this test run; no new issue was opened.</p>
             </div>
             <div class="divide-y divide-gray-100 dark:divide-gray-700/60">
-              <BugRow v-for="bug in visibleKnownIssues" :key="bug.id" :bug="bug" />
+              <BugRow v-for="bug in pagedKnownIssues" :key="bug.id" :bug="bug" />
             </div>
+            <WorkflowPagination label="Existing Jira issue pages" items="issues" :page="knownIssuePage" :loading="loading"
+              multiple-only @previous="goToKnownIssuePage" @next="goToKnownIssuePage" />
           </div>
         </div>
 
@@ -154,15 +160,18 @@
 import '../styles/workflow-colors.css'
 import { computed, inject, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ServerCrash as ServerCrashIcon } from 'lucide-vue-next'
+import { releaseVersionLabel } from '../composables/useReleaseDefault'
 import FilterBar from '../components/FilterBar.vue'
 import CiStatusBadge from '../components/CiStatusBadge.vue'
 import OutcomeDonut from '../components/OutcomeDonut.vue'
 import DashboardTestTable from '../components/DashboardTestTable.vue'
 import BugRow from '../components/BugRow.vue'
 import WorkflowLoadingResults from '../components/WorkflowLoadingResults.vue'
+import WorkflowPagination from '../components/WorkflowPagination.vue'
 import { isVisibleJiraIssue } from '../utils/product-bugs'
 import { useCostVisibility } from '../composables/useCostVisibility'
 import { useCiStatuses } from '../composables/useCiStatuses'
+import { useListPagination } from '../composables/useWorkflowPagination'
 import {
   displayedOutcomeCounts, filterQueryValues, filters, hydrateFilters, recordedTestOutcome, syncQueryParams, useWorkflowValidation,
   formatBuildId, formatSuiteName, formatUsd, formatPercent
@@ -212,6 +221,10 @@ const overview = reactive({
 const charts = reactive({ tests: null, newProductBugs: [], knownProductBugs: [] })
 const visibleNewIssues = computed(() => charts.newProductBugs.filter(isVisibleJiraIssue))
 const visibleKnownIssues = computed(() => charts.knownProductBugs.filter(isVisibleJiraIssue))
+const scope = FILTER_KEYS.map(key => () => nav?.params?.value?.[key])
+const { rows: pagedMissingWorkflows, page: missingPage, goTo: goToMissingPage } = useListPagination(workflowsWithoutResult, scope)
+const { rows: pagedNewIssues, page: newIssuePage, goTo: goToNewIssuePage } = useListPagination(visibleNewIssues, scope)
+const { rows: pagedKnownIssues, page: knownIssuePage, goTo: goToKnownIssuePage } = useListPagination(visibleKnownIssues, scope)
 const recordedResultCount = computed(() => charts.tests?.length ?? null)
 const outcomeCounts = computed(() => displayedOutcomeCounts(charts.tests || [], recordedTestOutcome))
 const recordedOutcomes = computed(() => {
@@ -244,7 +257,7 @@ const buildDigest = computed(() => {
 const runDetails = computed(() => {
   const version = selectedSuiteExecution.value?.rhoaiVersion
     || overview.runs.version
-    || (exactRun.value ? nav.params.value.version : filters.version)
+    || (exactRun.value ? nav.params.value.version : releaseVersionLabel(filters.version))
   const details = [{ label: 'Version', value: version || 'Unknown' }]
   if (buildDigest.value) details.push({ label: 'RHODS Image build ID', value: formatBuildId(buildDigest.value), title: buildDigest.value })
   details.push(

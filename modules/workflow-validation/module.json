@@ -5,7 +5,7 @@
   "icon": "Database",
   "order": 40,
   "defaultEnabled": false,
-  "requires": [],
+  "requires": ["releases"],
   "client": {
     "entry": "./client/index.js",
     "navItems": [

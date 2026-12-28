@@ -32,6 +32,12 @@ function matchingJiraAliases(query) {
     previous.includes(search) || current.includes(search) ? [previous, current] : []) : [];
 }
 
+function jiraIssueMetadata(decision) {
+  const details = decision?.details;
+  const assignee = details?.assignee === null ? null : text(details?.assignee) || undefined;
+  return { status: text(details?.statusName) || null, assignee };
+}
+
 function issueUrl(host, key) {
   try {
     const url = new URL(`/browse/${encodeURIComponent(key)}`, host);
@@ -113,6 +119,7 @@ async function readOpenPriorityBugs(search, {
     }
     const created = Date.parse(text(issue.created));
     issuesByKey.set(key, { key, priority, workflows: [...workflows].sort((a, b) => a.localeCompare(b, 'en')),
+      statusName: text(issue.statusName) || null,
       assignee: issue.assignee === null ? 'Unassigned' : text(issue.assignee) || 'Unavailable',
       createdAt: Number.isFinite(created) ? new Date(created).toISOString() : null, url: issueUrl(linkHost, key) });
   }
@@ -140,4 +147,4 @@ async function readOpenPriorityBugs(search, {
   }) };
 }
 
-module.exports = { readOpenPriorityBugs, readJiraIssueDecisions, jiraKey, matchingJiraAliases, issueUrl };
+module.exports = { readOpenPriorityBugs, readJiraIssueDecisions, jiraIssueMetadata, jiraKey, matchingJiraAliases, issueUrl };

@@ -5,6 +5,7 @@
         <label v-if="showLabels || suiteExecutionOnly" class="text-xs font-semibold text-gray-500 dark:text-gray-400">RHOAI Version</label>
         <select v-model="filters.version" aria-label="RHOAI Version" :class="inputClass" @change="changeVersion">
           <option value="">All versions</option>
+          <option v-for="version in releaseVersionChoices([filters.version])" :key="version" :value="version">{{ releaseVersionLabel(version) }}</option>
           <option v-for="v in options.versions" :key="v.value" :value="v.value">
             {{ v.value }}<template v-if="!suiteExecutionOnly"> ({{ v.count }})</template>
           </option>
@@ -140,6 +141,8 @@
 import { computed, inject, onMounted, ref, watch } from 'vue'
 import { Search as SearchIcon } from 'lucide-vue-next'
 import { defaultDateRange, filters, formatDate, formatSuiteName, highestNumberedVersion, resetFilters, useWorkflowValidation } from '../composables/useWorkflowValidation'
+
+import { initialReleaseVersion, releaseVersionChoices, releaseVersionLabel } from '../composables/useReleaseDefault'
 
 const emit = defineEmits(['change', 'ready', 'suite-execution'])
 const nav = inject('moduleNav', null)
@@ -284,7 +287,7 @@ async function selectLatestSuiteExecution(rows) {
 }
 
 async function showLatest() {
-  filters.version = highestNumberedVersion(options.value.versions) || ''
+  filters.version = initialReleaseVersion() || highestNumberedVersion(options.value.versions) || ''
   filters.testSuite = ''
   filters.invocationId = ''
   loadingSuiteExecutions.value = true
@@ -331,7 +334,6 @@ onMounted(async () => {
   try {
     options.value = await getFilters()
     generalWorkflows.value = options.value.workflows || []
-    if (suiteExecutionOnly && !filters.version) filters.version = highestNumberedVersion(options.value.versions) || ''
     if (!Object.prototype.hasOwnProperty.call(nav?.params?.value || {}, 'datePreset')) filters.datePreset = detectDatePreset()
     if (suiteExecutionOnly) {
       const rows = await loadVersionSuites()

@@ -44,6 +44,14 @@ describe('Recent run pagination', () => {
     expect(result.options.versions).toEqual(first.options.versions)
   })
 
+  it('filters all phases of one release family without matching a neighboring family', () => {
+    const versions = ['3.7', '3.7.0', '3.7.0-ea.1', 'v3.7.0 EA2', '3.7.0-GA', '3.7.1', '3.70.0', '3.6.0']
+    const source = versions.map((rhoaiVersion, index) => ({ ...rows[index], rhoaiVersion }))
+    const result = pageRecentRuns(source, request({ versions: 'family:3.7' }))
+    expect(result.rows.map(row => row.rhoaiVersion)).toEqual(versions.slice(0, 6).reverse())
+    expect(pageRecentRuns(source, request({ version: '3.7.0' })).rows.map(row => row.rhoaiVersion)).toEqual(['3.7.0'])
+  })
+
   it('ignores malformed run identities before looking up filtered run counts', () => {
     const valid = rows[0]
     const source = [valid, { ...valid, invocationId: 123 }, { ...valid, suite: '' }, null]
