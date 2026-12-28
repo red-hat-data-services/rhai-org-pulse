@@ -732,6 +732,18 @@ describe('workflow-validation live schema routes', () => {
     await routes['/bugs'].at(-1)({ query: { verdict: 'FAIL' } }, makeResponse())
   })
 
+  it('logs the Jira summary error class and sends a generic 502 response', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const routes = register()
+    const response = makeResponse()
+
+    await routes['/bugs/jira-summary'].at(-1)({ query: {} }, response)
+
+    expect(response.statusCode).toBe(502)
+    expect(response.body).toEqual({ error: 'Jira summary unavailable' })
+    expect(warn).toHaveBeenCalledWith('[workflow-validation] Jira summary unavailable', 'Error')
+  })
+
   it.each([
     ['3.7.0-ea.1', '3.7.0-ea.1', { term: { rhoai_version: '3.7.0-ea.1' } }],
     ['3.6.0', '3.6', { terms: { rhoai_version: ['3.6', '3.6.0'] } }],

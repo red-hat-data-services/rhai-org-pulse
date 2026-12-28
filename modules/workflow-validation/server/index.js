@@ -1501,8 +1501,10 @@ module.exports = function registerRoutes(router, context) {
       }
       const summary = await readJiraSummary(q.includeInternal === 'true', q.refresh === 'true', version, testKeys);
       if (!res.destroyed) res.json(summary);
-    } catch {
-      if (!res.destroyed) res.status(502).json({ error: 'Jira summary unavailable' });
+    } catch (error) {
+      if (res.destroyed) return;
+      console.warn('[workflow-validation] Jira summary unavailable', error instanceof Error ? error.name : 'UnknownError');
+      res.status(502).json({ error: 'Jira summary unavailable' });
     }
   });
 

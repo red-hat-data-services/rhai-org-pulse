@@ -30,14 +30,26 @@
           <table class="w-full text-sm">
             <thead>
               <tr class="text-left text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400 border-b border-gray-100 dark:border-gray-700/60">
-                <th class="px-5 py-3 font-semibold"><button @click="setSort('verdict')">Verdict {{ sortMark('verdict') }}</button></th>
-                <th class="px-4 py-3 font-semibold"><button @click="setSort('workflow')">Test {{ sortMark('workflow') }}</button></th>
-                <th class="px-4 py-3 font-semibold"><button @click="setSort('version')">Version {{ sortMark('version') }}</button></th>
-                <th class="px-4 py-3 font-semibold text-right"><button @click="setSort('tasks')">Tasks {{ sortMark('tasks') }}</button></th>
+                <th scope="col" :aria-sort="ariaSort('verdict')" class="px-5 py-3 font-semibold">
+                  <button @click="setSort('verdict')">Verdict <span aria-hidden="true">{{ sortMark('verdict') }}</span></button>
+                </th>
+                <th scope="col" :aria-sort="ariaSort('workflow')" class="px-4 py-3 font-semibold">
+                  <button @click="setSort('workflow')">Test <span aria-hidden="true">{{ sortMark('workflow') }}</span></button>
+                </th>
+                <th scope="col" :aria-sort="ariaSort('version')" class="px-4 py-3 font-semibold">
+                  <button @click="setSort('version')">Version <span aria-hidden="true">{{ sortMark('version') }}</span></button>
+                </th>
+                <th scope="col" :aria-sort="ariaSort('tasks')" class="px-4 py-3 font-semibold text-right">
+                  <button @click="setSort('tasks')">Tasks <span aria-hidden="true">{{ sortMark('tasks') }}</span></button>
+                </th>
                 <th v-if="costsVisible" class="px-4 py-3 font-semibold text-right">AI Cost</th>
-                <th class="px-4 py-3 font-semibold text-right"><button @click="setSort('duration')">Duration {{ sortMark('duration') }}</button></th>
+                <th scope="col" :aria-sort="ariaSort('duration')" class="px-4 py-3 font-semibold text-right">
+                  <button @click="setSort('duration')">Duration <span aria-hidden="true">{{ sortMark('duration') }}</span></button>
+                </th>
                 <th class="px-4 py-3 font-semibold min-w-72">Jira issue</th>
-                <th class="px-4 py-3 font-semibold"><button @click="setSort('timestamp')">When {{ sortMark('timestamp') }}</button></th>
+                <th scope="col" :aria-sort="ariaSort('timestamp')" class="px-4 py-3 font-semibold">
+                  <button @click="setSort('timestamp')">When <span aria-hidden="true">{{ sortMark('timestamp') }}</span></button>
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -145,6 +157,9 @@ function setSort(column) {
   reload()
 }
 function sortMark(column) { return sortBy.value === column ? (sortDir.value === 'desc' ? '↓' : '↑') : '' }
+function ariaSort(column) {
+  if (sortBy.value === column) return sortDir.value === 'desc' ? 'descending' : 'ascending'
+}
 
 onMounted(() => {
   load()

@@ -92,7 +92,7 @@ function jiraIssueFields(fields, components = Array.isArray(fields.components) ?
     priority: fields.priority === null ? null : fields.priority?.name,
     assignee: fields.assignee === null ? null : fields.assignee?.displayName,
     created: fields.created,
-    summary: fields.summary
+    summary: typeof fields.summary === 'string' ? fields.summary : undefined
   };
 }
 

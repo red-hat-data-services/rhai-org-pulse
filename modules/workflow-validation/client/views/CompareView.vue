@@ -66,10 +66,18 @@
             <table class="w-full text-sm">
               <thead>
                 <tr class="text-left text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400 border-b border-gray-100 dark:border-gray-700/60">
-                  <th class="px-5 py-3 font-semibold"><button @click="setSort('workflowLabel')">Test {{ sortMark('workflowLabel') }}</button></th>
-                  <th class="px-4 py-3 font-semibold"><button @click="setSort('baselineVerdict')">{{ shortRunLabel(baseline) }} {{ sortMark('baselineVerdict') }}</button></th>
-                  <th class="px-4 py-3 font-semibold"><button @click="setSort('targetVerdict')">{{ shortRunLabel(target) }} {{ sortMark('targetVerdict') }}</button></th>
-                  <th class="px-4 py-3 font-semibold"><button @click="setSort('targetTimestamp')">Last observed {{ sortMark('targetTimestamp') }}</button></th>
+                  <th scope="col" :aria-sort="ariaSort('workflowLabel')" class="px-5 py-3 font-semibold">
+                    <button @click="setSort('workflowLabel')">Test <span aria-hidden="true">{{ sortMark('workflowLabel') }}</span></button>
+                  </th>
+                  <th scope="col" :aria-sort="ariaSort('baselineVerdict')" class="px-4 py-3 font-semibold">
+                    <button @click="setSort('baselineVerdict')">{{ shortRunLabel(baseline) }} <span aria-hidden="true">{{ sortMark('baselineVerdict') }}</span></button>
+                  </th>
+                  <th scope="col" :aria-sort="ariaSort('targetVerdict')" class="px-4 py-3 font-semibold">
+                    <button @click="setSort('targetVerdict')">{{ shortRunLabel(target) }} <span aria-hidden="true">{{ sortMark('targetVerdict') }}</span></button>
+                  </th>
+                  <th scope="col" :aria-sort="ariaSort('targetTimestamp')" class="px-4 py-3 font-semibold">
+                    <button @click="setSort('targetTimestamp')">Last observed <span aria-hidden="true">{{ sortMark('targetTimestamp') }}</span></button>
+                  </th>
                   <th class="px-4 py-3 font-semibold min-w-72">Target Jira issue</th>
                 </tr>
               </thead>
@@ -192,6 +200,9 @@ function setSort(column) {
   sortBy.value = column
 }
 function sortMark(column) { return sortBy.value === column ? (sortDir.value === 'desc' ? '↓' : '↑') : '' }
+function ariaSort(column) {
+  if (sortBy.value === column) return sortDir.value === 'desc' ? 'descending' : 'ascending'
+}
 
 function changeSuite() {
   sharedFilters.suites = selectedRun.value ? [selectedRun.value] : []

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-const { createBugTickets, jiraGroupLinks } = require('../../server/bug-tickets')
+const { createBugTickets, jiraGroupLinks, jiraIssueFields } = require('../../server/bug-tickets')
 const row = { suite: 'release_gate', invocationId: 'run-1', rhoaiVersion: '3.6', timestamp: '2026-11-01T00:00:00Z' }
 const execution = { telemetry_suite: row.suite, invocation_id: row.invocationId, workflow: 'workflow-a' }
 const finding = { run_id: row.invocationId, workflow: 'workflow-a', bug_key: 'RHOAIENG-1' }
@@ -47,6 +47,11 @@ function expectPartialCounts(results) {
 afterEach(() => vi.useRealTimers())
 
 describe('recent-run bug ticket links', () => {
+  it('uses Jira summaries only when Jira returns text', () => {
+    expect(jiraIssueFields({ summary: 'Model serving failure' }).summary).toBe('Model serving failure')
+    expect(jiraIssueFields({ summary: { content: [] } }).summary).toBeUndefined()
+  })
+
   it('keeps the full JQL when a dashboard group exceeds the Jira URL limit', () => {
     const keys = Array.from({ length: 550 }, (_, index) => `RHOAIENG-${1000000 + index}`)
     const host = 'https://jira.example.test'
