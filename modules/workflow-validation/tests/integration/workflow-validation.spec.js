@@ -255,6 +255,32 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(page.getByLabel('RHOAI Version')).toHaveValue('')
   })
 
+  test('retries Compare with the current suite after inheriting a suite from Runs', async ({ page }) => {
+    const requests = []
+    await mockRecentData(page, [])
+    await page.route('**/api/modules/workflow-validation/filters', route => route.fulfill({
+      json: { versions: [], testSuites: [{ value: 'release_gate', count: 2 }, { value: 'aramco', count: 1 }] }
+    }))
+    await page.route(url => url.pathname.endsWith('/workflow-validation/compare-runs'), route => {
+      requests.push(new URL(route.request().url()).searchParams.get('testSuite'))
+      return requests.length === 2
+        ? route.fulfill({ status: 502, json: { error: 'Compare runs unavailable' } })
+        : route.fulfill({ json: { runs: [] } })
+    })
+
+    await page.goto('/#/workflow-validation/recent-runs')
+    await selectRecentSuites(page, ['Aramco'])
+    await page.locator('aside nav').getByRole('button', { name: 'Compare', exact: true }).click()
+    const suite = page.getByRole('combobox', { name: 'Test Suite', exact: true })
+    await expect(suite).toHaveValue('aramco')
+    await expect.poll(() => requests).toEqual(['aramco'])
+    await suite.selectOption('release_gate')
+    await expect(page.getByRole('heading', { name: 'Unable to load comparison' })).toBeVisible()
+    await page.getByRole('button', { name: 'Retry', exact: true }).click()
+    await expect.poll(() => requests).toEqual(['aramco', 'release_gate', 'release_gate'])
+    await expect(suite).toHaveValue('release_gate')
+  })
+
   test('preserves saved Runs suite selections when the session shows external suites only', async ({ page }) => {
     const timestamp = '2026-12-03T10:00:00Z'
     await mockRecentData(page, [

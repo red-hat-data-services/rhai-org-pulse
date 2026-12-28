@@ -227,7 +227,7 @@ async function loadComparison({ refreshFilters = false, refreshRuns = false } = 
       if (signal.aborted) return
       versionOptions.value = options.versions || []
       testRuns.value = [...(options.testSuites || [])].sort((a, b) => (b.count || 0) - (a.count || 0))
-      if (sharedSuite) selectedRun.value = suiteOption(sharedSuite, testRuns.value)
+      if (sharedSuite) selectedRun.value = suiteOption(selectedRun.value, testRuns.value)
       if (!savedPair) version.value = versionOption(version.value, versionOptions.value)
       selectedRun.value = selectedRun.value || testRuns.value[0]?.value || ''
     }
