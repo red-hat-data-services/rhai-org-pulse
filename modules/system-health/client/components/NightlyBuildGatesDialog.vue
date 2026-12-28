@@ -8,15 +8,14 @@
         aria-modal="true"
         :aria-labelledby="titleId"
         tabindex="-1"
+        @keydown.tab="keepFocusInside"
       >
         <header class="gmt-header">
           <div>
             <h3 :id="titleId" class="gmt-title">{{ componentLabel }} · BVT {{ runLabel(run) }}</h3>
             <p class="gmt-subtitle">
               {{ runStarted(run) }}{{ versionLabel ? ` · RHOAI ${versionLabel}` : '' }}
-              <span class="gmt-bvt" :class="bvtFailed ? 'gmt-bvt--failed' : 'gmt-bvt--passed'">
-                {{ bvtFailed ? 'BVT failed' : 'BVT passed' }}
-              </span>
+              <span class="gmt-bvt" :class="cellClass(bvtCell)">BVT: {{ gateCellHeadline(bvtCell) }}</span>
             </p>
             <p v-if="image" class="gmt-subtitle gmt-image-line">
               FBC image <code class="gmt-image">{{ image.image }}</code><template v-if="image.rerunOf"> · rerun of BVT {{ runLabel(image.rerunOf) }}</template>
@@ -34,6 +33,7 @@
                   <th scope="col" class="gmt-left">Quality gate</th>
                   <th scope="col">Result</th>
                   <th scope="col">Passed · Failed · Skipped</th>
+                  <th scope="col">Jenkins build</th>
                 </tr>
               </thead>
               <tbody>
@@ -67,6 +67,17 @@
                     </template>
                     <template v-else>—</template>
                   </td>
+                  <td class="gmt-build">
+                    <a
+                      v-if="safeHttpUrl(row.cell.buildUrl)"
+                      :href="safeHttpUrl(row.cell.buildUrl)"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="run-inline-link"
+                      :aria-label="`${row.gate.label} build ${buildLabel(row.cell)} in Jenkins`"
+                    >{{ buildLabel(row.cell) }}</a>
+                    <template v-else>—</template>
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -94,10 +105,9 @@ import {
   gateCellTone,
   hasTestCounts,
   knownIssuesShown,
-  qualityGatesForRun,
-  runBvtFailed
+  qualityGatesForRun
 } from '../composables/nightlyQualityGates'
-import { nightlyRunVersionRelease, runJenkinsBuildNumberDisplay } from '../composables/useNightlyHealthMatrix'
+import { nightlyRunVersionRelease, runJenkinsBuildNumberDisplay, safeHttpUrl } from '../composables/useNightlyHealthMatrix'
 
 const JIRA_BROWSE_URL = 'https://redhat.atlassian.net/browse/'
 
@@ -109,7 +119,9 @@ const props = defineProps({
   /** The nightly build (nightly_health run) of the clicked column. */
   run: { type: Object, default: null },
   /** FBC image of the build: { image, short, attempt, rerunOf } (see fbcImagesForRuns). */
-  image: { type: Object, default: null }
+  image: { type: Object, default: null },
+  /** The matrix days, so the dialog matches a renamed component like the clicked cell does. */
+  days: { type: Array, default: null }
 })
 
 const emit = defineEmits(['close'])
@@ -117,13 +129,14 @@ const emit = defineEmits(['close'])
 const titleId = useId()
 const dialogRef = ref(null)
 
-const bvtFailed = computed(() => runBvtFailed(props.run))
-
 const rows = computed(() => {
   if (!props.run) return []
-  const cells = qualityGatesForRun(props.run, { id: props.componentId, label: props.componentLabel })
+  const cells = qualityGatesForRun(props.run, { id: props.componentId, label: props.componentLabel }, props.days)
   return RUN_GATES.map((gate, index) => ({ gate, cell: cells[index] }))
 })
+
+/** The header repeats the BVT row of this component, so the two can't disagree. */
+const bvtCell = computed(() => rows.value.find((row) => row.gate.id === 'bvt').cell)
 
 const versionLabel = computed(() => {
   const vr = nightlyRunVersionRelease(props.run)
@@ -131,12 +144,36 @@ const versionLabel = computed(() => {
   return vr.release && vr.release !== 'GA' ? `${vr.version} ${vr.release}` : vr.version
 })
 
+let restoreFocusTo = null
+
 watch(
   () => [props.open, props.componentId, props.run?.run_id],
-  ([open]) => {
-    if (open) nextTick(() => dialogRef.value?.focus?.())
+  ([open], [wasOpen]) => {
+    if (open) {
+      if (!wasOpen) restoreFocusTo = document.activeElement
+      nextTick(() => dialogRef.value?.focus?.())
+    } else if (wasOpen) {
+      const target = restoreFocusTo
+      restoreFocusTo = null
+      nextTick(() => target?.focus?.())
+    }
   }
 )
+
+/** Tab and Shift+Tab wrap around inside the dialog instead of reaching the page behind it. */
+function keepFocusInside(event) {
+  const focusable = [...dialogRef.value.querySelectorAll('button, a[href]')]
+  const first = focusable[0]
+  const last = focusable[focusable.length - 1]
+  const active = document.activeElement
+  if (event.shiftKey && (active === first || active === dialogRef.value)) {
+    event.preventDefault()
+    last.focus()
+  } else if (!event.shiftKey && active === last) {
+    event.preventDefault()
+    first.focus()
+  }
+}
 
 onKeyStroke('Escape', () => {
   if (props.open) emit('close')
@@ -153,6 +190,10 @@ function runStarted(run) {
 function runLabel(run) {
   const num = runJenkinsBuildNumberDisplay(run)
   return num ? `#${String(num).replace(/^#/, '')}` : ''
+}
+
+function buildLabel(cell) {
+  return cell.buildNumber == null ? 'Open' : `#${cell.buildNumber}`
 }
 
 function cellClass(cell) {
@@ -269,7 +310,8 @@ function cellClass(cell) {
   white-space: nowrap;
 }
 
-.gmt-counts {
+.gmt-counts,
+.gmt-build {
   font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
@@ -285,9 +327,6 @@ function cellClass(cell) {
   border-radius: 999px;
 }
 
-.gmt-bvt--passed { background: rgba(46, 213, 115, 0.15); color: #15803d; }
-.gmt-bvt--failed { background: rgba(255, 71, 87, 0.12); color: #b91c1c; }
-
 .gmt-cell {
   display: inline-grid;
   gap: 1px;
@@ -296,7 +335,7 @@ function cellClass(cell) {
   border-radius: 6px;
   border: 1px solid transparent;
   font-size: 11px;
-  cursor: pointer;
+  cursor: default;
   color: inherit;
   background: transparent;
 }
@@ -323,12 +362,10 @@ function cellClass(cell) {
 .gmt-none { background: rgba(107, 130, 153, 0.12); color: var(--te-text-muted, #6b7280); }
 .gmt-notrun { color: var(--te-text-subtle, #9ca3af); }
 
-html.dark .gmt-tone-green,
-html.dark .gmt-bvt--passed { color: #2ed573; }
+html.dark .gmt-tone-green { color: #2ed573; }
 html.dark .gmt-tone-red,
 html.dark .gmt-blocked,
-html.dark .gmt-deploy,
-html.dark .gmt-bvt--failed { color: #ff6b78; }
+html.dark .gmt-deploy { color: #ff6b78; }
 
 .gmt-legend {
   list-style: none;
@@ -367,5 +404,15 @@ html.dark .gmt-bvt--failed { color: #ff6b78; }
   font-size: 11px;
   line-height: 1.35;
   color: var(--te-text-muted, #6b7280);
+}
+
+.run-inline-link {
+  color: var(--te-link);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.run-inline-link:hover {
+  color: var(--te-link-hover, var(--te-link));
 }
 </style>

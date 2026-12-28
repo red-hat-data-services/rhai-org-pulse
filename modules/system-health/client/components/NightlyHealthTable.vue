@@ -306,6 +306,7 @@
       :component-label="gatesDialogTarget?.label || ''"
       :run="gatesDialogTarget?.run || null"
       :image="gatesDialogTarget?.image || null"
+      :days="sortedDays"
       @close="gatesDialogTarget = null"
     />
     <Teleport to="body">
@@ -877,7 +878,7 @@ const slots = computed(() => {
     if (!col.run) continue
     for (const rowId of tableRowIds.value) {
       if (NON_COMPONENT_ROW_IDS.has(rowId)) continue
-      map.set(`${rowId}|${col.key}`, componentRunSlots(col.run, { id: rowId, label: rowName(rowId) }))
+      map.set(`${rowId}|${col.key}`, componentRunSlots(col.run, { id: rowId, label: rowName(rowId) }, sortedDays.value))
     }
   }
   return map

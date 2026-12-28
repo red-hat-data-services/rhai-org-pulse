@@ -95,6 +95,9 @@ describe('nightly version and date window helpers', () => {
     expect(defaultNightlyVersionRelease(payload, '2026-11-23', '2026-11-23')).toEqual({ version: '3.6', release: 'GA' })
     expect(defaultNightlyVersionRelease(payload, '2026-12-01', '2026-12-05')).toEqual({ version: '3.7', release: 'EA1' })
     expect(defaultNightlyVersionRelease(null, '2026-12-01', '2026-12-05')).toBeNull()
+    // reversed bounds mean the same window (without the Nov 22 run it only has the 3.6 one)
+    const recent = { ...payload, days: payload.days.slice(0, 2) }
+    expect(defaultNightlyVersionRelease(recent, '2026-11-23', '2026-11-20')).toEqual({ version: '3.6', release: 'GA' })
   })
 
   it('keeps only the matching runs of a day and re-selects the newest one', () => {

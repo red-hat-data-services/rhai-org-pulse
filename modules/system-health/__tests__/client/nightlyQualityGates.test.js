@@ -82,6 +82,32 @@ describe('qualityGatesForRun', () => {
     expect(cellsByGate(r, { id: 'dashboard', label: 'AI Core Dashboard' }).smoke.passed).toBe(7)
   })
 
+  it('follows a component whose id and name changed between runs, in BVT and in the later gates', () => {
+    const renamed = { id: 'new-id', label: 'AI Core Dashboard' }
+    const old = run('bvt:58', undefined, { quality_gates: [gate('smoke', { components: [counts('Old Dashboard', 7, 0)] })] })
+    old.components = [{ id: 'old-id', name: 'Old Dashboard', jira_component: 'Dashboard Jira', state: 'ready' }]
+    const recent = run('bvt:59')
+    recent.components = [{ id: 'new-id', name: 'AI Core Dashboard', jira_component: 'Dashboard Jira', state: 'ready' }]
+    const days = [{ date: '2026-12-07', runs: [old, recent] }]
+    expect(qualityGatesForRun(old, renamed)[0].state).toBe('no_tests')
+    const [bvt, smoke] = qualityGatesForRun(old, renamed, days)
+    expect(bvt.headline).toBe('Ready')
+    expect(smoke).toMatchObject({ state: 'tested', passed: 7 })
+    expect(componentRunSlots(old, renamed, days).slice(0, 2).map((s) => s.tone)).toEqual(['green', 'green'])
+  })
+
+  it('keeps the Jenkins build of every gate that ran', () => {
+    const cells = cellsByGate(run('bvt:59', undefined, {
+      jenkins_url: 'https://jenkins.example/job/bvt/59/',
+      quality_gates: [gate('smoke', { components: [counts('Dashboard', 1, 0)] }), gate('sanity', { running: true }), gate('tier1', { reason: HEALTH_STOP })]
+    }))
+    expect(cells.bvt).toMatchObject({ buildUrl: 'https://jenkins.example/job/bvt/59/', buildNumber: 59 })
+    for (const id of ['smoke', 'sanity', 'tier1']) {
+      expect(cells[id]).toMatchObject({ buildUrl: 'https://jenkins.example/job/smoke/1611/', buildNumber: 1611 })
+    }
+    expect(cells.upgrade.buildUrl).toBeNull()
+  })
+
   it('does not make up results for a run published without gate data', () => {
     const cells = cellsByGate(run('bvt:59'))
     expect(cells.bvt.headline).toBe('Ready')
@@ -124,6 +150,17 @@ describe('BVT cell and slots', () => {
     expect(bvtCellForRun(failedTest, dashboard)).toMatchObject({ state: 'failed', failed: 1 })
     // BVT often reports readiness without any test
     expect(hasTestCounts(bvtCellForRun(run('bvt:1'), dashboard))).toBe(false)
+  })
+
+  it.each([['unknown', 'Unknown'], ['not_run', 'Not run'], [undefined, 'Unknown']])('does not show state %s as Ready', (state, headline) => {
+    const r = run('bvt:6')
+    r.components[0].state = state
+    const cell = bvtCellForRun(r, dashboard)
+    expect(cell).toMatchObject({ state: 'not_reported', headline })
+    expect(cell.reason).not.toBe('')
+    expect(componentRunSlots(r, dashboard)[0]).toMatchObject({ tone: 'pending', text: `BVT: ${headline} — ${cell.reason}` })
+    r.components[0].tests = { passed: 1, failed: 1, skipped: 0 }
+    expect(bvtCellForRun(r, dashboard)).toMatchObject({ state: 'failed', reason: 'A BVT test failed.' })
   })
 
   it('colors a slot by the gate result of the build', () => {
@@ -288,6 +325,62 @@ describe('NightlyHealthTable build view', () => {
     expect(rows[1].querySelector('a').href).toBe('https://redhat.atlassian.net/browse/RHAI-3')
     expect(rows[2].textContent).toContain('Not reported')
     expect(document.body.textContent).not.toMatch(/mock|preview|placeholder/i)
+  })
+
+  async function openDashboardGates(data) {
+    wrapper = mountTable(true, data)
+    const cell = wrapper.findAll('.cell--opens-gates').find((c) => c.attributes('aria-label').startsWith('Dashboard, BVT #59'))
+    cell.element.focus()
+    await cell.trigger('click')
+    await nextTick()
+    return { cell, dialog: document.body.querySelector('.gmt-dialog') }
+  }
+
+  it('links the Jenkins build of each gate, but only web addresses', async () => {
+    const data = JSON.parse(JSON.stringify(payload))
+    const shown = data.days[0].runs[1]
+    shown.jenkins_url = 'https://jenkins.example/job/bvt/59/'
+    shown.quality_gates.push(gate('sanity', { build_url: 'javascript:alert(1)' }))
+    const { dialog } = await openDashboardGates(data)
+    const links = [...dialog.querySelectorAll('.gmt-gates tbody tr')].map((row) => row.querySelector('.gmt-build a'))
+    expect(links[0].getAttribute('href')).toBe('https://jenkins.example/job/bvt/59/')
+    expect(links[1].getAttribute('href')).toBe('https://jenkins.example/job/smoke/1611/')
+    expect(links[1].textContent).toBe('#1611')
+    expect(links[1].rel).toBe('noopener noreferrer')
+    expect(links.slice(2)).toEqual([null, null, null, null, null, null])
+  })
+
+  it.each([['ready', 'Ready'], ['failed', 'Not Ready'], ['unknown', 'Unknown'], ['not_run', 'Not run']])(
+    'shows the same BVT result in the dialog header and row (%s)', async (state, headline) => {
+      const data = JSON.parse(JSON.stringify(payload))
+      data.days[0].runs[1].components[0].state = state
+      const { dialog } = await openDashboardGates(data)
+      expect(dialog.querySelector('.gmt-bvt').textContent.trim()).toBe(`BVT: ${headline}`)
+      expect(dialog.querySelector('.gmt-gates tbody tr .gmt-cell').textContent.trim()).toBe(headline)
+    }
+  )
+
+  it('keeps focus inside the dialog and gives it back to the cell on close', async () => {
+    const { cell, dialog } = await openDashboardGates(payload)
+    expect(document.activeElement).toBe(dialog)
+    const press = (shiftKey) => {
+      const event = new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true })
+      document.activeElement.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+    const close = dialog.querySelector('.gmt-close')
+    const last = [...dialog.querySelectorAll('a[href]')].at(-1)
+    expect(press(true)).toBe(true)
+    expect(document.activeElement).toBe(last)
+    expect(press(false)).toBe(true)
+    expect(document.activeElement).toBe(close)
+    // between the ends the browser moves focus itself
+    expect(press(false)).toBe(false)
+    close.click()
+    await nextTick()
+    await nextTick()
+    expect(document.body.querySelector('.gmt-dialog')).toBeNull()
+    expect(document.activeElement).toBe(cell.element)
   })
 
   it('shows a promotion verdict per build and separates pipeline stages from components', async () => {

@@ -10,14 +10,15 @@
  *   gate: string,             // RUN_GATES[].id
  *   state: 'tested' | 'failed' | 'blocked' | 'deployment_blocked' | 'aborted' | 'running' | 'not_reported' | 'no_tests',
  *   passed, failed, skipped,  // test counts, for 'tested' and 'failed'
- *   headline?,                // display override (the BVT row shows "Ready" / "Not Ready")
+ *   headline?,                // display override (the BVT row shows "Ready", "Not Ready", "Unknown" or "Not run")
  *   reason: string,           // why there is no result, or why it failed
  *   knownIssues: string[],    // Jira keys already open for the failing component when the nightly started
- *   attempts: number          // builds of this gate for the nightly
+ *   attempts: number,         // builds of this gate for the nightly
+ *   buildUrl, buildNumber     // Jenkins build the result comes from (null when unknown); check the URL before linking
  * }
  */
 
-import { gateIndicatesFailure } from './useNightlyHealthMatrix'
+import { findMatrixCell, gateIndicatesFailure } from './useNightlyHealthMatrix'
 
 /** Gates of a nightly build, in pipeline order. `afterBvt`: only starts when BVT passes. */
 export const RUN_GATES = Object.freeze([
@@ -59,19 +60,30 @@ export function failedBvtStage(run) {
 }
 
 function newCell(gate, fields) {
-  return { gate, state: 'tested', passed: 0, failed: 0, skipped: 0, reason: '', knownIssues: [], attempts: 1, ...fields }
+  return { gate, state: 'tested', passed: 0, failed: 0, skipped: 0, reason: '', knownIssues: [], attempts: 1, buildUrl: null, buildNumber: null, ...fields }
 }
 
 function countsOf(source) {
-  return { passed: source?.passed || 0, failed: source?.failed || 0, skipped: source?.skipped || 0 }
+  return { passed: source?.passed ?? 0, failed: source?.failed ?? 0, skipped: source?.skipped ?? 0 }
 }
 
-/** The entry of `list` for a matrix row. Rows are labelled by Jira component, which is the entry's name. */
-function findComponent(list, component) {
-  const entries = Array.isArray(list) ? list : []
-  const label = String(component?.label || '').toLowerCase()
-  return entries.find((c) => c?.id === component?.id) ||
-    entries.find((c) => label && [c?.jira_component, c?.name].some((name) => String(name || '').toLowerCase() === label))
+const lower = (value) => String(value || '').toLowerCase()
+
+/**
+ * The entry of `list` for a matrix row. Rows are labelled by Jira component, which is the entry's name.
+ * `alias` is the row's component in the same run: it may carry an id or name the row no longer has.
+ */
+function findComponent(list, component, alias = null) {
+  const entries = (Array.isArray(list) ? list : []).filter(Boolean)
+  const ids = [component?.id, alias?.id].filter(Boolean)
+  const names = [component?.label, alias?.jira_component, alias?.name].map(lower).filter(Boolean)
+  return entries.find((c) => ids.includes(c.id)) ||
+    entries.find((c) => [c.jira_component, c.name].some((name) => names.includes(lower(name))))
+}
+
+/** The run's own component for a matrix row, matched like the matrix does (`days` resolves renamed components). */
+function runComponent(run, component, days) {
+  return findMatrixCell(run, component?.id, days) || findComponent(run?.components, component)
 }
 
 /**
@@ -79,12 +91,17 @@ function findComponent(list, component) {
  *
  * @param {object} run nightly_health run
  * @param {{ id: string, label: string }} component matrix row id and label
+ * @param {object[]|null} [days] the matrix days, to match a component whose id or name changed between runs
  * @returns {object} gate cell
  */
-export function bvtCellForRun(run, component) {
-  const comp = findComponent(run?.components, component)
+export function bvtCellForRun(run, component, days = null) {
+  const build = { buildUrl: run?.jenkins_url ?? null, buildNumber: run?.build_number ?? null }
+  return { ...bvtResult(run, runComponent(run, component, days)), ...build }
+}
+
+function bvtResult(run, comp) {
   if (!comp) return newCell('bvt', { state: 'no_tests', reason: 'Not reported by this BVT run.' })
-  const state = String(comp.state || '').toLowerCase()
+  const state = lower(comp.state)
   const counts = countsOf(comp.tests)
   if (state === 'not_applicable') {
     return newCell('bvt', { state: 'no_tests', reason: 'Not installed: set to Removed in the DSC.' })
@@ -97,13 +114,20 @@ export function bvtCellForRun(run, component) {
     return newCell('bvt', { ...counts, state: 'failed', headline: 'Not Ready', reason: 'The DSC reported the component Not Ready.' })
   }
   if (counts.failed > 0) {
-    return newCell('bvt', { ...counts, state: 'failed', reason: 'The component is Ready, but a BVT test failed.' })
+    const reason = state === 'ready' ? 'The component is Ready, but a BVT test failed.' : 'A BVT test failed.'
+    return newCell('bvt', { ...counts, state: 'failed', reason })
+  }
+  if (state === 'not_run') {
+    return newCell('bvt', { state: 'not_reported', headline: 'Not run', reason: 'BVT did not check this component.' })
+  }
+  if (state !== 'ready') {
+    return newCell('bvt', { state: 'not_reported', headline: 'Unknown', reason: 'BVT did not report whether the component is Ready.' })
   }
   return newCell('bvt', { ...counts, headline: 'Ready', reason: 'The DSC reported the component Ready.' })
 }
 
 /** Result of one component in one gate after BVT, from `run.quality_gates[]`. */
-function laterGateCell(run, component, gate) {
+function laterGateCell(run, component, gate, alias) {
   const entry = Array.isArray(run?.quality_gates) ? run.quality_gates.find((g) => g?.gate === gate.id) : null
   if (!entry) {
     if (gate.afterBvt && runBvtFailed(run)) {
@@ -111,20 +135,24 @@ function laterGateCell(run, component, gate) {
     }
     return newCell(gate.id, { state: 'not_reported', reason: 'No result of this gate for this build.', attempts: 0 })
   }
-  const attempts = Array.isArray(entry.attempts) ? entry.attempts.length : 1
-  if (entry.running) return newCell(gate.id, { state: 'running', reason: 'Build in progress.', attempts })
-  const comp = findComponent(entry.components, component)
+  const build = {
+    attempts: Array.isArray(entry.attempts) ? entry.attempts.length : 1,
+    buildUrl: entry.build_url ?? null,
+    buildNumber: entry.build_number ?? null
+  }
+  if (entry.running) return newCell(gate.id, { state: 'running', reason: 'Build in progress.', ...build })
+  const comp = findComponent(entry.components, component, alias)
   const reason = entry.reason || ''
   if (reason && !(comp?.failed > 0)) {
     // The whole gate has no usable result, so a few tests that passed before it stopped say nothing.
     const state = entry.result === 'ABORTED' ? 'aborted' : /health check/i.test(reason) ? 'deployment_blocked' : 'failed'
-    return newCell(gate.id, { state, reason, attempts })
+    return newCell(gate.id, { state, reason, ...build })
   }
   if (!comp) {
-    return newCell(gate.id, { state: 'no_tests', reason: `${gate.label} has no tests for this component.`, attempts })
+    return newCell(gate.id, { state: 'no_tests', reason: `${gate.label} has no tests for this component.`, ...build })
   }
   const knownIssues = Array.isArray(comp.known_issues) ? comp.known_issues : []
-  return newCell(gate.id, { ...countsOf(comp), knownIssues, reason, attempts })
+  return newCell(gate.id, { ...countsOf(comp), knownIssues, reason, ...build })
 }
 
 /**
@@ -132,10 +160,14 @@ function laterGateCell(run, component, gate) {
  *
  * @param {object} run nightly_health run
  * @param {{ id: string, label: string }} component matrix row id and label
+ * @param {object[]|null} [days] the matrix days, to match a component whose id or name changed between runs
  * @returns {object[]}
  */
-export function qualityGatesForRun(run, component) {
-  return RUN_GATES.map((gate) => (gate.id === 'bvt' ? bvtCellForRun(run, component) : laterGateCell(run, component, gate)))
+export function qualityGatesForRun(run, component, days = null) {
+  const alias = runComponent(run, component, days)
+  return RUN_GATES.map((gate) => (
+    gate.id === 'bvt' ? bvtCellForRun(run, component, days) : laterGateCell(run, component, gate, alias)
+  ))
 }
 
 /**
@@ -225,9 +257,10 @@ export function gateCellText(gate, cell) {
  *
  * @param {object} run nightly_health run
  * @param {{ id: string, label: string }} component
+ * @param {object[]|null} [days] see qualityGatesForRun
  */
-export function componentRunSlots(run, component) {
-  const cells = qualityGatesForRun(run, component)
+export function componentRunSlots(run, component, days = null) {
+  const cells = qualityGatesForRun(run, component, days)
   return RUN_GATES.map((gate, index) => ({
     gate: gate.id,
     short: gate.short,
@@ -237,9 +270,9 @@ export function componentRunSlots(run, component) {
 }
 
 const VERDICTS = {
-  candidate: { verdict: 'candidate', symbol: '✓', label: 'Candidate' },
-  in_progress: { verdict: 'in_progress', symbol: '⟳', label: 'In progress' },
-  rejected: { verdict: 'rejected', symbol: '✕', label: 'Rejected' }
+  candidate: Object.freeze({ verdict: 'candidate', symbol: '✓', label: 'Candidate' }),
+  in_progress: Object.freeze({ verdict: 'in_progress', symbol: '⟳', label: 'In progress' }),
+  rejected: Object.freeze({ verdict: 'rejected', symbol: '✕', label: 'Rejected' })
 }
 
 /** The verdicts in legend order. Same symbols as the Promotion Gates page. */

@@ -41,7 +41,8 @@ export function collectNightlyVersionReleases(payload) {
 
 /**
  * Version/release to show first: the newest one with runs inside the date window, so the matrix does not open empty
- * when the newest version has not been built lately. Falls back to the newest one overall.
+ * when the newest version has not been built lately. Falls back to the newest one overall. Reversed bounds are
+ * swapped, like in nightlyDateWindow.
  *
  * @param {object|null|undefined} payload nightly_health payload
  * @param {string} from YYYY-MM-DD
@@ -50,7 +51,8 @@ export function collectNightlyVersionReleases(payload) {
  */
 export function defaultNightlyVersionRelease(payload, from, to) {
   const days = Array.isArray(payload?.days) ? payload.days : []
-  const inWindow = days.filter((day) => day?.date >= from && day?.date <= to)
+  const [start, end] = from > to ? [to, from] : [from, to]
+  const inWindow = days.filter((day) => day?.date >= start && day?.date <= end)
   return collectNightlyVersionReleases({ days: inWindow })[0] ?? collectNightlyVersionReleases(payload)[0] ?? null
 }
 
