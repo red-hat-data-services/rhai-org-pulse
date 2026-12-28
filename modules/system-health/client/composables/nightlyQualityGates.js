@@ -73,18 +73,24 @@ const lower = (value) => String(value || '').toLowerCase()
 /**
  * The entry of `list` for a matrix row. Rows are labelled by Jira component, which is the entry's name.
  * `alias` is the row's component in the same run: it may carry an id or name the row no longer has.
+ * A name shared by several entries matches none of them, like in the matrix.
  */
 function findComponent(list, component, alias = null) {
   const entries = (Array.isArray(list) ? list : []).filter(Boolean)
   const ids = [component?.id, alias?.id].filter(Boolean)
   const names = [component?.label, alias?.jira_component, alias?.name].map(lower).filter(Boolean)
-  return entries.find((c) => ids.includes(c.id)) ||
-    entries.find((c) => [c.jira_component, c.name].some((name) => names.includes(lower(name))))
+  const byId = entries.find((c) => ids.includes(c.id))
+  if (byId) return byId
+  for (const name of names) {
+    const matches = entries.filter((c) => [c.jira_component, c.name].some((other) => lower(other) === name))
+    if (matches.length > 0) return matches.length === 1 ? matches[0] : undefined
+  }
+  return undefined
 }
 
 /** The run's own component for a matrix row, matched like the matrix does (`days` resolves renamed components). */
-function runComponent(run, component, days) {
-  return findMatrixCell(run, component?.id, days) || findComponent(run?.components, component)
+function runComponent(run, component, days, metaById) {
+  return findMatrixCell(run, component?.id, days, metaById) || findComponent(run?.components, component)
 }
 
 /**
@@ -96,8 +102,12 @@ function runComponent(run, component, days) {
  * @returns {object} gate cell
  */
 export function bvtCellForRun(run, component, days = null) {
+  return bvtCell(run, runComponent(run, component, days))
+}
+
+function bvtCell(run, comp) {
   const build = { number: run?.build_number ?? null, url: run?.jenkins_url ?? null, result: null, counts: true }
-  return { ...bvtResult(run, runComponent(run, component, days)), builds: [build] }
+  return { ...bvtResult(run, comp), builds: [build] }
 }
 
 function bvtResult(run, comp) {
@@ -167,13 +177,12 @@ function laterGateCell(run, component, gate, alias) {
  * @param {object} run nightly_health run
  * @param {{ id: string, label: string }} component matrix row id and label
  * @param {object[]|null} [days] the matrix days, to match a component whose id or name changed between runs
+ * @param {Map|null} [metaById] collectComponentMetaById(days), so a whole table does not collect it per cell
  * @returns {object[]}
  */
-export function qualityGatesForRun(run, component, days = null) {
-  const alias = runComponent(run, component, days)
-  return RUN_GATES.map((gate) => (
-    gate.id === 'bvt' ? bvtCellForRun(run, component, days) : laterGateCell(run, component, gate, alias)
-  ))
+export function qualityGatesForRun(run, component, days = null, metaById = null) {
+  const comp = runComponent(run, component, days, metaById)
+  return RUN_GATES.map((gate) => (gate.id === 'bvt' ? bvtCell(run, comp) : laterGateCell(run, component, gate, comp)))
 }
 
 /**
@@ -264,9 +273,10 @@ export function gateCellText(gate, cell) {
  * @param {object} run nightly_health run
  * @param {{ id: string, label: string }} component
  * @param {object[]|null} [days] see qualityGatesForRun
+ * @param {Map|null} [metaById] see qualityGatesForRun
  */
-export function componentRunSlots(run, component, days = null) {
-  const cells = qualityGatesForRun(run, component, days)
+export function componentRunSlots(run, component, days = null, metaById = null) {
+  const cells = qualityGatesForRun(run, component, days, metaById)
   return RUN_GATES.map((gate, index) => ({
     gate: gate.id,
     short: gate.short,

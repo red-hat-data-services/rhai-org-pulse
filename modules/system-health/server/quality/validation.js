@@ -213,6 +213,11 @@ function validateNightlyQualityGates(qualityGates, runLabel) {
     if (entry.attempts !== undefined && !(Array.isArray(entry.attempts) && entry.attempts.every(isObject))) {
       return `${label}.attempts must be an array of objects when present`;
     }
+    for (const field of ['result', 'build_url']) {
+      if ((entry.attempts || []).some((attempt) => !isTextOrMissing(attempt[field]))) {
+        return `${label}.attempts[].${field} must be a string or null when present`;
+      }
+    }
     if (!Array.isArray(entry.components)) {
       return `${label}.components must be an array`;
     }

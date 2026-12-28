@@ -871,7 +871,7 @@ function dayRunsOldestFirst(day) {
  * @param {object[]} days
  * @returns {Map<string, { name?: string, jira_component?: string }>}
  */
-function collectComponentMetaById(days) {
+export function collectComponentMetaById(days) {
   const meta = new Map()
   for (const day of days || []) {
     // Same-day retries are stored newest-first; walk them oldest → newest so the newest wins.

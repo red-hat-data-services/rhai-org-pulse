@@ -248,6 +248,8 @@ describe('test-execution bulk nightly guard', () => {
       [{ quality_gates: [gate({ running: 'yes' })] }, /running must be a boolean/],
       [{ quality_gates: [gate({ reason: {} })] }, /reason must be a string/],
       [{ quality_gates: [gate({ attempts: [1] })] }, /attempts must be an array of objects/],
+      [{ quality_gates: [gate({ attempts: [{ result: 'FAILURE' }, { result: 1 }] })] }, /attempts\[\]\.result must be a string/],
+      [{ quality_gates: [gate({ attempts: [{ build_url: {} }] })] }, /attempts\[\]\.build_url must be a string/],
       [{ quality_gates: [gate({ components: undefined })] }, /components must be an array/],
       [{ quality_gates: [gate({ components: [{ name: 'X', passed: -1, failed: 0, skipped: 0 }] })] }, /passed must be a non-negative integer/],
       [{ quality_gates: [gate({ components: [{ name: 'X', passed: 1, failed: 0, skipped: 0, known_issues: ['javascript:x'] }] })] }, /known_issues/],

@@ -488,6 +488,7 @@ import {
   NIGHTLY_PAGE_SIZE,
   useNightlyHealthMatrix,
   resolveSelectedRun,
+  collectComponentMetaById,
   resolveDisplayMatrixCell,
   cellDisplayStatus,
   emptyNightlyDayMessage,
@@ -870,6 +871,8 @@ const tableRowIds = computed(() => {
   return [...rowIds.value, ...extra.map((name) => `${GATE_ROW_PREFIX}${name}`)]
 })
 
+const componentMeta = computed(() => collectComponentMetaById(sortedDays.value))
+
 /** Gate slots of every component in every shown build. */
 const slots = computed(() => {
   const map = new Map()
@@ -878,7 +881,8 @@ const slots = computed(() => {
     if (!col.run) continue
     for (const rowId of tableRowIds.value) {
       if (NON_COMPONENT_ROW_IDS.has(rowId)) continue
-      map.set(`${rowId}|${col.key}`, componentRunSlots(col.run, { id: rowId, label: rowName(rowId) }, sortedDays.value))
+      const component = { id: rowId, label: rowName(rowId) }
+      map.set(`${rowId}|${col.key}`, componentRunSlots(col.run, component, sortedDays.value, componentMeta.value))
     }
   }
   return map

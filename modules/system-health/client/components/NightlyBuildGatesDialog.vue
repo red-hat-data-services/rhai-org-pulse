@@ -205,7 +205,7 @@ function buildLabel(build) {
 /** For a gate that ran more than once: which build the row shows, and how the others ended. */
 function buildNote(build) {
   if (build.counts) return 'shown'
-  return build.result ? build.result.toLowerCase() : 'running'
+  return build.result ? String(build.result).toLowerCase() : 'running'
 }
 
 function cellClass(cell) {

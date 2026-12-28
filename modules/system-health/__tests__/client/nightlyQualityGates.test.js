@@ -96,6 +96,14 @@ describe('qualityGatesForRun', () => {
     expect(componentRunSlots(old, renamed, days).slice(0, 2).map((s) => s.tone)).toEqual(['green', 'green'])
   })
 
+  it('does not pick one of several components that share a name', () => {
+    const r = run('bvt:59', undefined, { quality_gates: [gate('smoke', { components: [counts('Trainer A', 3, 0), counts('Trainer B', 0, 1)] })] })
+    r.components = ['a', 'b'].map((id) => ({ id: `trainer-${id}`, name: `Trainer ${id}`, jira_component: 'Training Kubeflow', state: 'ready' }))
+    const cells = cellsByGate(r, { id: 'trainer', label: 'Training Kubeflow' })
+    expect([cells.bvt.state, cells.smoke.state]).toEqual(['no_tests', 'no_tests'])
+    expect(cellsByGate(r, { id: 'trainer-b', label: 'Training Kubeflow' }).smoke.failed).toBe(1)
+  })
+
   it('keeps the Jenkins builds of every gate that ran', () => {
     const cells = cellsByGate(run('bvt:59', undefined, {
       jenkins_url: 'https://jenkins.example/job/bvt/59/',
@@ -355,11 +363,11 @@ describe('NightlyHealthTable build view', () => {
     const data = JSON.parse(JSON.stringify(payload))
     const attempt = (n, result) => ({ build_number: n, build_url: `https://jenkins.example/job/smoke/${n}/`, result })
     // the aborted rerun does not replace the finished first run
-    data.days[0].runs[1].quality_gates[0].attempts = [attempt(1611, 'UNSTABLE'), attempt(1612, 'ABORTED'), attempt(1613, null)]
+    data.days[0].runs[1].quality_gates[0].attempts = [attempt(1611, 'UNSTABLE'), attempt(1612, 'ABORTED'), attempt(1613, null), attempt(1614, 1)]
     const { dialog } = await openDashboardGates(data)
     const cell = dialog.querySelectorAll('.gmt-gates tbody tr')[1].querySelector('.gmt-build')
-    expect([...cell.children].map((div) => div.textContent.replace(/\s+/g, ' ').trim())).toEqual(['#1611 shown', '#1612 aborted', '#1613 running'])
-    expect([...cell.querySelectorAll('a')].map((a) => a.pathname)).toEqual(['/job/smoke/1611/', '/job/smoke/1612/', '/job/smoke/1613/'])
+    expect([...cell.children].map((div) => div.textContent.replace(/\s+/g, ' ').trim())).toEqual(['#1611 shown', '#1612 aborted', '#1613 running', '#1614 1'])
+    expect([...cell.querySelectorAll('a')].map((a) => a.pathname)).toEqual(['/job/smoke/1611/', '/job/smoke/1612/', '/job/smoke/1613/', '/job/smoke/1614/'])
     // a gate that ran once needs no note
     expect(dialog.querySelector('.gmt-gates tbody tr').querySelector('.gmt-build-note')).toBeNull()
   })
