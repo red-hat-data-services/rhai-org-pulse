@@ -3,11 +3,12 @@ import { apiRequest } from '@shared/client/services/api'
 import { isVisibleJiraIssue } from '../utils/product-bugs'
 import { useTrackedWorkflowLoad } from './useWorkflowLoadProgress'
 import { WORKFLOW_PAGE_SIZE } from './useWorkflowPagination'
+import { initialReleaseVersion, releaseVersionFromParams, resolveReleaseVersion } from './useReleaseDefault'
 
 const BASE = '/modules/workflow-validation'
 const EMPTY_FILTER_OPTIONS = { versions: [], providers: [], models: [], workflows: [], testSuites: [] }
 let filterOptionsPromise
-let explicitVersionSelection = false
+let versionInitialized = false
 let explicitDateSelection = false
 
 /**
@@ -32,7 +33,7 @@ export const filters = reactive({
 })
 
 export function resetFilters() {
-  explicitVersionSelection = false
+  versionInitialized = true
   explicitDateSelection = false
   const dates = defaultDateRange()
   filters.version = ''
@@ -54,7 +55,10 @@ export function hydrateFilters(params = {}, keys = []) {
   for (const key of keys) {
     if (Object.prototype.hasOwnProperty.call(params, key)) filters[key] = params[key]
   }
-  if (keys.includes('version') && Object.prototype.hasOwnProperty.call(params, 'version')) explicitVersionSelection = true
+  if (keys.includes('version') && Object.hasOwn(params, 'version')) {
+    filters.version = releaseVersionFromParams(params)
+    versionInitialized = true
+  }
   if (keys.some((key) => ['datePreset', 'dateFrom', 'dateTo'].includes(key)) && (
     Object.prototype.hasOwnProperty.call(params, 'dateFrom') || Object.prototype.hasOwnProperty.call(params, 'dateTo')
   )) explicitDateSelection = true
@@ -71,8 +75,10 @@ export function filterQueryValues(keys = []) {
 /** Build a query string from the shared filters plus any extra params. */
 export function buildQuery(extra = {}, base = filters) {
   const params = new URLSearchParams()
-  for (const [k, v] of Object.entries({ ...base, ...extra })) {
-    if (Array.isArray(v)) v.forEach(value => params.append(k, value))
+  for (const [k, value] of Object.entries({ ...base, ...extra })) {
+    const v = k === 'version' ? resolveReleaseVersion(value)
+      : k === 'versions' && Array.isArray(value) ? value.map(resolveReleaseVersion).filter(Boolean) : value
+    if (Array.isArray(v)) v.forEach(item => params.append(k, item))
     else if (v !== '' && v !== null && v !== undefined) params.set(k, v)
   }
   const s = params.toString()
@@ -116,10 +122,13 @@ export function defaultDateRange(days = 90, now = new Date()) {
 }
 
 async function initializeVersionFilter({ requireOptions = false } = {}) {
+  if (!versionInitialized) {
+    versionInitialized = true
+    if (!filters.version) filters.version = initialReleaseVersion()
+  }
   if (!filterOptionsPromise) {
     filterOptionsPromise = apiRequest(`${BASE}/filters`)
       .then((options) => {
-        if (!explicitVersionSelection && !filters.version) filters.version = highestNumberedVersion(options.versions) || ''
         if (!explicitDateSelection && !filters.dateFrom && !filters.dateTo) Object.assign(filters, defaultDateRange())
         return options
       })
@@ -266,8 +275,10 @@ export function useWorkflowValidation() {
   const getBugs = (params, options) => request('bugs', `bugs${buildQuery(params, {})}`, options)
   const getJiraSummary = (params, options) => request('jira-summary', `bugs/jira-summary${buildQuery(params, {})}`, options)
   const getWorkflowHistory = (workflow, ...options) => withFilters('workflow-history', ['version', 'dateFrom', 'dateTo'], { workflow }, ...options)
-  const getCompareRuns = (testSuite = '', ...options) => request('compare-runs', `compare-runs${buildQuery({ testSuite }, {})}`, ...options)
-  const getRunCompare = (baselineInvocation, targetInvocation, testSuite, ...options) => request('run-compare', `run-compare${buildQuery({ baselineInvocation, targetInvocation, testSuite }, {})}`, ...options)
+  const getCompareRuns = (testSuite = '', { version = '', ...options } = {}) =>
+    request('compare-runs', `compare-runs${buildQuery({ testSuite, version }, {})}`, options)
+  const getRunCompare = (baselineInvocation, targetInvocation, testSuite, { version = '', ...options } = {}) =>
+    request('run-compare', `run-compare${buildQuery({ baselineInvocation, targetInvocation, testSuite, version }, {})}`, options)
   const getTestSuites = (params = {}, ...options) => request('test-suites', `test-suites${buildQuery(params, {})}`, ...options)
   const getTestSuite = (suite, invocationId) => request('test-suite', `test-suites/${encodeURIComponent(suite)}/${encodeURIComponent(invocationId)}`)
 

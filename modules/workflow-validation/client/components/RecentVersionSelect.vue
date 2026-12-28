@@ -1,14 +1,18 @@
 <template>
-  <RecentFilterSelect :model-value="modelValue" :options="options" label="RHOAI versions" all-label="All versions"
+  <RecentFilterSelect :model-value="selection.checked" :options="options" :has-selection="modelValue.length > 0"
+    :selection-summary="summary" label="RHOAI versions" all-label="All versions"
     :normalize="normalizeVersions" :format-label="versionLabel" @update:model-value="$emit('update:modelValue', $event)" />
 </template>
 
 <script setup>
+import { computed } from 'vue'
 import RecentFilterSelect from './RecentFilterSelect.vue'
-import * as versionRules from '../../lib/versions.js'
+import { normalizeVersions, versionLabel } from '../../lib/versions.js'
+import { describeVersionSelection } from '../utils/version-selection'
 
-const { normalizeVersions, versionLabel } = versionRules
-
-defineProps({ modelValue: { type: Array, default: () => [] }, options: { type: Array, default: () => [] } })
+const props = defineProps({ modelValue: { type: Array, default: () => [] }, options: { type: Array, default: () => [] } })
 defineEmits(['update:modelValue'])
+
+const selection = computed(() => describeVersionSelection(props.modelValue, props.options))
+const summary = computed(() => selection.value.groups.map(group => group.summary).join(', ') || undefined)
 </script>

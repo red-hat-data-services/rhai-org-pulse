@@ -160,6 +160,7 @@
 import '../styles/workflow-colors.css'
 import { computed, inject, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ServerCrash as ServerCrashIcon } from 'lucide-vue-next'
+import { releaseVersionLabel } from '../composables/useReleaseDefault'
 import FilterBar from '../components/FilterBar.vue'
 import CiStatusBadge from '../components/CiStatusBadge.vue'
 import OutcomeDonut from '../components/OutcomeDonut.vue'
@@ -256,7 +257,7 @@ const buildDigest = computed(() => {
 const runDetails = computed(() => {
   const version = selectedSuiteExecution.value?.rhoaiVersion
     || overview.runs.version
-    || (exactRun.value ? nav.params.value.version : filters.version)
+    || (exactRun.value ? nav.params.value.version : releaseVersionLabel(filters.version))
   const details = [{ label: 'Version', value: version || 'Unknown' }]
   if (buildDigest.value) details.push({ label: 'RHODS Image build ID', value: formatBuildId(buildDigest.value), title: buildDigest.value })
   details.push(

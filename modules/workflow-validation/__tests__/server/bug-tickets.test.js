@@ -64,12 +64,13 @@ describe('recent-run bug ticket links', () => {
       { ...finding, bug_key: 'RHOAIENG-99', run_id: 'other-run' },
     ], issues: [issue('RHOAIENG-1'), issue('RHOAIENG-2', ['other-label']), issue('RHOAIENG-3', ['rca-scope-internal'])] })
     const [result] = await test.enrich([row], test)
-    expect(result).toMatchObject({ ...row, bugTickets: { status: 'ready' } })
+    expect(result).toMatchObject({ ...row, bugTickets: { status: 'ready', outcomes: { opened: 1, existing: 1, unknown: 0 } } })
     expect(new URL(result.bugTickets.url).searchParams.get('jql')).toBe(
       'key IN (RHOAIENG-1, RHOAIENG-2) AND (labels IS EMPTY OR labels NOT IN ("rca-scope-internal")) ORDER BY created DESC')
     expect(test.client.jiraRequest).toHaveBeenCalledTimes(1)
     expect(test.client.jiraRequest.mock.calls[0][1].body).toMatchObject({ fields: ['labels', 'components'], jql: 'key IN (RHOAIENG-1, RHOAIENG-2, RHOAIENG-3)' })
-    expect(JSON.stringify(test.search.mock.calls)).not.toMatch(/category|opened|rhoai_version/)
+    expect(test.search.mock.calls[1][1]._source).toEqual(expect.arrayContaining(['action', 'opened']))
+    expect(JSON.stringify(test.search.mock.calls)).not.toMatch(/category|rhoai_version/)
   })
 
   it('excludes the Workflow Validation component from the summary and preserves the run link', async () => {
@@ -100,15 +101,36 @@ describe('recent-run bug ticket links', () => {
   it('counts cached historical and current Jira keys once in a run and its summary', async () => {
     const oldKey = 'RHOAIENG-1'
     const currentKey = 'RHAI-1'
-    const test = setup({ findings: [finding, { ...finding, bug_key: currentKey }], issues: [issue(currentKey)] })
+    const test = setup({ findings: [
+      { ...finding, action: 'FILED' }, { ...finding, bug_key: currentKey, action: 'MATCH' }
+    ], issues: [issue(currentKey)] })
     test.client.jiraRequest.mockResolvedValueOnce({ issues: [issue(currentKey)], isLast: true })
       .mockResolvedValueOnce(issue(currentKey))
     await test.enrich.lookupPriorityIssues([oldKey, currentKey])
 
     const [rowWithBugs] = await test.enrich([row], { ...test, includeKeys: true })
-    expect(rowWithBugs).toMatchObject({ bugs: 1, hasBugs: true, _bugKeys: [currentKey], bugTickets: { status: 'ready' } })
+    expect(rowWithBugs).toMatchObject({ bugs: 1, hasBugs: true, _bugKeys: [currentKey],
+      bugTickets: { status: 'ready', outcomes: { opened: 1, existing: 0, unknown: 0 } } })
     expect(new URL(rowWithBugs.bugTickets.url).searchParams.get('jql')).toMatch(/^key IN \(RHAI-1\)/)
     expect(test.client.jiraRequest).toHaveBeenCalledTimes(2)
+  })
+
+  it('uses the canonical issue in the preview and its recorded key for details', async () => {
+    const currentKey = 'RHAI-1'
+    const oldKey = finding.bug_key
+    const test = setup({ findings: [{ ...finding, action: 'FILED' }] })
+    test.client.jiraRequest.mockResolvedValueOnce({ issues: [issue(currentKey)], isLast: true })
+      .mockResolvedValueOnce(issue(currentKey))
+
+    const [run] = await test.enrich([row], { ...test, includeKeys: true })
+    const ticket = { key: currentKey, recordedKey: oldKey }
+    expect(run.bugTickets.previews.total.tickets).toEqual([ticket])
+    expect(run.bugTickets.previews.opened.tickets).toEqual([ticket])
+    expect(run.bugTickets.previews.existing).toBeUndefined()
+    expect(new URL(run.bugTickets.previews.opened.search).searchParams.get('jql')).toMatch(/^key IN \(RHAI-1\)/)
+    expect(run._bugGroups.opened).toEqual([ticket])
+    expect(test.client.jiraRequest).toHaveBeenNthCalledWith(2,
+      `/rest/api/3/issue/${oldKey}?fields=labels%2Ccomponents`)
   })
 
   it('returns empty for an Internal-only run and for a run with no recorded tickets', async () => {

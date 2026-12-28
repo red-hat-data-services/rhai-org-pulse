@@ -8,6 +8,7 @@ import WorkflowPagination from '../components/WorkflowPagination.vue'
 import externalSuiteValues from '../../lib/external-suites.json'
 import { useTrackedWorkflowLoad } from '../composables/useWorkflowLoadProgress'
 import { CATALOG_PAGE_SIZE, catalogControl, catalogFilters, catalogHref, catalogLink, catalogRequest, catalogWorkflowPath } from '../composables/useWorkflowCatalog'
+import { resolveReleaseVersion } from '../composables/useReleaseDefault'
 import { offsetPagination, useListPagination } from '../composables/useWorkflowPagination'
 import { formatDate, formatDuration, formatSuiteName, recordedTestOutcome } from '../composables/useWorkflowValidation'
 
@@ -76,7 +77,7 @@ function changeTab(next) {
   nav.updateParams({ ...params.value, catalogTab: next, detailCursor: '' }, { push: false })
 }
 function changePage(cursor) {
-  nav.updateParams({ ...params.value, detailCursor: cursor }, { push: false })
+  nav.updateParams({ ...params.value, detailCursor: cursor, version: cursor ? resolveReleaseVersion(settings.value.version) : settings.value.version }, { push: false })
 }
 
 watch(path, async (endpoint) => {

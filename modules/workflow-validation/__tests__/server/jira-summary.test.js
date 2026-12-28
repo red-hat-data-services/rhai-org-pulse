@@ -91,6 +91,9 @@ describe('Workflow Validation reporter summary', () => {
       expect(jql(link)).toContain('affectedVersion IN (107607, 108914)')
     }
     expect(await read(false, false, '3.6')).toEqual(ga)
+    const family = await read(false, false, 'family:3.6')
+    expect(family.breakdown.tickets.total).toBe(3)
+    expect(jql(family.breakdown.ticketLinks.total)).toContain('affectedVersion IN (107607, 108911, 108914)')
     for (const [selected, id] of [['3.6.0-ea.2', '108911'], ['3.5.1', '108889'], ['3.5.0-ea.2', '111859'], ['3.7.0-ea.1', '113468']]) {
       const { breakdown } = await read(false, false, selected)
       expect(breakdown.tickets.total).toBe(1)

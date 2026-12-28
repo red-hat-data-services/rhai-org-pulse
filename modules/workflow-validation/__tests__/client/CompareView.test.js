@@ -46,7 +46,7 @@ describe('Workflow Validation CompareView', () => {
     await wrapper.vm.$nextTick()
 
     expect(wrapper.text()).not.toContain('Unable to load comparison')
-    expect(wrapper.findAll('select')).toHaveLength(4)
+    expect(wrapper.findAll('select')).toHaveLength(5)
     expect(apiRequest).toHaveBeenCalledWith('/modules/workflow-validation/run-compare?baselineInvocation=run-old&targetInvocation=run-new&testSuite=productization', { signal: expect.any(AbortSignal) })
     wrapper.unmount()
   })
@@ -111,8 +111,8 @@ describe('Workflow Validation CompareView', () => {
     await wrapper.vm.$nextTick()
 
     expect(apiRequest).toHaveBeenCalledWith('/modules/workflow-validation/run-compare?baselineInvocation=run-old&targetInvocation=run-new&testSuite=productization', { signal: expect.any(AbortSignal) })
-    expect(wrapper.findAll('select').map((select) => select.element.value)).toEqual(['productization', 'run-old', 'run-new', 'beta'])
-    expect(updateParams).toHaveBeenCalledWith({ testRun: 'productization', baselineInvocation: 'run-old', targetInvocation: 'run-new', test: 'beta' }, { push: false })
+    expect(wrapper.findAll('select').map((select) => select.element.value)).toEqual(['productization', '', 'run-old', 'run-new', 'beta'])
+    expect(updateParams).toHaveBeenCalledWith({ testRun: 'productization', baselineInvocation: 'run-old', targetInvocation: 'run-new', test: 'beta', version: '' }, { push: false })
     wrapper.unmount()
   })
 })

@@ -119,6 +119,22 @@ describe('workflow catalog', () => {
     expect(latest.entries.map(row => row.workflow_id)).toEqual(['error']);
   });
 
+  it('includes both spellings of 3.6 GA in catalog results and workflow history', async () => {
+    const request = catalogRequests([
+      definition('journey', ['aramco']), definition('legacy-journey', ['aramco'])
+    ], [
+      execution('early-access', 'journey', 'aramco', 'FAIL', '17', '3.6.0-ea.1'),
+      execution('ga', 'journey', 'aramco', 'PASS', '16', '3.6.0'),
+      execution('legacy-ga', 'journey', 'aramco', 'PASS', '15', '3.6'),
+      execution('legacy-only', 'legacy-journey', 'aramco', 'PASS', '15', '3.6')
+    ]);
+    const scope = { version: '3.6.0' };
+    const list = await request('', scope);
+    expect(list.entries.map(row => row.latest?.execution_id)).toEqual(['ga', 'legacy-only']);
+    const history = await request('/:branch/:workflowId/runs', scope, 'journey');
+    expect(history.entries.map(row => row.execution_id)).toEqual(['ga', 'legacy-ga']);
+  });
+
   it('filters by primary and additional product areas and sorts all eligible rows before paging', async () => {
     const alpha = { ...definition('alpha', ['aramco']), primary_area: 'Model serving', has_committed_plan: true, tasks_total: 2 };
     const beta = { ...definition('beta', ['release_gate']), primary_area: 'Data science', has_committed_plan: true, tasks_total: 3 };

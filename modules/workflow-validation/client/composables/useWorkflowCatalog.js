@@ -1,4 +1,5 @@
 import { apiRequest } from '@shared/client/services/api'
+import { releaseVersionFromParams } from './useReleaseDefault'
 import { buildQuery } from './useWorkflowValidation'
 
 const API = '/modules/workflow-validation/catalog'
@@ -11,12 +12,14 @@ export const catalogLink = 'font-medium text-blue-700 hover:underline dark:text-
 export function catalogFilters(params = {}) {
   return {
     ...Object.fromEntries(FILTERS.map(key => [key, params[key] || ''])),
+    version: releaseVersionFromParams(params.cursor || params.detailCursor ? { version: params.version ?? '' } : params),
     externalOnly: params.externalOnly === 'false' ? 'false' : 'true'
   }
 }
 
 export function catalogHref(route = 'catalog', params = {}) {
-  return `#/workflow-validation/${route}${buildQuery(params, {})}`
+  const query = new URLSearchParams(Object.entries(params).filter(([key, value]) => value || (key === 'version' && value === '')))
+  return `#/workflow-validation/${route}${query.size ? `?${query}` : ''}`
 }
 
 export function catalogRequest(path, params = {}, signal) {

@@ -7,6 +7,12 @@ function parseVersion(value) {
   return { major: BigInt(match[1]), minor: BigInt(match[2]), patch: match[3] === undefined ? null : BigInt(match[3]),
     stage: match[4]?.toLowerCase() || '', stageNumber: match[5] ? BigInt(match[5]) : 0n };
 }
+function releaseFamily(value) {
+  const label = typeof value === 'string' ? value.trim().replace(/^v(?=\d)/i, '').replace(/[- ._]*ga$/i, '') : '';
+  const version = parseVersion(label);
+  return version ? `${version.major}.${version.minor}` : '';
+}
+
 /** Combine confirmed spelling aliases and the legacy 3.6 label without changing unknown labels. */
 function normalizeVersion(value) {
   const input = typeof value === 'string' ? value.trim() : '';
@@ -48,4 +54,4 @@ function normalizeVersions(values = []) {
 function suiteLabel(value) {
   return String(value || '').replaceAll(/[_-]+/g, ' ').replace(/\b\w/g, letter => letter.toUpperCase());
 }
-export { parseVersion, normalizeVersion, normalizeVersions, versionLabel, compareVersions, suiteLabel };
+export { parseVersion, normalizeVersion, normalizeVersions, versionLabel, compareVersions, suiteLabel, releaseFamily };

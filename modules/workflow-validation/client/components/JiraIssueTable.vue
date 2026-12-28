@@ -15,7 +15,7 @@
         <JiraIssueDetails v-for="issue in issues" :key="issue.id" :issue="issue" v-slot="{ status, assignee, loading: loadingDetails }">
           <tr class="hover:bg-gray-50/70 focus-within:bg-gray-50/70 dark:hover:bg-gray-900/25 dark:focus-within:bg-gray-900/25">
             <td class="align-top">
-              <BugRow :bug="issue" compact show-fbc @open-test="$emit('open-test', $event)">
+              <BugRow :bug="issue" compact :show-fbc="!preview" :preview="preview" @open-test="$emit('open-test', $event)">
                 <template #secondary>
                   <dl class="jira-inline-details mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5 text-xs [overflow-wrap:anywhere]">
                     <dt class="text-gray-500 dark:text-gray-400">Jira status</dt>
@@ -59,7 +59,8 @@ import JiraIssueDetails from './JiraIssueDetails.vue'
 defineProps({
   issues: { type: Array, required: true },
   label: { type: String, required: true },
-  loading: Boolean
+  loading: Boolean,
+  preview: Boolean
 })
 defineEmits(['open-test'])
 

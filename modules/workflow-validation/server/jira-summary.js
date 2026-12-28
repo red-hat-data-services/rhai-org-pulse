@@ -1,5 +1,6 @@
-const { jiraIssueFields, jiraSearchUrl, jiraKeyClause, boundedJiraSearch, withinDeadline } = require('./bug-tickets');
+const { INTERNAL_TEAM_ID, jiraIssueFields, jiraSearchUrl, jiraKeyClause, boundedJiraSearch, withinDeadline } = require('./bug-tickets');
 const { jiraBreakdown } = require('./jira-breakdown');
+const { selectedVersionFamily } = require('./opensearch');
 const { issueUrl } = require('./open-priority-bugs');
 
 const BASE = [
@@ -7,7 +8,7 @@ const BASE = [
   'reporter = "712020:48618307-00f0-4ee7-bfc1-bdece5914703"'
 ];
 const TEAM = '"Team[Team]"';
-const INTERNAL_TEAM = '"702f36f3-00b7-4faf-b734-ea1b6fb6d097"';
+const INTERNAL_TEAM = JSON.stringify(INTERNAL_TEAM_ID);
 const VALIDATION_COMPONENT = '"AI Testing + Workflow Validation"';
 const DEFAULT_SCOPE = [
   ...BASE,
@@ -70,13 +71,14 @@ function releaseKey(value, parseVersion) {
 
 function affectedReleaseKey(name, parseVersion) {
   if (typeof name !== 'string') return null;
-  const label = name.trim().replace(/^rhoai[\s-]+/i, '').replace(/\s+rhoai(?:\s+release)?$/i, '').replace(/\s+ga$/i, '');
+  const label = name.trim().replace(/^rhoai[\s-]+/i, '').replace(/\s+rhoai(?:\s+release)?$/i, '').replace(/[ ._-]+ga$/i, '');
   return releaseKey(label, parseVersion);
 }
 
 function selectRelease(issues, version, parseVersion) {
   if (!version) return { issues, filters: [] };
-  const release = releaseKey(version, parseVersion);
+  const family = selectedVersionFamily(version);
+  const release = family || releaseKey(version, parseVersion);
   const ids = new Set();
   const selected = new Map();
   if (release) {
@@ -84,7 +86,9 @@ function selectRelease(issues, version, parseVersion) {
       const versions = Array.isArray(fields.versions) ? fields.versions : [];
       for (const jiraVersion of versions) {
         const id = String(jiraVersion?.id ?? '');
-        if (!/^\d+$/.test(id) || affectedReleaseKey(jiraVersion?.name, parseVersion) !== release) continue;
+        const affected = affectedReleaseKey(jiraVersion?.name, parseVersion);
+        const matches = family ? affected?.startsWith(`${family}.`) : affected === release;
+        if (!/^\d+$/.test(id) || !matches) continue;
         ids.add(id);
         selected.set(key, fields);
       }

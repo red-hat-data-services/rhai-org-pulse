@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-const { createBugTickets, isInternalJiraIssue } = require('../../server/bug-tickets')
+const { INTERNAL_TEAM_ID, createBugTickets, isInternalJiraIssue } = require('../../server/bug-tickets')
 const { readJiraIssueDecisions, readOpenPriorityBugs } = require('../../server/open-priority-bugs')
 const { readJiraIssueGroups } = require('../../server/jira-breakdown')
 const { BUGS_INDEX, RUNS_INDEX } = require('../../server/opensearch')
@@ -159,29 +159,31 @@ describe('Open Blocker and Critical bugs', () => {
   it('uses one Jira lookup and applies the internal scope to counts, priority bugs, and Jira searches', async () => {
     const component = 'AI Testing + Workflow Validation'
     const fields = { assignee: null, status: { name: 'Open', statusCategory: { key: 'new' } } }
-    const keys = ['RHOAIENG-100723', 'RHAI-2', 'RHAI-3']
+    const keys = ['RHOAIENG-100723', 'RHAI-2', 'RHAI-3', 'RHAI-4']
     const { get, jiraRequest, lookup } = setup({
       findings: keys.map(key => finding(key, 'run-a', 'workflow-a')),
       pages: [{ isLast: true, issues: [
         jiraIssue('RHAI-10253', { ...fields, components: [{ name: component }] }),
         jiraIssue('RHAI-2', { ...fields, labels: ['rca-scope-internal'], components: [] }),
-        jiraIssue('RHAI-3', { ...fields, components: [{ name: 'Storage' }] })
+        jiraIssue('RHAI-3', { ...fields, components: [{ name: 'Storage' }], customfield_10001: { id: 'another-team' } }),
+        jiraIssue('RHAI-4', { ...fields, components: [], customfield_10001: { id: INTERNAL_TEAM_ID } })
       ] }]
     })
     const occurrences = { total: keys }
     const [decisions, visible] = await Promise.all([readJiraIssueDecisions(keys, lookup), get(keys, occurrences, false)])
     const hidden = keys.filter(key => isInternalJiraIssue(decisions.get(key)))
-    expect(hidden).toEqual(['RHOAIENG-100723', 'RHAI-2'])
+    expect(hidden).toEqual(['RHOAIENG-100723', 'RHAI-2', 'RHAI-4'])
+    expect(jiraRequest.mock.calls[0][1].body.fields).toContain('customfield_10001')
     expect(visible).toMatchObject({ total: 1, issues: [{ key: 'RHAI-3' }], breakdown: {
       tickets: { total: 1, open: 1, internal: 0 }, components: [{ label: 'Storage', count: 1 }]
     } })
     expect(issueSearchFilter(visible.breakdown.occurrenceLinks.total)).toBe('key IN (RHAI-3)')
 
     const expanded = await get(keys, occurrences, true)
-    expect(expanded).toMatchObject({ total: 3, breakdown: { tickets: { total: 3, open: 3, internal: 2, openBugs: { unassigned: 3 } } } })
-    expect(issueSearchFilter(expanded.breakdown.occurrenceLinks.total)).toBe('key IN (RHAI-10253, RHAI-2, RHAI-3)')
+    expect(expanded).toMatchObject({ total: 4, breakdown: { tickets: { total: 4, open: 4, internal: 3, openBugs: { unassigned: 4 } } } })
+    expect(issueSearchFilter(expanded.breakdown.occurrenceLinks.total)).toBe('key IN (RHAI-10253, RHAI-2, RHAI-3, RHAI-4)')
     expect(issueSearchFilter(expanded.breakdown.components.find(slice => slice.label === component).url)).toBe('key IN (RHAI-10253)')
-    expect(issueSearchFilter(expanded.breakdown.components.find(slice => slice.label === 'No component').url)).toBe('key IN (RHAI-2)')
+    expect(issueSearchFilter(expanded.breakdown.components.find(slice => slice.label === 'No component').url)).toBe('key IN (RHAI-2, RHAI-4)')
     expect(jiraRequest).toHaveBeenCalledTimes(1)
   })
 

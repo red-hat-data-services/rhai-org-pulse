@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { ref } from 'vue'
 import RecentRunsView from '../../client/views/RecentRunsView.vue'
+import RunBugPreview from '../../client/components/RunBugPreview.vue'
 import { filters, resetFilters } from '../../client/composables/useWorkflowValidation'
 import { apiRequest } from '@shared/client/services/api'
 import fixture from '../fixtures/recent-runs.json'
@@ -34,7 +35,7 @@ describe('Recent Runs', () => {
     expect(request(0).getAll('suites')).toEqual(['aramco', 'release_gate', 'release-gate'])
     expect(Object.fromEntries(request(0))).toMatchObject({ pageSize: '20', includeBugs: 'false', includeBugTickets: 'true', includeSummary: 'true', sortField: 'timestamp', sortDir: 'desc' })
     expect(wrapper.findAll('tbody tr')).toHaveLength(3)
-    expect(wrapper.findAll('thead th').map(cell => cell.attributes('aria-label'))).toEqual(['Test suite', 'Version', 'FBC fragment', 'Executed at (UTC)', 'Issues found', 'Workflows', 'Tasks', 'Passed', 'Failed', 'Skipped', 'Bugs'])
+    expect(wrapper.findAll('thead th').map(cell => cell.attributes('aria-label'))).toEqual(['Test suite', 'Version', 'FBC fragment', 'Executed at (UTC)', 'Workflows', 'Tasks', 'Passed', 'Failed', 'Skipped', 'Total bugs'])
     expect(wrapper.findAll('th button')).toHaveLength(3)
     expect(wrapper.findAll('th select')).toHaveLength(0)
     expect(wrapper.get('button[aria-label="Sort execution time"]').text()).toContain('↓')
@@ -49,14 +50,14 @@ describe('Recent Runs', () => {
   })
 
   it('renders API summary totals and applies the bug filter from page one', async () => {
-    const summary = { suiteRuns: 47, workflows: 100, tasks: 500, passed: 400, failed: 50, skipped: 50, bugs: 7 }
+    const summary = { suiteRuns: 47, workflows: 100, tasks: 500, passed: 400, failed: 50, skipped: 50, bugs: 7, bugOccurrences: { total: 9, opened: 2, existing: 7, unknown: 0 } }
     const row = { ...fixture.rows[0], workflows: 3, tasks: 12, passed: 9, failed: 1, skipped: 2, bugs: 2 }
     apiRequest.mockResolvedValue(page([row], { summary, total: 47, nextCursor: 'next-page' }))
     wrapper = mount(RecentRunsView)
     await flushPromises()
     expect(wrapper.get('[data-testid="summary-suiteRuns"] dd').text()).toBe('47')
-    expect(wrapper.get('[data-testid="summary-bugs"] dd').text()).toBe('7')
-    expect(wrapper.get('tbody tr').findAll('td').slice(5).map(cell => cell.text())).toEqual(['3', '12', '9', '1', '2', '2'])
+    expect(wrapper.findAll('[data-testid="summary-bugs"] dd').map(count => count.text())).toEqual(['9', '2', '7'])
+    expect(wrapper.get('tbody tr').findAll('td').slice(4).map(cell => cell.text())).toEqual(['3', '12', '9', '1', '2', '2'])
     await button('Next').trigger('click')
     await flushPromises()
     expect(request(-1).get('cursor')).toBe('next-page')
@@ -104,31 +105,27 @@ describe('Recent Runs', () => {
     }
   })
 
-  it('opens Jira separately from row navigation and distinguishes empty from unavailable tickets', async () => {
-    const url = 'https://redhat.atlassian.net/issues/?jql=' + encodeURIComponent('key IN (RHOAIENG-1) AND (labels IS EMPTY OR labels NOT IN ("rca-scope-internal"))')
-    apiRequest.mockResolvedValueOnce(page(fixture.rows.map((row, index) => ({ ...row,
-      bugTickets: index === 0 ? { status: 'ready', url } : { status: index === 1 ? 'empty' : 'unavailable' }
+  it('opens the run preview without navigating and keeps zero and unavailable counts distinct', async () => {
+    const total = { tickets: [{ key: 'RHOAIENG-1' }], search: 'https://redhat.atlassian.net/issues/' }
+    apiRequest.mockResolvedValueOnce(page(fixture.rows.map((row, index) => ({ ...row, bugs: [1, 0, null][index],
+      bugTickets: index === 0 ? { status: 'ready', outcomes: { opened: 1, existing: 0 }, previews: { total } }
+        : { status: index === 1 ? 'empty' : 'unavailable' }
     }))))
     const nav = { navigateTo: vi.fn() }
-    wrapper = mount(RecentRunsView, { global: { provide: { moduleNav: nav } } })
+    wrapper = mount(RecentRunsView, { global: { provide: { moduleNav: nav }, stubs: { RunBugPreview: true } } })
     await flushPromises()
-    const link = wrapper.get('tbody a')
-    expect(link.attributes()).toMatchObject({ href: url, target: '_blank', rel: 'noopener noreferrer' })
-    await link.trigger('click')
-    await link.trigger('keydown.enter')
+    const trigger = wrapper.get('tbody button[aria-label="Preview total Jira issues"]')
+    await trigger.trigger('click')
+    await trigger.trigger('keydown.enter')
     expect(nav.navigateTo).not.toHaveBeenCalled()
-    expect(wrapper.text()).toContain('No issues recorded')
-    expect(wrapper.text()).toContain('Issues unavailable')
+    expect(wrapper.getComponent(RunBugPreview).props('preview')).toMatchObject(total)
+    const cells = wrapper.findAll('tbody tr').map(row => row.findAll('td').at(-1))
+    expect(cells[1].find('button').exists()).toBe(false)
+    expect(cells[1].get('div > span').text()).toBe('0')
+    expect(cells[2].text()).toBe('—')
+    expect(cells[2].find('button').exists()).toBe(false)
     await wrapper.get('tbody tr td').trigger('click')
     expect(nav.navigateTo).toHaveBeenCalledTimes(1)
-  })
-
-  it('does not render an unsafe ticket URL', async () => {
-    apiRequest.mockResolvedValueOnce(page([{ ...fixture.rows[0], bugTickets: { status: 'ready', url: 'javascript:alert(1)' } }]))
-    wrapper = mount(RecentRunsView)
-    await flushPromises()
-    expect(wrapper.find('tbody a').exists()).toBe(false)
-    expect(wrapper.text()).toContain('Issues unavailable')
   })
 
   it('visits subsequent and previous pages without applying shared filters', async () => {
@@ -179,15 +176,17 @@ describe('Recent Runs', () => {
     expect(filters.version).toBe('')
   })
 
-  it('shows only the latest suite results and Jira link when requests finish out of order', async () => {
+  it('uses only the latest preview and suite results when requests finish out of order', async () => {
     const params = ref({ recentSuites: '["aramco","release_gate"]', recentExternalOnly: 'false' })
     const nav = { params, updateParams: values => { params.value = { ...params.value, ...values } } }
-    const jira = key => `https://jira.example.test/issues/?jql=key%20%3D%20${key}`
-    apiRequest.mockResolvedValueOnce(page(fixture.rows, { summary: { bugs: 1, bugUrl: jira('OLD-1') } }))
-    wrapper = mount(RecentRunsView, { global: { provide: { moduleNav: nav } } })
+    const jira = key => ({
+      bugOccurrences: { total: 1 }, bugPreviews: { total: { tickets: [{ key }], search: `https://jira.example.test/issues/?jql=key%20%3D%20${key}` } }
+    })
+    apiRequest.mockResolvedValueOnce(page(fixture.rows, { summary: jira('OLD-1') }))
+    wrapper = mount(RecentRunsView, { global: { provide: { moduleNav: nav }, stubs: { RunBugPreview: true } } })
     await flushPromises()
     const total = wrapper.get('[data-testid="summary-bugs"]')
-    expect(total.get('a').attributes('href')).toBe(jira('OLD-1'))
+    expect(total.get('button[aria-label="Preview total Jira issues"]').exists()).toBe(true)
     let finishFirst, finishSecond
     apiRequest.mockImplementationOnce(() => new Promise(resolve => { finishFirst = resolve }))
       .mockImplementationOnce(() => new Promise(resolve => { finishSecond = resolve }))
@@ -195,13 +194,14 @@ describe('Recent Runs', () => {
     const suite = name => wrapper.findAll('[role="group"] label').find(label => label.text() === name).get('input')
     await suite('Release Gate').setValue(false)
     await suite('Exploratory Specs').setValue(true)
-    expect(total.find('a').exists()).toBe(false)
-    finishSecond(page([{ ...fixture.rows[0], invocationId: 'latest' }], { summary: { bugs: 2, bugUrl: jira('LATEST-1') } }))
+    expect(total.find('button[aria-label="Preview total Jira issues"]').exists()).toBe(false)
+    finishSecond(page([{ ...fixture.rows[0], invocationId: 'latest' }], { summary: jira('LATEST-1') }))
     await flushPromises()
-    finishFirst(page([{ ...fixture.rows[0], invocationId: 'stale' }], { summary: { bugs: 1, bugUrl: jira('STALE-1') } }))
+    finishFirst(page([{ ...fixture.rows[0], invocationId: 'stale' }], { summary: jira('STALE-1') }))
     await flushPromises()
     expect(wrapper.get('tbody tr').text()).toContain('latest')
-    expect(total.get('a').attributes('href')).toBe(jira('LATEST-1'))
+    await total.get('button[aria-label="Preview total Jira issues"]').trigger('click')
+    expect(wrapper.getComponent(RunBugPreview).props('preview').tickets).toEqual([{ key: 'LATEST-1' }])
     expect(params.value.recentSuites).toBe('["aramco","exploratory_specs"]')
   })
 
@@ -411,7 +411,7 @@ describe('Recent Runs', () => {
     wrapper = mountView()
     await flushPromises()
     expect(wrapper.text()).toContain('Showing 21–40 of 47 runs')
-    expect(wrapper.get('button[aria-controls]').text()).toContain('3.6.0')
+    expect(wrapper.get('button[aria-controls]').text()).toContain('3.6 GA')
     for (let reload = 0; reload < 2; reload++) {
       await button('Refresh').trigger('click')
       await flushPromises()
@@ -620,11 +620,11 @@ describe('Recent Runs', () => {
     wrapper = mount(RecentRunsView)
     await flushPromises()
     const [suiteRun, withoutIds, adHoc] = wrapper.findAll('tbody tr')
-    const workflows = row => row.findAll('td')[5]
+    const workflows = row => row.findAll('td')[4]
     expect(suiteRun.get('[data-testid="run-kind"]').text()).toBe('Suite run')
     expect(workflows(suiteRun).get('span').text()).toBe('2 / 3')
     expect(workflows(suiteRun).get('[data-testid="run-workflows-missing"]').text()).toBe('1 without a result')
-    expect(suiteRun.findAll('td')[9].text()).toBe(String(suiteRuns.rows[0].skipped))
+    expect(suiteRun.findAll('td')[8].text()).toBe(String(suiteRuns.rows[0].skipped))
     expect(workflows(suiteRun).attributes('title')).toBe('No result recorded for Fraud Detection Workflow Validation Spec')
     expect(withoutIds.get('[data-testid="run-kind"]').text()).toBe('Suite run')
     expect(workflows(withoutIds).get('span').text()).toBe('— / 3')
@@ -632,7 +632,7 @@ describe('Recent Runs', () => {
     expect(workflows(withoutIds).attributes('title')).toBe('Suite coverage is unavailable for this run.')
     // An ad hoc run keeps every result; it only has no expected count.
     expect(adHoc.get('[data-testid="run-kind"]').text()).toBe('Ad hoc')
-    expect(adHoc.findAll('td').slice(5).map(cell => cell.text())).toEqual(['1', '4', '4', '0', '0', '0'])
+    expect(adHoc.findAll('td').slice(4).map(cell => cell.get('span').text())).toEqual(['1', '4', '4', '0', '0', '0'])
     expect(workflows(adHoc).attributes('title')).toBeUndefined()
     apiRequest.mockResolvedValue(page([{ ...suiteRuns.rows[0], workflowsRan: 3, workflowsMissing: [] }]))
     await button('Refresh').trigger('click')

@@ -30,8 +30,8 @@
               <span v-if="!loading" class="text-xs text-gray-500 dark:text-gray-400">
                 <JiraCountLink :value="page.total"
                   :url="distinct ? runLinks?.tickets : runLinks?.total"
-                  label="issues in this activity view" :suffix="distinct ? 'issues' : 'occurrences'" />
-                <span class="ml-2">From run records</span>
+                  label="issues linked to runs" :suffix="distinct ? 'issues' : 'occurrences'" />
+                <span class="ml-2">Linked to runs</span>
               </span>
             </div>
             <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300 cursor-pointer">
@@ -52,6 +52,8 @@
 <script setup>
 import { computed, inject, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ServerCrash as ServerCrashIcon } from 'lucide-vue-next'
+import { jiraDateFilter, singleFilterValue, useSharedWorkflowFilters } from '../composables/useSharedWorkflowFilters'
+import { releaseVersionFromParams } from '../composables/useReleaseDefault'
 import JiraFilterBar from '../components/JiraFilterBar.vue'
 import JiraIssueCounts from '../components/JiraIssueCounts.vue'
 import JiraCountLink from '../components/JiraCountLink.vue'
@@ -67,19 +69,36 @@ import { useWorkflowValidation } from '../composables/useWorkflowValidation'
 const { getBugs, getJiraSummary } = useWorkflowValidation()
 const nav = inject('moduleNav')
 const initialParams = nav?.params?.value || {}
+const sharedFilters = useSharedWorkflowFilters(nav)
 function filtersFromParams(params) {
-  const hasDates = Boolean(params.dateFrom || params.dateTo)
+  const savedDates = jiraDateFilter(params)
+  const hasSavedScope = ['jiraScope', 'testSuite', 'invocationId', 'version', 'dateFrom', 'dateTo', 'datePreset']
+    .some(key => Object.hasOwn(params, key))
+  const dates = hasSavedScope ? savedDates : jiraDateFilter(sharedFilters.dates)
+  const testSuite = params.testSuite ?? (hasSavedScope ? '' : singleFilterValue(sharedFilters.suites) ?? '')
+  const selectedVersion = params.version ?? (hasSavedScope ? '' : singleFilterValue(sharedFilters.versions))
+  const datePreset = dates?.datePreset || '90'
+  const dateFrom = params.dateFrom ?? dates?.dateFrom ?? ''
+  const dateTo = params.dateTo ?? dates?.dateTo ?? ''
+  const hasDates = Boolean(dateFrom || dateTo || dates)
+  const version = releaseVersionFromParams({ version: selectedVersion })
+  let jiraScope = params.jiraScope
+  if (!jiraScope) {
+    if (testSuite) jiraScope = 'suite'
+    else if (version && (selectedVersion || !hasDates)) jiraScope = 'release'
+    else jiraScope = hasDates ? 'date' : 'all'
+  }
   return {
-    jiraScope: params.jiraScope || (params.testSuite ? 'suite' : params.version ? 'release' : hasDates ? 'date' : 'all'),
+    jiraScope,
     jiraSuiteMode: params.jiraSuiteMode || (hasDates && !params.invocationId ? 'date' : 'run'),
-    version: params.version || '',
-    testSuite: params.testSuite || '',
+    version: ['release', 'all'].includes(jiraScope) ? version : '',
+    testSuite,
     invocationId: params.invocationId || '',
     q: params.q || '',
     includeInternal: params.includeInternal === 'true',
-    datePreset: params.datePreset || '90',
-    dateFrom: params.dateFrom || '',
-    dateTo: params.dateTo || ''
+    datePreset,
+    dateFrom,
+    dateTo
   }
 }
 const filters = ref(filtersFromParams(initialParams))

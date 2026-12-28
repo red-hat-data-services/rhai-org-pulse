@@ -1,6 +1,7 @@
 /** Lightweight filtering and pagination of complete suite/invocation run groups. */
 const { createHash } = require('node:crypto');
 const { summarizeRuns } = require('./run-summary');
+const { selectedVersionFamily } = require('./opensearch');
 const PREPARED_RUN_LIMIT = 300;
 const DEFAULT_ADJACENT_PAGE_COUNT = 2;
 const MAX_ADJACENT_PAGE_COUNT = 3;
@@ -14,7 +15,7 @@ function paginationFields(row) {
 }
 
 /** Create paging helpers with the same release rules used by the client. */
-module.exports = function createRecentRuns({ parseVersion, normalizeVersion, normalizeVersions, compareVersions, suiteLabel }) {
+module.exports = function createRecentRuns({ parseVersion, normalizeVersion, normalizeVersions, compareVersions, suiteLabel, releaseFamily }) {
   const SORT_FIELDS = ['timestamp', 'version', 'suite', 'buildDate'];
   /** Reject an invalid paged request with a client-facing BAD_REQUEST error. */
   function invalid(message) { const error = new Error(message); error.code = 'BAD_REQUEST'; throw error; }
@@ -134,10 +135,12 @@ module.exports = function createRecentRuns({ parseVersion, normalizeVersion, nor
   function selectRuns(rows, filters) {
     const from = filters.dateFrom ? Date.parse(`${filters.dateFrom}T00:00:00Z`) : null;
     const until = filters.dateTo ? Date.parse(`${filters.dateTo}T00:00:00Z`) + 86400000 : null;
+    const families = new Set(filters.versions.map(selectedVersionFamily).filter(Boolean));
     return rows.filter(row => {
       if (!hasRunIdentity(row)) return false;
       const recorded = time(row.timestamp ?? row.announcedAt);
-      return (!filters.versions.length || filters.versions.includes(normalizeVersion(row.rhoaiVersion)))
+      return (!filters.versions.length || filters.versions.includes(normalizeVersion(row.rhoaiVersion))
+        || (families.size > 0 && families.has(releaseFamily(row.rhoaiVersion))))
         && (!filters.suite || row.suite === filters.suite) && (!filters.suites || filters.suites.includes(row.suite))
         && (!filters.runQuery || row.invocationId.toLowerCase().includes(filters.runQuery))
         && (!filters.suiteRunsOnly || row.suiteRun === true)

@@ -102,6 +102,13 @@ describe('OpenSearch runtime client', () => {
       .toBe('https://search.example')
   })
 
+  it('queries both legacy and current 3.6 GA spellings without including EA phases', () => {
+    for (const version of ['3.6', '3.6.0']) {
+      expect(runFilters({ version }).bool.filter).toEqual([{ terms: { rhoai_version: ['3.6', '3.6.0'] } }])
+    }
+    expect(runFilters({ version: '3.6.0-ea.1' }).bool.filter).toEqual([{ term: { rhoai_version: '3.6.0-ea.1' } }])
+  })
+
   it('rejects invalid, non-HTTP, and credential-bearing endpoint configuration', () => {
     expect(() => getOpenSearchConfig({}, { WORKFLOW_VALIDATION_OPENSEARCH_URL: 'not a URL' }))
       .toThrow(/valid HTTP/)

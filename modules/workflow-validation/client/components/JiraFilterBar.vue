@@ -30,8 +30,9 @@
       </template>
 
       <label v-if="filters.jiraScope === 'all' || filters.jiraScope === 'release'" :class="labelClass">RHOAI Version
-        <select v-model="filters.version" aria-label="RHOAI Version" :class="inputClass" @change="emitChange">
-          <option v-if="filters.jiraScope === 'all'" value="">All versions</option>
+        <select v-model="filters.version" aria-label="RHOAI Version" :class="inputClass" @change="changeVersion">
+          <option value="">All versions</option>
+          <option v-for="version in releaseVersionChoices([filters.version])" :key="version" :value="version">{{ releaseVersionLabel(version) }}</option>
           <option v-for="version in options.versions" :key="version.value" :value="version.value">{{ version.value }}</option>
         </select>
       </label>
@@ -79,11 +80,14 @@
 </template>
 
 <script setup>
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { inject, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Search as SearchIcon } from 'lucide-vue-next'
-import { defaultDateRange, formatDate, formatSuiteName, highestNumberedVersion, useWorkflowValidation } from '../composables/useWorkflowValidation'
+import { defaultDateRange, formatDate, formatSuiteName, useWorkflowValidation } from '../composables/useWorkflowValidation'
+import { jiraDateFilter, singleFilterValue, suiteOption, useSharedWorkflowFilters, versionOption } from '../composables/useSharedWorkflowFilters'
+import { initialReleaseVersion, releaseVersionChoices, releaseVersionLabel } from '../composables/useReleaseDefault'
 import { compareVersions } from '../../lib/versions'
 
+const sharedFilters = useSharedWorkflowFilters(inject('moduleNav', null))
 const filters = defineModel('filters', { type: Object, required: true })
 const search = ref(filters.value.q)
 const emit = defineEmits(['change'])
@@ -137,6 +141,7 @@ async function loadSelection() {
 }
 
 function changeSuite() {
+  sharedFilters.suites = filters.value.testSuite ? [filters.value.testSuite] : []
   filters.value.invocationId = ''
   loadSelection()
 }
@@ -144,8 +149,7 @@ function changeSuite() {
 function changeSuiteMode() {
   filters.value.invocationId = ''
   if (filters.value.jiraSuiteMode === 'date') {
-    filters.value.datePreset = '90'
-    Object.assign(filters.value, defaultDateRange(90))
+    restoreDates()
   } else {
     filters.value.dateFrom = ''
     filters.value.dateTo = ''
@@ -161,24 +165,44 @@ function changeScope() {
   filters.value.dateFrom = ''
   filters.value.dateTo = ''
   if (filters.value.jiraScope === 'suite') {
-    filters.value.testSuite = options.value.testSuites[0]?.value || ''
-  } else {
-    if (filters.value.jiraScope === 'release') filters.value.version = highestNumberedVersion(options.value.versions) || ''
-    if (filters.value.jiraScope === 'date') {
-      filters.value.datePreset = '90'
-      Object.assign(filters.value, defaultDateRange(90))
-    }
+    filters.value.testSuite = suiteOption(singleFilterValue(sharedFilters.suites), options.value.testSuites) || options.value.testSuites[0]?.value || ''
+  } else if (filters.value.jiraScope === 'release') {
+    const version = singleFilterValue(sharedFilters.versions) ?? initialReleaseVersion()
+    filters.value.version = versionOption(version, options.value.versions)
+  } else if (filters.value.jiraScope === 'date') {
+    restoreDates()
   }
   loadSelection()
 }
 
+function restoreDates() {
+  const saved = jiraDateFilter(sharedFilters.dates)
+  const datePreset = saved?.datePreset || '90'
+  const bounds = saved && (datePreset === 'custom' || saved.dateFrom || saved.dateTo)
+    ? { dateFrom: saved.dateFrom, dateTo: saved.dateTo }
+    : defaultDateRange(Number(datePreset))
+  Object.assign(filters.value, { datePreset, ...bounds })
+}
+
+function changeVersion() {
+  sharedFilters.versions = filters.value.version ? [filters.value.version] : []
+  emitChange()
+}
+
+function rememberDates() {
+  const { datePreset, dateFrom, dateTo } = filters.value
+  if (!(dateFrom && dateTo && dateFrom > dateTo)) sharedFilters.dates = { datePreset, dateFrom, dateTo }
+}
+
 function applyDatePreset() {
   if (filters.value.datePreset !== 'custom') Object.assign(filters.value, defaultDateRange(Number(filters.value.datePreset)))
+  rememberDates()
   loadSelection()
 }
 
 function useCustomDates() {
   filters.value.datePreset = 'custom'
+  rememberDates()
   loadSelection()
 }
 
@@ -194,7 +218,7 @@ async function initialize() {
       testSuites: response.testSuites,
       versions: [...versions].sort((a, b) => compareVersions(b, a)).map(value => ({ value }))
     }
-    if (filters.value.version === '3.6') filters.value.version = '3.6.0'
+    filters.value.version = versionOption(filters.value.version, options.value.versions)
   } catch {
     if (request === selectionRequest) {
       loadError.value = true
@@ -205,10 +229,12 @@ async function initialize() {
   initialized.value = true
   if (filters.value.jiraScope === 'suite') {
     filters.value.version = ''
-    if (!filters.value.testSuite) filters.value.testSuite = options.value.testSuites[0]?.value || ''
+    filters.value.testSuite = suiteOption(filters.value.testSuite, options.value.testSuites) || options.value.testSuites[0]?.value || ''
     if (filters.value.jiraSuiteMode === 'date') {
       filters.value.invocationId = ''
-      if (!filters.value.dateFrom && !filters.value.dateTo) Object.assign(filters.value, defaultDateRange(90))
+      if (!filters.value.dateFrom && !filters.value.dateTo && filters.value.datePreset !== 'custom') {
+        Object.assign(filters.value, defaultDateRange(Number(filters.value.datePreset) || 90))
+      }
     } else {
       filters.value.dateFrom = ''
       filters.value.dateTo = ''
@@ -221,9 +247,6 @@ async function initialize() {
       Object.assign(filters.value, defaultDateRange(Number(filters.value.datePreset) || 90))
     }
   } else {
-    if (filters.value.jiraScope === 'release' && !filters.value.version) {
-      filters.value.version = highestNumberedVersion(options.value.versions) || ''
-    }
     filters.value.testSuite = ''
     filters.value.invocationId = ''
     filters.value.dateFrom = ''

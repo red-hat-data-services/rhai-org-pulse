@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import FilterBar from '../../client/components/FilterBar.vue'
 import {
+  buildQuery,
   compareVersionNumbers,
   defaultDateRange,
   displayedOutcomeCounts,
@@ -14,10 +15,12 @@ import {
   resetFilters,
   useWorkflowValidation
 } from '../../client/composables/useWorkflowValidation'
+import { loadReleaseDefault, SCHEDULED_RELEASE } from '../../client/composables/useReleaseDefault'
 import { apiRequest } from '@shared/client/services/api'
 
 vi.mock('@shared/client/services/api', () => ({
   apiRequest: vi.fn((path) => {
+    if (path.endsWith('/release-default')) return Promise.resolve({ release: { family: '3.7' } })
     if (path.endsWith('/filters')) return Promise.resolve({
       versions: [
         { value: 'release-3.9.20', count: 1 },
@@ -88,13 +91,16 @@ describe('workflow-validation default version filter', () => {
     ], recordedTestOutcome)).toEqual({ pass: 1, fail: 2, skip: 1 })
   })
 
-  it('selects the highest numbered version before filtered data is requested', async () => {
+  it('shares the release lookup and respects an explicit All versions selection', async () => {
+    await Promise.all([loadReleaseDefault(), loadReleaseDefault()])
     const wrapper = mount(FilterBar)
-    await vi.waitFor(() => expect(filters.version).toBe('version 3.10.1-rc2'))
+    await vi.waitFor(() => expect(wrapper.find('select').text()).toContain('3.7 (all phases)'))
 
+    expect(apiRequest.mock.calls.filter(([path]) => path.endsWith('/release-default'))).toHaveLength(1)
+    expect(buildQuery({ version: SCHEDULED_RELEASE }, {})).toBe('?version=family%3A3.7')
     await useWorkflowValidation().getOverview()
-
-    expect(apiRequest).toHaveBeenCalledWith(expect.stringContaining('version=version+3.10.1-rc2'))
+    expect(filters.version).toBe('')
+    expect(apiRequest).toHaveBeenCalledWith(expect.stringMatching(/\/overview(?:\?(?!.*version=).*)?$/))
     wrapper.unmount()
   })
 })

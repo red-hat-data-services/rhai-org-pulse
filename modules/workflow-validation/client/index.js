@@ -3,8 +3,12 @@ import WorkflowLoadProgress from './components/WorkflowLoadProgress.vue'
 import { createWorkflowLoadProgress, WORKFLOW_LOAD_PROGRESS } from './composables/useWorkflowLoadProgress'
 import { createJiraIssueDetailsLoader, JIRA_ISSUE_DETAILS } from './composables/useJiraIssueDetails'
 
-function trackedView(label, load) {
-  const view = defineAsyncComponent(load)
+import { loadReleaseDefault } from './composables/useReleaseDefault'
+
+function trackedView(label, load, usesReleaseDefault = false) {
+  const view = defineAsyncComponent(usesReleaseDefault
+    ? async () => (await Promise.all([load(), loadReleaseDefault()]))[0]
+    : load)
   return markRaw(defineComponent({
     inheritAttrs: false,
     setup(_, { attrs }) {
@@ -19,14 +23,14 @@ function trackedView(label, load) {
 }
 
 export const routes = {
-  'recent-runs': trackedView(null, () => import('./views/RecentRunsView.vue')),
-  'catalog': trackedView(null, () => import('./views/WorkflowCatalogView.vue')),
-  'catalog-detail': trackedView(null, () => import('./views/WorkflowCatalogDetail.vue')),
-  'overview': trackedView(null, () => import('./views/OverviewView.vue')),
-  'runs': trackedView('Loading test runs…', () => import('./views/RunsView.vue')),
+  'recent-runs': trackedView(null, () => import('./views/RecentRunsView.vue'), true),
+  'catalog': trackedView(null, () => import('./views/WorkflowCatalogView.vue'), true),
+  'catalog-detail': trackedView(null, () => import('./views/WorkflowCatalogDetail.vue'), true),
+  'overview': trackedView(null, () => import('./views/OverviewView.vue'), true),
+  'runs': trackedView('Loading test runs…', () => import('./views/RunsView.vue'), true),
   'run-detail': trackedView(null, () => import('./views/RunDetailView.vue')),
-  'compare': trackedView(null, () => import('./views/CompareView.vue')),
-  'workflows': trackedView(null, () => import('./views/WorkflowsView.vue')),
-  'workflow-history': trackedView(null, () => import('./views/WorkflowHistoryView.vue')),
-  'activity': trackedView(null, () => import('./views/ActivityView.vue'))
+  'compare': trackedView(null, () => import('./views/CompareView.vue'), true),
+  'workflows': trackedView(null, () => import('./views/WorkflowsView.vue'), true),
+  'workflow-history': trackedView(null, () => import('./views/WorkflowHistoryView.vue'), true),
+  'activity': trackedView(null, () => import('./views/ActivityView.vue'), true)
 }

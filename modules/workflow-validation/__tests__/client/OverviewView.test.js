@@ -246,13 +246,13 @@ describe('Workflow Validation OverviewView', () => {
     await filter.vm.$nextTick()
 
     await vi.waitFor(() => expect(filters.invocationId).toBe('invocation-2'))
-    expect(filters.version).toBe('3.6.0')
+    expect(filters.version).toBe('')
     expect(filter.get('select[aria-label="Test Suite"]').element.value).toBe('productization')
     expect(filters.invocationId).toBe('invocation-2')
     expect(filter.get('select[aria-label="Test Run"]').text()).toContain('Sep 15, 2026')
     expect(filter.find('select[aria-label="Date range"]').exists()).toBe(false)
     expect(filter.get('button').text()).toBe('Latest')
-    expect(apiRequest.mock.calls.some(([path]) => path.includes('/test-suites?version=3.6.0'))).toBe(true)
+    expect(apiRequest.mock.calls.some(([path]) => path.includes('/test-suites') && !path.includes('version='))).toBe(true)
     filter.unmount()
   })
 

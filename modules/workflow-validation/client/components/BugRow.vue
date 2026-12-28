@@ -12,7 +12,7 @@
       <span v-else-if="bug.bug_key" class="font-mono text-sm font-semibold text-gray-700 dark:text-gray-200"
         :class="compact ? 'min-w-0 [overflow-wrap:anywhere]' : 'shrink-0'">{{ bug.bug_key }}</span>
       <span v-if="bug.occurrenceCount > 1" class="text-xs text-gray-500 dark:text-gray-400">{{ bug.occurrenceCount }} occurrences</span>
-      <span
+      <span v-if="!preview"
         class="inline-block rounded-full px-2.5 py-0.5 text-[0.68rem] font-semibold"
         :class="compact ? 'bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200' : 'wv-tinted-badge'"
         :style="compact ? undefined : { '--wv-tone': `var(--wv-${issueOutcome.tone})` }"
@@ -23,7 +23,7 @@
         :class="compact ? 'basis-full leading-snug' : 'flex-1 sm:min-w-[200px]'">{{ bug.error_summary || '—' }}</p>
     </div>
     <slot name="secondary" />
-    <div class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500 dark:text-gray-400" :class="{ '[overflow-wrap:anywhere]': compact }">
+    <div v-if="!preview" class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500 dark:text-gray-400" :class="{ '[overflow-wrap:anywhere]': compact }">
       <span v-if="bug.category">Finding category: {{ String(bug.category).replaceAll('_', ' ') }}</span>
       <span v-if="!compact && (bug.rhoaieng_component || bug.component)">Jira component: {{ bug.rhoaieng_component || bug.component }}</span>
       <span v-if="bug.execution_rhoai_version || bug.rhoai_version">Version {{ bug.execution_rhoai_version || bug.rhoai_version }}</span>
@@ -80,7 +80,8 @@ import { hasJiraId, isVisibleFinding } from '../utils/product-bugs'
 const props = defineProps({
   bug: { type: Object, required: true },
   showFbc: { type: Boolean, default: false },
-  compact: { type: Boolean, default: false }
+  compact: { type: Boolean, default: false },
+  preview: Boolean
 })
 defineEmits(['open-test'])
 

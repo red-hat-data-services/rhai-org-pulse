@@ -1,6 +1,6 @@
 /** Project OpenSearch counters without treating missing telemetry as zero. */
 const { RUNS_INDEX, TASKS_INDEX, readAll } = require('./opensearch');
-const { bugSearchUrl, boundedJiraSearch } = require('./bug-tickets');
+const { bugSearchUrl, boundedJiraSearch, bugPreviews } = require('./bug-tickets');
 const TASK_FIELDS = { tasks: 'tasks_total', passed: 'tasks_passed', failed: 'tasks_failed', skipped: 'tasks_skipped' };
 const VERDICT_OUTCOMES = new Map([
   ['PASS', 'passed'], ['FAIL', 'failed'], ['SKIP', 'skipped'], ['SKIPPED', 'skipped'], ['ERROR', 'errors']
@@ -160,17 +160,40 @@ function summarizeWorkflowCoverage(rows) {
     missing: unavailable ? null : missing, suiteRuns, verifiedRuns, unavailableRuns };
 }
 
-/** Sum every selected suite run; count a Jira key once across the selection. */
+function summarizeBugOccurrences(rows, incomplete) {
+  const counts = { total: 0, opened: 0, existing: 0, unknown: 0 };
+  for (const row of rows) {
+    const total = row._bugKeys?.length ?? 0;
+    const { opened = 0, existing = 0 } = row._bugOccurrences ?? {};
+    counts.total += total;
+    counts.opened += opened;
+    counts.existing += existing;
+    counts.unknown += total - opened - existing;
+  }
+  return incomplete && counts.total === 0 ? null : counts;
+}
+
+function summarizeBugPreviews(rows, jiraHost) {
+  if (!rows.some(row => row._bugGroups) || rows.some(row => row._bugKeys?.length && !row._bugGroups)) return {};
+  const groups = Object.fromEntries(['opened', 'existing', 'unknown'].map(outcome =>
+    [outcome, rows.flatMap(row => row._bugGroups?.[outcome] || [])]));
+  return bugPreviews(jiraHost, groups, { summary: true });
+}
+
+/** Sum occurrences across runs and keep a distinct set of issue keys for Jira. */
 function summarizeRuns(rows, jiraHost, bugsIncomplete) {
   const sum = key => rows.every(row => isCount(row[key])) ? rows.reduce((total, row) => total + row[key], 0) : null;
   const keys = [...new Set(rows.flatMap(row => row._bugKeys || []))].sort();
   const search = boundedJiraSearch(bugSearchUrl(jiraHost, keys, { summary: true }));
   const bugUrl = typeof search === 'string' ? search : search?.url;
   const bugJql = search?.jql;
+  const previews = summarizeBugPreviews(rows, jiraHost);
   return { suiteRuns: rows.length, workflows: sum('workflows'), workflowOutcomes: sumWorkflowOutcomes(rows),
     workflowCoverage: summarizeWorkflowCoverage(rows),
     ...Object.fromEntries(Object.keys(TASK_FIELDS).map(key => [key, sum(key)])),
     bugs: bugsIncomplete && !keys.length ? null : keys.length,
+    bugOccurrences: summarizeBugOccurrences(rows, bugsIncomplete),
+    ...(Object.keys(previews).length ? { bugPreviews: previews } : {}),
     ...(bugsIncomplete ? { bugsIncomplete: true } : {}), ...(bugUrl ? { bugUrl } : {}), ...(bugJql ? { bugJql } : {}) };
 }
 

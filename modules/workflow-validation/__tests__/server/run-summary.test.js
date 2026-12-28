@@ -15,11 +15,11 @@ const executions = [
   execution('run-c', 'older', { verdict: 'ERROR', tasks_total: 3, tasks_passed: 3, tasks_failed: 0, tasks_skipped: 0 }, '3.5.2')
 ]
 const findings = [
-  { run_id: 'run-a', workflow: 'repeated', bug_key: 'RHOAIENG-1' },
-  { run_id: 'run-a', impacted_workflows: ['other'], bug_key: 'RHOAIENG-1' },
+  { run_id: 'run-a', workflow: 'repeated', bug_key: 'RHOAIENG-1', action: 'FILED' },
+  { run_id: 'run-a', impacted_workflows: ['other'], bug_key: 'RHOAIENG-1', action: 'MATCH' },
   { run_id: 'run-a', workflow: 'other', bug_key: 'RHOAIENG-2' },
-  { run_id: 'run-a', workflow: 'other', bug_key: 'RHOAIENG-4' },
-  { run_id: 'run-b', workflow: 'legacy', bug_key: 'RHOAIENG-1' }
+  { run_id: 'run-a', workflow: 'other', bug_key: 'RHOAIENG-4', action: 'EXISTING' },
+  { run_id: 'run-b', workflow: 'legacy', bug_key: 'RHOAIENG-1', action: 'MATCH' }
 ]
 const json = data => ({ ok: true, json: async () => data })
 const hits = data => ({ hits: { hits: data.map(_source => ({ _source })) } })
@@ -230,6 +230,7 @@ describe('Recent Runs version summary API', () => {
     expect(first.statusCode).toBe(200)
     expect(first.body.summary).toMatchObject({ suiteRuns: 3, workflows: 5, tasks: 17, passed: 10, failed: 3, skipped: 4, bugs: 2 })
     expect(first.body.summary.workflowOutcomes).toEqual({ passed: 2, failed: 1, skipped: 1, errors: 1, unknown: 0 })
+    expect(first.body.summary.bugOccurrences).toEqual({ total: 3, opened: 1, existing: 2, unknown: 0 })
     expect(new URL(first.body.summary.bugUrl).searchParams.get('jql')).toBe(
       'key IN (RHOAIENG-1, RHOAIENG-4) AND (labels IS EMPTY OR labels NOT IN ("rca-scope-internal")) AND (component IS EMPTY OR component NOT IN ("AI Testing + Workflow Validation")) ORDER BY created DESC')
     expect(first.body.rows[0]).toMatchObject({ invocationId: 'run-a', rhoaiVersion: '3.7.0-ea.1', workflows: 3, tasks: 12, passed: 6, failed: 3, skipped: 3, bugs: 2 })
@@ -304,6 +305,7 @@ describe('Recent Runs version summary API', () => {
     expect(second.body.nextCursor).toBeNull()
     expect((await get({ runQuery: 'run-c', dateFrom: '2026-11-19' })).body.summary).toMatchObject({ suiteRuns: 1, bugs: 0 })
     const narrow = await get({ suites: ['release_gate', 'aramco'], runQuery: 'run-b', dateTo: '2026-11-19' })
+    expect(narrow.body.summary.bugOccurrences).toEqual({ total: 1, opened: 0, existing: 1, unknown: 0 })
     expect(new URL(narrow.body.summary.bugUrl).searchParams.get('jql')).toMatch(/^key IN \(RHOAIENG-1\) /)
     expect((await get({ cursor: first.body.nextCursor })).statusCode).toBe(400)
   })
@@ -312,9 +314,10 @@ describe('Recent Runs version summary API', () => {
     const { get } = setup({ missingIssue: true })
     const result = await get({ bugsOnly: 'true' })
     expect(result.body).toMatchObject({ total: 1, bugFilterIncomplete: true, summary: { bugs: 1, bugsIncomplete: true, suiteRuns: 1, tasks: 12 } })
+    expect(result.body.summary.bugOccurrences).toEqual({ total: 1, opened: 0, existing: 1, unknown: 0 })
     expect(new URL(result.body.summary.bugUrl).searchParams.get('jql')).toMatch(/^key IN \(RHOAIENG-4\) /)
     expect(result.body.rows[0]).toMatchObject({ invocationId: 'run-a', bugs: null, hasBugs: true, bugTickets: { status: 'unavailable' } })
-    expect((await get({ runQuery: 'run-b' })).body).toMatchObject({ summary: { bugs: null, bugsIncomplete: true },
+    expect((await get({ runQuery: 'run-b' })).body).toMatchObject({ summary: { bugs: null, bugsIncomplete: true, bugOccurrences: null },
       rows: [{ bugs: null, hasBugs: null, bugTickets: { status: 'unavailable' } }] })
   })
 
@@ -384,6 +387,7 @@ describe('Recent Runs version summary API', () => {
     const { get } = setup()
     expect((await get({ versions: '9.9.9' })).body.summary)
       .toEqual({ suiteRuns: 0, workflows: 0, tasks: 0, passed: 0, failed: 0, skipped: 0, bugs: 0,
+        bugOccurrences: { total: 0, opened: 0, existing: 0, unknown: 0 },
         workflowOutcomes: { passed: 0, failed: 0, skipped: 0, errors: 0, unknown: 0 },
         workflowCoverage: { planned: 0, recorded: 0, missing: 0, suiteRuns: 0, verifiedRuns: 0, unavailableRuns: 0 } })
     const partial = setup({ partial: true })

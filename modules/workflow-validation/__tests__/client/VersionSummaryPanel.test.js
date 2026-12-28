@@ -3,7 +3,7 @@ import { mount } from '@vue/test-utils'
 import VersionSummaryPanel from '../../client/components/VersionSummaryPanel.vue'
 
 const props = {
-  summary: { suiteRuns: 1, workflows: 10, tasks: 29, passed: 19, failed: 4, skipped: 6, bugs: 3 }
+  summary: { suiteRuns: 1, workflows: 10, tasks: 29, passed: 19, failed: 4, skipped: 6, bugs: 3, bugOccurrences: { total: 4, opened: 1, existing: 3, unknown: 0 } }
 }
 
 describe('Version summary panel', () => {
@@ -19,51 +19,43 @@ describe('Version summary panel', () => {
     wrapper.unmount()
   })
 
-  it('links the verified bug count to Jira and explains partial counts on hover', () => {
-    const bugUrl = 'https://jira.example.test/issues/?jql=key+IN+%28TEST-1%2C+TEST-2%2C+TEST-3%29'
-    const wrapper = mount(VersionSummaryPanel, { props: { summary: { ...props.summary, bugUrl, bugsIncomplete: true } } })
+  it('opens the selected preview group using the already displayed counts', async () => {
+    const group = { tickets: [{ key: 'TEST-1' }], search: 'https://jira.example.test/issues/' }
+    const wrapper = mount(VersionSummaryPanel, { props: { summary: { ...props.summary, bugsIncomplete: true,
+      bugPreviews: { total: group, opened: group, existing: group }
+    } } })
     const bugs = wrapper.get('[data-testid="summary-bugs"]')
-    expect(bugs.get('a').attributes()).toMatchObject({ href: bugUrl, target: '_blank', rel: 'noopener noreferrer' })
-    expect(bugs.get('a').text()).toBe('3')
-    expect(bugs.findAll('dd')).toHaveLength(1)
-    expect(bugs.get('dd').attributes('title')).toBe('Some Jira issue references could not be verified.')
-    wrapper.unmount()
-  })
-
-  it('renders the count without a link for unsafe URLs', () => {
-    const wrapper = mount(VersionSummaryPanel, { props: { summary: { ...props.summary, bugUrl: 'javascript:alert(1)' } } })
-    expect(wrapper.get('[data-testid="summary-bugs"] dd').text()).toBe('3')
-    expect(wrapper.find('a').exists()).toBe(false)
-    wrapper.unmount()
-  })
-
-  it('offers the full Jira query next to a short Jira link when the query is too long', () => {
-    const bugJql = 'key IN (TEST-1, TEST-2, TEST-3)'
-    const wrapper = mount(VersionSummaryPanel, { props: { summary: { ...props.summary, bugJql, bugUrl: 'https://jira.example.test/issues/' } } })
-    expect(wrapper.get('[data-testid="summary-bugs"] a').text()).toBe('3')
-    expect(wrapper.get('details textarea').element.value).toBe(bugJql)
-    expect(wrapper.get('details textarea').element.readOnly).toBe(true)
+    expect(bugs.find('a').exists()).toBe(false)
+    expect(bugs.text()).toContain('Partial total')
+    expect(bugs.findAll('dd').map(count => count.text())).toEqual(['4', '1', '3'])
+    for (const [groupName, label] of [['total', 'total'], ['opened', 'new'], ['existing', 'existing']]) {
+      await bugs.get(`button[aria-label="Preview ${label} Jira issues"]`).trigger('click')
+      expect(wrapper.emitted('preview').at(-1)[0]).toBe(groupName)
+    }
+    await wrapper.setProps({ showBugPreviews: false })
+    expect(bugs.findAll('dd button')).toHaveLength(0)
     wrapper.unmount()
   })
 
   it('shows an empty summary without invalid percentages', () => {
     const wrapper = mount(VersionSummaryPanel, { props: { ...props,
-      summary: { suiteRuns: 0, workflows: 0, tasks: 0, passed: 0, failed: 0, skipped: 0, bugs: 0 }
+      summary: { suiteRuns: 0, workflows: 0, tasks: 0, passed: 0, failed: 0, skipped: 0, bugs: 0, bugOccurrences: { total: 0, opened: 0, existing: 0, unknown: 0 } }
     } })
     expect(wrapper.text()).toContain('No tasks recorded')
     expect(wrapper.html()).not.toMatch(/NaN|Infinity/)
     expect(wrapper.get('[data-testid="summary-tasks"] dd').text()).toBe('0')
     expect(wrapper.get('[aria-label="Task outcomes"]').findAll('dd').map(count => count.text())).toEqual(['0', '0', '0', '0'])
+    expect(wrapper.findAll('[data-testid="summary-bugs"] dd').map(count => count.text())).toEqual(['0', '0', '0'])
     expect(wrapper.find('[role="img"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
   it('shows missing counters and bug totals as unavailable without a partial outcome chart', () => {
     const wrapper = mount(VersionSummaryPanel, { props: { ...props,
-      summary: { ...props.summary, skipped: null, bugs: null }
+      summary: { ...props.summary, skipped: null, bugs: null, bugOccurrences: null }
     } })
     expect(wrapper.get('[data-testid="summary-skipped"] dd').text()).toContain('Count unavailable')
-    expect(wrapper.get('[data-testid="summary-bugs"]').text()).toContain('Count unavailable')
+    expect(wrapper.get('[data-testid="summary-bugs"]').text()).toContain('Counts unavailable.')
     expect(wrapper.text()).toContain('Some task counts are unavailable.')
     expect(wrapper.find('[role="img"]').exists()).toBe(false)
     expect(wrapper.text()).not.toMatch(/NaN|Infinity|% passed/)

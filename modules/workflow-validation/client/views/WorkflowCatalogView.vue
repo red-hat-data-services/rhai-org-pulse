@@ -8,13 +8,24 @@ import externalSuiteValues from '../../lib/external-suites.json'
 import { useTrackedWorkflowLoad } from '../composables/useWorkflowLoadProgress'
 import { formatDate, formatDuration, formatSuiteName, recordedTestOutcome } from '../composables/useWorkflowValidation'
 import { CATALOG_PAGE_SIZE, catalogControl, catalogFilters, catalogHref, catalogLink, catalogRequest } from '../composables/useWorkflowCatalog'
+import { releaseVersionChoices, releaseVersionLabel, resolveReleaseVersion, SCHEDULED_RELEASE } from '../composables/useReleaseDefault'
+import { singleFilterValue, suiteFilterKey, useSharedWorkflowFilters } from '../composables/useSharedWorkflowFilters'
 import { offsetPagination, useListPagination } from '../composables/useWorkflowPagination'
 
 // A Vite timestamp routes module assets to the frontend in development.
 const testSuiteStructure = import.meta.env.DEV ? `${testSuiteDiagramAsset}?t=0` : testSuiteDiagramAsset
 const nav = inject('moduleNav')
 const track = useTrackedWorkflowLoad()
-const params = computed(() => catalogFilters(nav.params.value))
+const sharedFilters = useSharedWorkflowFilters(nav)
+const suite = suiteFilterKey(singleFilterValue(sharedFilters.suites))
+const sharedDays = sharedFilters.dates?.datePreset
+const catalogDefaults = {
+  version: singleFilterValue(sharedFilters.versions),
+  days: ['7', '30', '90', '365'].includes(sharedDays) ? sharedDays : '',
+  externalOnly: sharedFilters.externalOnly === false ? 'false' : 'true',
+  suite: sharedFilters.externalOnly !== false && suite && !Object.hasOwn(externalSuiteValues, suite) ? undefined : suite
+}
+const params = computed(() => catalogFilters(nav.params.value.cursor ? nav.params.value : { ...catalogDefaults, ...nav.params.value }))
 const displayInternalSuites = computed(() => params.value.externalOnly === 'false')
 const branches = ref([])
 const result = ref(null)
@@ -53,12 +64,24 @@ function update(values) {
 }
 
 function changeInternalSuites(checked) {
+  sharedFilters.externalOnly = !checked
   const { suite } = params.value
   update({
     externalOnly: String(!checked),
     suite: !checked && !Object.hasOwn(externalSuiteValues, suite) ? '' : suite,
-    version: ''
+    version: versionAfterScopeChange()
   })
+}
+
+function changeSharedCatalogFilter(key, value) {
+  if (key === 'suite') sharedFilters.suites = value ? [value] : []
+  if (key === 'version') sharedFilters.versions = value ? [value] : []
+  if (key === 'days') sharedFilters.dates = { datePreset: value || 'all', dateFrom: '', dateTo: '' }
+  update({ [key]: value })
+}
+
+function versionAfterScopeChange() {
+  return params.value.version === SCHEDULED_RELEASE ? SCHEDULED_RELEASE : ''
 }
 
 function changeSort({ field, firstDirection }) {
@@ -128,7 +151,10 @@ const versionOptions = computed(() => {
   if (!result.value || result.value.head.branch !== currentBranch.value) return null
   const { days, suite, externalOnly } = result.value.filters
   if (days !== params.value.days || suite !== params.value.suite || externalOnly !== params.value.externalOnly) return null
-  return result.value.versions
+  const versions = result.value.versions || []
+  const selected = params.value.version
+  if (!selected || selected === SCHEDULED_RELEASE || selected.startsWith('family:') || versions.includes(selected)) return versions
+  return [selected, ...versions]
 })
 const listSettings = computed(() => ({ ...params.value, branch: currentBranch.value }))
 const page = computed(() => {
@@ -139,7 +165,7 @@ const comparisonPage = useListPagination(() => result.value?.comparisons || [], 
   currentBranch, () => params.value.compare, () => params.value.suite, () => params.value.externalOnly
 ])
 const { rows: visibleComparisons, page: comparisonPagination } = comparisonPage
-function changePage(cursor) { update({ cursor }) }
+function changePage(cursor) { update({ cursor, version: cursor ? resolveReleaseVersion(params.value.version) : params.value.version }) }
 const detailHref = row => catalogHref('catalog-detail', { ...listSettings.value, workflowId: row.workflow_id })
 const executionHref = (row, execution = row.latest) => catalogHref('run-detail', {
   runKey: execution.execution_id,
@@ -155,7 +181,7 @@ const executionHref = (row, execution = row.latest) => catalogHref('run-detail',
       <label class="grid gap-1 text-sm font-medium">
         Specs branch
         <select :value="currentBranch || ''" :disabled="!branches.length" :class="[catalogControl, 'disabled:opacity-60']"
-          @change="update({ branch: $event.target.value, suite: '', area: '', version: '', state: '' })">
+          @change="update({ branch: $event.target.value, suite: '', area: '', version: versionAfterScopeChange(), state: '' })">
           <option v-if="!branches.length" :value="currentBranch || ''">{{ loading ? 'Loading branches…' : 'No branches available' }}</option>
           <option v-for="branch in branches" :key="branch.branch" :value="branch.branch">
             {{ branch.branch }}{{ branch.is_default_branch ? ' · Current development' : '' }}
@@ -165,7 +191,7 @@ const executionHref = (row, execution = row.latest) => catalogHref('run-detail',
       <label class="grid gap-1 text-sm font-medium">
         Test suite
         <select :value="params.suite" :disabled="!suiteOptions" :class="[catalogControl, 'disabled:opacity-60']"
-          @change="update({ suite: $event.target.value, version: '' })">
+          @change="changeSharedCatalogFilter('suite', $event.target.value)">
           <option v-if="!suiteOptions" :value="params.suite">{{ loading ? 'Loading suites…' : 'Suites unavailable' }}</option>
           <template v-else>
             <option value="">All suites</option>
@@ -187,17 +213,18 @@ const executionHref = (row, execution = row.latest) => catalogHref('run-detail',
       <label class="grid gap-1 text-sm font-medium">
         Tested RHOAI version
         <select :value="params.version" :disabled="!versionOptions" :class="[catalogControl, 'disabled:opacity-60']"
-          @change="update({ version: $event.target.value })">
+          @change="changeSharedCatalogFilter('version', $event.target.value)">
           <option v-if="!versionOptions" :value="params.version">{{ loading ? 'Loading versions…' : 'Versions unavailable' }}</option>
           <template v-else>
             <option value="">All versions</option>
+            <option v-for="version in releaseVersionChoices([params.version])" :key="version" :value="version">{{ releaseVersionLabel(version) }}</option>
             <option v-for="version in versionOptions" :key="version">{{ version }}</option>
           </template>
         </select>
       </label>
       <label class="grid gap-1 text-sm font-medium">
         Run history window
-        <select :value="params.days" :class="catalogControl" @change="update({ days: $event.target.value, version: '' })">
+        <select :value="params.days" :class="catalogControl" @change="changeSharedCatalogFilter('days', $event.target.value)">
           <option value="">All time</option>
           <option v-for="days in [7, 30, 90, 365]" :key="days" :value="String(days)">Last {{ days }} days</option>
         </select>
