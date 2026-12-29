@@ -3718,20 +3718,20 @@ Synced from the POC Explorer feed via the ai-catalyst module (showcase feature).
 ```json
 {
   "fetchedAt": "2026-06-22T10:00:00Z",
-  "featuredSlug": "older-portal-tool",
+  "featuredSlug": "vllm-serving",
   "portalV1": {
     "projects": [
       {
-        "slug": "older-portal-tool",
-        "published_at": null,
+        "slug": "vllm-serving",
+        "published_at": "2026-06-01T10:00:00Z",
         "diagram": {
-          "description": "Client calls the agent service on OpenShift",
+          "description": "Client sends an inference request to vLLM on OpenShift",
           "nodes": [
             { "id": "client", "label": "Client" },
-            { "id": "agent", "label": "Agent service" }
+            { "id": "vllm", "label": "vLLM" }
           ],
           "edges": [
-            { "from": "client", "to": "agent", "label": "HTTPS" }
+            { "from": "client", "to": "vllm", "label": "HTTPS" }
           ]
         }
       }
@@ -3754,7 +3754,7 @@ Synced from the POC Explorer feed via the ai-catalyst module (showcase feature).
       "title": "vLLM Model Serving",
       "status": "active",
       "sortOrder": 1,
-      "featured": false,
+      "featured": true,
       "publishedAt": "2026-06-01T10:00:00Z",
       "shortSummary": "High-performance LLM inference serving.",
       "customerProblem": "Problem statement text.",
