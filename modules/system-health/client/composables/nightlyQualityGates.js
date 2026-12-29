@@ -73,7 +73,7 @@ const lower = (value) => String(value || '').toLowerCase()
 /**
  * The entry of `list` for a matrix row. Rows are labelled by Jira component, which is the entry's name.
  * `alias` is the row's component in the same run: it may carry an id or name the row no longer has.
- * A name shared by several entries matches none of them, like in the matrix.
+ * A name shared by several entries matches none of them, like in the matrix; the next name may still match one.
  */
 function findComponent(list, component, alias = null) {
   const entries = (Array.isArray(list) ? list : []).filter(Boolean)
@@ -83,7 +83,7 @@ function findComponent(list, component, alias = null) {
   if (byId) return byId
   for (const name of names) {
     const matches = entries.filter((c) => [c.jira_component, c.name].some((other) => lower(other) === name))
-    if (matches.length > 0) return matches.length === 1 ? matches[0] : undefined
+    if (matches.length === 1) return matches[0]
   }
   return undefined
 }

@@ -104,6 +104,15 @@ describe('qualityGatesForRun', () => {
     expect(cellsByGate(r, { id: 'trainer-b', label: 'Training Kubeflow' }).smoke.failed).toBe(1)
   })
 
+  it('tries the component\'s own name when several results share its Jira name', () => {
+    const shared = { jira_component: 'Training Kubeflow' }
+    const r = run('bvt:59', undefined, {
+      quality_gates: [gate('smoke', { components: [counts('Trainer A', 3, 0, shared), counts('Trainer B', 0, 1, shared)] })]
+    })
+    r.components = ['a', 'b'].map((id) => ({ id: `bvt-${id}`, name: `Trainer ${id}`, ...shared, state: 'ready' }))
+    expect(cellsByGate(r, { id: 'bvt-b', label: 'Training Kubeflow' }).smoke).toMatchObject({ state: 'tested', failed: 1 })
+  })
+
   it('keeps the Jenkins builds of every gate that ran', () => {
     const cells = cellsByGate(run('bvt:59', undefined, {
       jenkins_url: 'https://jenkins.example/job/bvt/59/',
