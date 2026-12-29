@@ -132,7 +132,7 @@
               :class="{ 'col-day-start': col.firstOfDay }"
             >
               <div v-if="col.run" class="build-head">
-                <span class="build-head-num">{{ buildNumberLabel(col.run) }}</span>
+                <span class="build-head-num">BVT {{ buildNumberLabel(col.run) }}</span>
                 <span class="build-head-time">{{ buildTime(col) }}</span>
                 <span v-if="col.image" class="build-head-image" :title="col.image.image">fbc {{ col.image.short }}</span>
                 <span

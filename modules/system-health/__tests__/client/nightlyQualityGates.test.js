@@ -317,7 +317,7 @@ describe('NightlyHealthTable build view', () => {
     // one date band over two build columns, newest build first
     expect(wrapper.find('.date-band').attributes('colspan')).toBe('2')
     const heads = wrapper.findAll('.build-header')
-    expect(heads.map((h) => h.find('.build-head-num').text())).toEqual(['#59', '#58'])
+    expect(heads.map((h) => h.find('.build-head-num').text())).toEqual(['BVT #59', 'BVT #58'])
     const cell = wrapper.findAll('.cell--opens-gates').find((c) => c.attributes('aria-label').startsWith('AI Core Platform, build #59'))
     expect(cell.findAll('.gate-slot').length).toBe(RUN_GATES.length)
     await cell.trigger('click')
