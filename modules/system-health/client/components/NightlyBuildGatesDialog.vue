@@ -136,8 +136,6 @@ const rows = computed(() => {
   return RUN_GATES.map((gate, index) => ({ gate, cell: cells[index] }))
 })
 
-/** The header repeats the BVT row of this component, so the two can't disagree. */
-
 const versionLabel = computed(() => {
   const vr = nightlyRunVersionRelease(props.run)
   if (!vr) return ''
