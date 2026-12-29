@@ -236,14 +236,9 @@ describe('payloadVerdict', () => {
     expect(payloadVerdict(null)).toBeNull()
   })
 
-  it('words a candidate, with and without known failures', () => {
+  it('words a candidate', () => {
     expect(payloadVerdict({ payload: payloadOf('candidate') })).toMatchObject({ verdict: 'candidate', symbol: '✓' })
     expect(reasons(payloadOf('candidate'))).toEqual(['Every component passed at least the BVT and Smoke gates'])
-    const known = ['OGX Core', 'AI Pipelines'].map((component) => ({ gate: 'smoke', component, issues: ['RHAI-1'] }))
-    expect(reasons(payloadOf('candidate', { known_failures: known }))).toEqual([
-      'No new failure in the BVT and Smoke gates',
-      'Known failures in Smoke (open Jira): OGX Core, AI Pipelines'
-    ])
   })
 
   it('names the components or the reason that rejected the build', () => {
@@ -414,10 +409,10 @@ describe('NightlyHealthTable build view', () => {
     await cells[0].find('.verdict').trigger('mouseenter')
     const tip = document.body.querySelector('.nightly-reason-tip')
     expect(tip.textContent).toContain('Why: Candidate')
-    expect(tip.textContent).toContain('Known failures in Smoke (open Jira): AI Core Platform')
+    expect(tip.textContent).toContain('Every component passed at least the BVT and Smoke gates')
     await cells[0].find('.verdict').trigger('mouseleave')
     expect(document.body.querySelector('.nightly-reason-tip')).toBeNull()
-    expect(wrapper.find('.gate-strip-legend-verdicts').text()).toContain('BVT and Smoke must finish')
+    expect(wrapper.find('.gate-strip-legend-verdicts').text()).toContain('BVT and Smoke must pass for every component')
     expect(wrapper.findAll('.row-group').map((g) => g.text())).toEqual(['Pipeline stages', 'Components'])
     // "4 0 0" read as four deployments
     expect(wrapper.find('.cell-counts').exists()).toBe(false)

@@ -316,13 +316,6 @@ function blockingText(run, entry, requiredGates) {
   return `BVT failed${stage ? ` at ${stage}` : ''}${skipped.length > 0 ? `, so ${labelList(skipped)} did not run` : ''}`
 }
 
-/** One line per gate: which components failed with a Jira that was already open. */
-function knownFailureTexts(knownFailures) {
-  const byGate = new Map()
-  for (const { gate, component } of knownFailures) byGate.set(gate, [...(byGate.get(gate) || []), component])
-  return [...byGate].map(([gate, names]) => `Known failures in ${gateLabel(gate)} (open Jira): ${nameList(names)}`)
-}
-
 /**
  * Promotion verdict of a nightly build, with the lines that explain it. TRD decides; this only words it.
  *
@@ -334,18 +327,15 @@ export function payloadVerdict(run) {
   const verdict = VERDICTS[payload?.verdict]
   if (!verdict) return null
   const required = Array.isArray(payload.required_gates) ? payload.required_gates : []
-  const known = Array.isArray(payload.known_failures) ? payload.known_failures : []
   let reasons
   if (verdict.verdict === 'rejected') {
     reasons = (payload.blocking || []).map((entry) => blockingText(run, entry, required))
   } else if (verdict.verdict === 'in_progress') {
     reasons = [`Waiting for ${labelList(payload.waiting || [])}`]
   } else {
-    reasons = [known.length > 0
-      ? `No new failure in the ${labelList(required)} gates`
-      : `Every component passed at least the ${labelList(required)} gates`]
+    reasons = [`Every component passed at least the ${labelList(required)} gates`]
   }
-  return { ...verdict, reasons: [...reasons, ...knownFailureTexts(known)] }
+  return { ...verdict, reasons }
 }
 
 /**

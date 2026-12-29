@@ -89,7 +89,7 @@
       <span v-if="requiredGates" class="gate-strip-legend-verdicts">
         <b>Promotion verdict</b>
         <span v-for="v in PAYLOAD_VERDICTS" :key="v.verdict" class="verdict" :class="`verdict--${v.verdict}`">{{ v.symbol }} {{ v.label }}</span>
-        <span>{{ requiredGates }} must finish without a new failure in any component; a failure that already had an open Jira is known.</span>
+        <span>{{ requiredGates }} must pass for every component.</span>
       </span>
     </div>
 
