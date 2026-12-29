@@ -27,6 +27,10 @@ The default version follows the releases registry and includes all phases in
 the nearest upcoming RHOAI GA family. The family stays eligible through its
 GA date in UTC. A link that uses the default follows that schedule. An explicit
 version or a saved pagination cursor retains its release scope.
+In Runs, the version picker lists versions with recorded executions for the
+selected test suites. A single selected phase shows its own label. Selecting
+every recorded phase of a family with multiple phases shows **all phases**.
+Explicit version selections stay active when a suite filter hides their options.
 
 ## Pagination
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as versionRules from '../../lib/versions.js'
-const { parseRecentRuns, pageRecentRuns, selectRuns } = require('../../server/recent-runs')(versionRules)
+const { cacheRecentRuns, parseRecentRuns, pageRecentRuns, selectRuns } = require('../../server/recent-runs')(versionRules)
 
 const rows = Array.from({ length: 47 }, (_, index) => ({
   suite: index % 2 ? 'release_gate' : 'ad-hoc', invocationId: `run-${String(index).padStart(2, '0')}`,
@@ -50,6 +50,25 @@ describe('Recent run pagination', () => {
     const result = pageRecentRuns(source, request({ versions: 'family:3.7' }))
     expect(result.rows.map(row => row.rhoaiVersion)).toEqual(versions.slice(0, 6).reverse())
     expect(pageRecentRuns(source, request({ version: '3.7.0' })).rows.map(row => row.rhoaiVersion)).toEqual(['3.7.0'])
+  })
+
+  it('offers versions with recorded executions in the selected suites across all pages', () => {
+    const source = [
+      { ...rows[0], suite: 'release_gate', rhoaiVersion: '3.7', hasExecutions: false },
+      { ...rows[1], suite: 'productization', rhoaiVersion: '3.7.0' },
+      { ...rows[2], suite: 'aramco', rhoaiVersion: '3.6.0' },
+      ...Array.from({ length: 301 }, (_, index) => ({
+        ...rows[3], suite: 'aramco', invocationId: `ea-${index}`, rhoaiVersion: '3.7.0-ea.1'
+      }))
+    ]
+    const query = request({ versions: 'family:3.7', suites: ['aramco', 'release_gate'] })
+    const page = pageRecentRuns(source, query)
+    expect(page.options.versions).toEqual(['3.7.0-ea.1', '3.6.0'])
+    expect(page.options.suites).toEqual(['aramco', 'productization', 'release_gate'])
+
+    const cached = cacheRecentRuns(source, query, undefined, page)
+    expect(pageRecentRuns(cached.rows, query, undefined, cached).options.versions).toEqual(page.options.versions)
+    expect(pageRecentRuns(source, request({ suite: 'productization' })).options.versions).toEqual(['3.7.0'])
   })
 
   it('ignores malformed run identities before looking up filtered run counts', () => {

@@ -15,7 +15,8 @@ function exactSummary(value) {
   const version = parseVersion(value)
   if (!version || (version.patch !== null && version.patch !== 0n)) return value
   const family = releaseFamily(value)
-  return version.stage ? `${family} ${version.stage.toUpperCase()}${version.stageNumber}` : `${family} GA`
+  if (version.stage) return `${family} ${version.stage.toUpperCase()}${version.stageNumber}`
+  return version.patch === 0n ? `${family} GA` : value
 }
 
 /** Show concrete checkboxes for family filters while keeping their saved query values. */
@@ -23,12 +24,15 @@ export function describeVersionSelection(values, options) {
   const selection = groupVersions(normalizeVersions(values), selectedReleaseFamily)
   const exact = new Set(selection.get(''))
   selection.delete('')
-  const available = groupVersions(normalizeVersions(options))
-  const checked = normalizeVersions([...options, ...exact])
+  const recorded = normalizeVersions(options)
+  const available = groupVersions(recorded)
+  const checked = recorded
     .filter(value => exact.has(value) || selection.has(releaseFamily(value)))
+  const unavailable = [...exact].filter(value => !checked.includes(value))
+  const displayed = normalizeVersions([...checked, ...exact])
   const groups = []
 
-  for (const [family, versions] of groupVersions(checked)) {
+  for (const [family, versions] of groupVersions(displayed)) {
     const scoped = selection.get(family) || []
     const choices = available.get(family) || []
     const coversFamily = family && choices.length > 1 && choices.every(value => versions.includes(value))
@@ -46,10 +50,10 @@ export function describeVersionSelection(values, options) {
   }
 
   for (const [family, scoped] of selection) {
-    if (!available.has(family) && !checked.some(value => releaseFamily(value) === family)) {
+    if (!available.has(family) && !displayed.some(value => releaseFamily(value) === family)) {
       groups.push({ label: family, summary: family, values: scoped })
     }
   }
 
-  return { checked, groups }
+  return { checked, unavailable, groups }
 }
