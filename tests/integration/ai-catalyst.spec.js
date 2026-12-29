@@ -963,6 +963,106 @@ test.describe('AI Catalyst architecture flow theme @ai-catalyst', () => {
   });
 });
 
+test.describe('AI Catalyst legacy month bookmark @ai-catalyst', () => {
+  test.beforeEach(async ({ page }) => {
+    setupErrorTracking(page);
+  });
+
+  test.afterEach(async ({ page }, testInfo) => {
+    logCapturedErrors(page, testInfo);
+  });
+
+  test('redirects a bare month bookmark to the board and keeps the query', async ({ page }) => {
+    await page.goto('/#/ai-catalyst?month=2026-06&keep=yes');
+    await expect(page.getByRole('heading', { name: 'Scout results' })).toBeVisible();
+    await expect(page).toHaveURL(/#\/ai-catalyst\/board\?month=2026-06&keep=yes$/);
+    await expect(page.locator('main select').first()).toHaveValue('2026-06');
+
+    // Decoded module segment, same redirect.
+    await page.goto('/#/ai%2Dcatalyst?month=2026-09');
+    await expect(page).toHaveURL(/#\/ai-catalyst\/board\?month=2026-09$/);
+
+    // Core splits the hash on every '?': a literal '?' inside a param value is
+    // escaped to %3F so the rest of the query — and the month — survive.
+    await page.goto('/#/ai-catalyst?ref=a?b&month=2026-06&keep=yes');
+    await expect(page.getByRole('heading', { name: 'Scout results' })).toBeVisible();
+    await expect(page).toHaveURL(/#\/ai-catalyst\/board\?ref=a%3Fb&month=2026-06&keep=yes$/);
+    await expect(page.locator('main select').first()).toHaveValue('2026-06');
+
+    const appErrors = page.errors.filter(e => !/status of (429|404)/.test(e.message));
+    expect(appErrors).toHaveLength(0);
+  });
+
+  test('keeps the redirected board interactive: filters and month selection', async ({ page }) => {
+    await page.goto('/#/ai-catalyst?month=2026-06&keep=yes');
+    await expect(page.getByRole('heading', { name: 'Scout results' })).toBeVisible();
+
+    const status = page.getByRole('combobox').filter({ has: page.getByRole('option', { name: 'All statuses' }) });
+    await Promise.all([
+      page.waitForRequest(r => r.url().includes('/boards/2026-06') && r.url().includes('status=approved')),
+      status.selectOption('approved'),
+    ]);
+
+    const monthSelect = page.locator('main select').first();
+    await monthSelect.selectOption('2026-09');
+    await expect(page).toHaveURL(/month=2026-09/);
+    await expect(page).toHaveURL(/keep=yes/);
+    await expect(monthSelect).toHaveValue('2026-09');
+
+    const appErrors = page.errors.filter(e => !/status of (429|404)/.test(e.message));
+    expect(appErrors).toHaveLength(0);
+  });
+
+  test('replaces the legacy bookmark in history instead of stacking an entry', async ({ page }) => {
+    await page.goto('/#/ai-catalyst/catalog');
+    await expect(page.getByRole('heading', { name: 'AI Catalyst Showcase' })).toBeVisible();
+
+    await page.evaluate(() => { window.location.hash = '#/ai-catalyst?month=2026-09'; });
+    await expect(page.getByRole('heading', { name: 'Scout results' })).toBeVisible();
+    await expect(page).toHaveURL(/#\/ai-catalyst\/board\?month=2026-09$/);
+
+    // A stacked entry would replay the legacy hash and land on the board again.
+    await page.goBack();
+    await expect(page.getByRole('heading', { name: 'AI Catalyst Showcase' })).toBeVisible();
+    await expect(page).toHaveURL(/#\/ai-catalyst\/catalog$/);
+
+    await page.goForward();
+    await expect(page.getByRole('heading', { name: 'Scout results' })).toBeVisible();
+    await expect(page.locator('main select').first()).toHaveValue('2026-09');
+
+    const appErrors = page.errors.filter(e => !/status of (429|404)/.test(e.message));
+    expect(appErrors).toHaveLength(0);
+  });
+
+  test('keeps bare and invalid months on the catalog and leaves explicit views untouched', async ({ page }) => {
+    for (const month of ['2026-13', '2026-00', '2026-3', '26-03', '2026-1']) {
+      await page.goto(`/#/ai-catalyst?month=${month}`);
+      await expect(page.getByRole('heading', { name: 'AI Catalyst Showcase' })).toBeVisible();
+      await expect(page).toHaveURL(new RegExp(`#/ai-catalyst\\?month=${month}$`));
+    }
+
+    await page.goto('/#/ai-catalyst');
+    await expect(page.getByRole('heading', { name: 'AI Catalyst Showcase' })).toBeVisible();
+    await expect(page).toHaveURL(/#\/ai-catalyst$/);
+
+    for (const [view, heading] of [
+      ['board', 'Scout results'],
+      ['report', 'Report overview'],
+      ['catalog', 'AI Catalyst Showcase'],
+    ]) {
+      await page.goto(`/#/ai-catalyst/${view}?month=2026-06`);
+      await expect(page.getByRole('heading', { name: heading })).toBeVisible();
+      await expect(page).toHaveURL(new RegExp(`#/ai-catalyst/${view}\\?month=2026-06$`));
+    }
+
+    await page.goto('/#/ai-catalyst/candidate-detail?month=2026-06');
+    await expect(page.getByText('This link is missing a candidate ID.')).toBeVisible();
+
+    const appErrors = page.errors.filter(e => !/status of (429|404)/.test(e.message));
+    expect(appErrors).toHaveLength(0);
+  });
+});
+
 function nodeLabel(entry, id) {
   const node = entry.diagram.nodes.find(n => n.id === id);
   return node ? node.label : id;

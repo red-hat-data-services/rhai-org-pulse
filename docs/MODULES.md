@@ -168,6 +168,16 @@ Navigation produces URLs like: `#/<module-slug>/<view-id>?key=value`
 
 Example: `#/my-module/detail?id=123`
 
+Old Scout bookmarks such as `#/ai-catalyst?month=2026-09` open
+`#/ai-catalyst/board?month=2026-09`. The script preserves the query and
+replaces the current history entry. A missing or invalid month opens Catalog.
+Explicit views keep their own routes.
+
+This repo owns `index.html` so it can load `legacy-bookmarks.js` before Core
+dispatches the initial route or handles history changes. The frontend image
+copies this file explicitly. `npm run setup` leaves it alone, so check for
+upstream template changes when updating Core.
+
 ### Cross-Module Navigation
 
 To navigate to another module's view, use the shared `useModuleLink` composable:

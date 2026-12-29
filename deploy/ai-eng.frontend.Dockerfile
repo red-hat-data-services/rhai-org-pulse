@@ -18,6 +18,9 @@ RUN npm ci
 # Install AI Eng-specific frontend dependencies (core deps already present)
 RUN npm install --no-save mermaid @dagrejs/dagre @vue-flow/core @vue-flow/background @vue-flow/controls @vue-flow/minimap
 
+# Consumer-owned index.html (stamp removed, must not come from core)
+COPY index.html ./
+
 # Add platform customizations
 COPY platform/ ./platform/
 
