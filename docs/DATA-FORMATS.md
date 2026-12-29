@@ -3832,10 +3832,12 @@ Portal rules:
   trimming, nonblank except an empty edge label. A diagram outside these
   limits is omitted in full for that one entry; the rest of the sync is
   unaffected.
+- Every `showcase_entries[].slug` must be a nonempty string after trimming
+  surrounding whitespace. Earlier versions converted scalar slugs to strings.
+  A legacy feed that sends `42` must now send `"42"` or the entire sync fails.
 - Graph-less entries link to the Showcase project page at the fixed
   production origin `https://showcase.redhataicatalyst.com/p/<slug>` even
-  when the feed URL is overridden. Feed sync converts scalar slugs to strings
-  and trims surrounding whitespace. Detail lookup matches the stored slug
+  when the feed URL is overridden. Detail lookup matches the stored slug
   exactly. The client links only nonempty strings made up of ASCII letters,
   digits, hyphens and underscores. It preserves case, so `demo_v2` and
   `Demo_v2` link to different pages. Any remaining whitespace or URL syntax
