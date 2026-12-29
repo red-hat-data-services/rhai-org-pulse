@@ -302,7 +302,7 @@ watch(() => draft.runQuery, value => { runSearch.value = value })
 const invalidDateRange = computed(() => draft.dateFrom && draft.dateTo && draft.dateFrom > draft.dateTo)
 const runs = ref([]), options = ref({ versions: [], suites: [] }), page = ref({ total: 0, start: 0, end: 0, nextCursor: null, previousCursor: null })
 const loading = ref(false), hasLoaded = ref(false), error = ref(''), restartRequired = ref(false), lastAttempt = ref({ ...applied.value })
-const versionOptionsReady = computed(() => suiteScope(draft) === suiteScope(applied.value))
+const versionOptionsReady = computed(() => hasLoaded.value && suiteScope(draft) === suiteScope(applied.value))
 function suiteFilterLabel(value, { externalOnly, suites }) {
   const name = formatSuiteName(value)
   const aliases = externalSuiteValues.release_gate

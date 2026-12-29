@@ -19,6 +19,12 @@ function exactSummary(value) {
   return version.patch === 0n ? `${family} GA` : value
 }
 
+function phaseKey(value) {
+  const version = parseVersion(value.replace(/^v(?=\d)/i, ''))
+  if (version?.stage) return `${version.stage}.${version.stageNumber}`
+  return version?.patch != null || /ga$/i.test(value) ? 'ga' : ''
+}
+
 /** Show concrete checkboxes for family filters while keeping their saved query values. */
 export function describeVersionSelection(values, options) {
   const selection = groupVersions(normalizeVersions(values), selectedReleaseFamily)
@@ -36,6 +42,7 @@ export function describeVersionSelection(values, options) {
     const scoped = selection.get(family) || []
     const choices = available.get(family) || []
     const coversFamily = family && choices.length > 1 && choices.every(value => versions.includes(value))
+      && new Set(choices.map(phaseKey).filter(Boolean)).size > 1
     if (coversFamily) {
       const label = `${family} (all phases)`
       groups.push({ label, summary: label, values: [...scoped, ...choices] })
@@ -50,7 +57,9 @@ export function describeVersionSelection(values, options) {
   }
 
   for (const [family, scoped] of selection) {
-    if (!available.has(family) && !displayed.some(value => releaseFamily(value) === family)) {
+    if (available.has(family)) continue
+    unavailable.push(...scoped)
+    if (!displayed.some(value => releaseFamily(value) === family)) {
       groups.push({ label: family, summary: family, values: scoped })
     }
   }

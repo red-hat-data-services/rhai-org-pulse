@@ -374,7 +374,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
       { suite: 'productization', invocationId: 'internal-run', rhoaiVersion: '3.7', timestamp }
     ])
     const query = new URLSearchParams({
-      recentExternalOnly: 'false', recentVersions: JSON.stringify(['3.7', '3.7.0-ea.1'])
+      recentExternalOnly: 'false', recentVersions: JSON.stringify(['3.7', '3.7.0-ea.1', 'family:3.8'])
     })
     await page.goto('/#/workflow-validation/recent-runs?' + query)
     await expect(page.getByRole('row', { name: 'Open run internal-run' })).toBeVisible()
@@ -387,11 +387,11 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await picker.click()
     await expect(choice('3.7')).toHaveCount(0)
     await choice('3.7.0-ea.1').uncheck()
-    await expect.poll(selected).toBe('["3.7"]')
+    await expect.poll(selected).toBe('["3.7","family:3.8"]')
     await expect(page.getByText('No runs match these filters.')).toBeVisible()
     await expect(choice('All versions')).not.toBeChecked()
     await choice('3.6.0').check()
-    await expect.poll(selected).toBe('["3.7","3.6.0"]')
+    await expect.poll(selected).toBe('["3.7","3.6.0","family:3.8"]')
     await expect(page.getByRole('row', { name: 'Open run recorded-ga' })).toBeVisible()
     await choice('All versions').check()
     await expect.poll(selected).toBe('')
@@ -404,9 +404,16 @@ test.describe('Workflow Validation module @workflow-validation', () => {
       { suite: 'release_gate', invocationId: 'release-ea', rhoaiVersion: '3.7.0-ea.1', timestamp },
       { suite: 'productization', invocationId: 'internal-run', rhoaiVersion: '3.7', timestamp }
     ])
+    const initialRequest = Promise.withResolvers()
     const failingRequest = Promise.withResolvers()
+    let failInitialLoad = true
     let failSuiteChange = true
     await page.route('**/api/modules/workflow-validation/test-suites?**', async route => {
+      if (failInitialLoad) {
+        failInitialLoad = false
+        await initialRequest.promise
+        return route.fulfill({ status: 502, json: { error: 'Runs temporarily unavailable' } })
+      }
       const suite = new URL(route.request().url()).searchParams.get('suites')
       if (suite !== 'release_gate' || !failSuiteChange) return route.fallback()
       failSuiteChange = false
@@ -415,8 +422,14 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     })
     try {
       await page.goto('/#/workflow-validation/recent-runs?recentExternalOnly=false')
-      await expect(page.getByRole('row', { name: 'Open run internal-run' })).toBeVisible()
       const picker = page.getByRole('button', { name: 'RHOAI versions', exact: true })
+      const retry = page.getByRole('button', { name: 'Retry', exact: true })
+      await expect(picker).toBeDisabled()
+      initialRequest.resolve()
+      await expect(retry).toBeVisible()
+      await expect(picker).toBeDisabled()
+      await retry.click()
+      await expect(page.getByRole('row', { name: 'Open run internal-run' })).toBeVisible()
       await picker.click()
       await expect(page.getByRole('checkbox', { name: '3.7', exact: true })).toBeVisible()
       await page.keyboard.press('Escape')
@@ -424,7 +437,6 @@ test.describe('Workflow Validation module @workflow-validation', () => {
       await expect(picker).toBeDisabled()
       await expect(page.getByRole('searchbox', { name: 'Run ID' })).toBeEnabled()
       failingRequest.resolve()
-      const retry = page.getByRole('button', { name: 'Retry', exact: true })
       await expect(retry).toBeVisible()
       await expect(picker).toBeDisabled()
       await retry.click()
@@ -432,6 +444,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
       await expect(page.getByRole('checkbox', { name: '3.7.0-ea.1', exact: true })).toBeVisible()
       await expect(page.getByRole('checkbox', { name: '3.7', exact: true })).toHaveCount(0)
     } finally {
+      initialRequest.resolve()
       failingRequest.resolve()
     }
   })
