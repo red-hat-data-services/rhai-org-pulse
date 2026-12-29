@@ -1302,8 +1302,7 @@ function normalizeStatusToken(value) {
 export function readinessCellTone(cell) {
   if (!cell) return 'neutral'
   const state = typeof cell.state === 'string' ? cell.state.toLowerCase() : ''
-  // Blocked = the BVT gate failed, so the component's tests never ran: shown as a failure.
-  if (state === 'blocked') return 'red'
+  if (state === 'blocked') return 'amber'
   if (state === 'failed') return 'red'
   if (state === 'ready') return 'green'
   if (state === 'not_applicable') return 'muted'
@@ -1878,9 +1877,9 @@ export function statusColorClass(status) {
 export function nightlyCellTone(cell) {
   if (!cell) return 'neutral'
   const state = typeof cell.state === 'string' ? cell.state.toLowerCase() : ''
-  if (state === 'blocked') return 'red'
+  if (state === 'blocked') return 'amber'
   const fromDisplay = statusColorClass(cellDisplayStatus(cell))
-  if (fromDisplay === 'blocked') return 'red'
+  if (fromDisplay === 'blocked') return 'amber'
   if (fromDisplay !== 'neutral') return fromDisplay
   return readinessCellTone(cell)
 }

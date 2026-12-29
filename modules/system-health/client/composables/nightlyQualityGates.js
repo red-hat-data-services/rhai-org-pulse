@@ -212,7 +212,8 @@ export function fbcImagesForRuns(runs) {
   return byRun
 }
 
-const TONE_BY_STATE = { failed: 'red', blocked: 'red', deployment_blocked: 'red', aborted: 'red', no_tests: 'grey' }
+/** `blocked` (never started) has its own tone: the failure is BVT's, not this gate's. */
+const TONE_BY_STATE = { failed: 'red', blocked: 'blocked', deployment_blocked: 'red', aborted: 'red', no_tests: 'grey' }
 
 /** Slot color of one gate cell. A gate fails when any of its tests fails, known or not. */
 export function gateCellTone(cell) {
@@ -286,9 +287,9 @@ export function componentRunSlots(run, component, days = null, metaById = null) 
 }
 
 const VERDICTS = {
-  candidate: Object.freeze({ verdict: 'candidate', symbol: '✓', label: 'Candidate' }),
-  in_progress: Object.freeze({ verdict: 'in_progress', symbol: '⟳', label: 'In progress' }),
-  rejected: Object.freeze({ verdict: 'rejected', symbol: '✕', label: 'Rejected' })
+  candidate: Object.freeze({ verdict: 'candidate', symbol: '✓', label: 'Candidate', meaning: 'Candidate' }),
+  in_progress: Object.freeze({ verdict: 'in_progress', symbol: '⟳', label: 'In progress', meaning: 'Not decided yet' }),
+  rejected: Object.freeze({ verdict: 'rejected', symbol: '✕', label: 'Rejected', meaning: 'Not a candidate' })
 }
 
 /** The verdicts in legend order. Same symbols as the Promotion Gates page. */
@@ -320,7 +321,8 @@ function blockingText(run, entry, requiredGates) {
  * Verdict of a nightly build, with the lines that explain it. TRD decides; this only words it.
  *
  * @param {object} run nightly_health run
- * @returns {{ verdict: string, symbol: string, label: string, reasons: string[] }|null} null when the run has none
+ * @returns {{ verdict: string, symbol: string, label: string, meaning: string, reasons: string[] }|null} null when
+ *   the run has none; `meaning` heads the reasons
  */
 export function payloadVerdict(run) {
   const payload = run?.payload

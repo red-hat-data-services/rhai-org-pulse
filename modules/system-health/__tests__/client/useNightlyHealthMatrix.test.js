@@ -997,7 +997,7 @@ describe('useNightlyHealthMatrix helpers', () => {
 
   it('maps readiness to green, amber, and red cell tones', () => {
     expect(readinessCellTone({ state: 'ready', source_status: 'passed' })).toBe('green')
-    expect(readinessCellTone({ state: 'blocked', source_status: 'NotReady' })).toBe('red')
+    expect(readinessCellTone({ state: 'blocked', source_status: 'NotReady' })).toBe('amber')
     expect(readinessCellTone({ state: 'failed', source_status: 'failed' })).toBe('red')
     expect(readinessCellTone({ source_status: 'passed' })).toBe('green')
     expect(readinessCellTone({ source_status: 'failed' })).toBe('red')

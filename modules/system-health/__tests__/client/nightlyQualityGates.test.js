@@ -186,7 +186,9 @@ describe('BVT cell and slots', () => {
     // one failed test fails the gate, however high the pass rate
     expect(gateCellTone(cell('tested', 999, 1))).toBe('red')
     expect(gateCellHeadline(cell('tested', 999, 1))).toBe('Failed')
-    for (const state of ['failed', 'blocked', 'deployment_blocked', 'aborted']) expect(gateCellTone(cell(state))).toBe('red')
+    for (const state of ['failed', 'deployment_blocked', 'aborted']) expect(gateCellTone(cell(state))).toBe('red')
+    // it never started: not a failure of this gate, and not "no tests" either
+    expect(gateCellTone(cell('blocked'))).toBe('blocked')
     expect(gateCellTone(cell('no_tests'))).toBe('grey')
     expect(gateCellTone(cell('running'))).toBe('pending')
   })
@@ -417,7 +419,7 @@ describe('NightlyHealthTable build view', () => {
     expect(cells.map((c) => c.text())).toEqual(['✓ Candidate', '–'])
     await cells[0].find('.verdict').trigger('mouseenter')
     const tip = document.body.querySelector('.nightly-reason-tip')
-    expect(tip.textContent).toContain('Why: Candidate')
+    expect(tip.textContent).toContain('Candidate:')
     expect(tip.textContent).toContain('Every component passed at least the BVT and Smoke gates')
     await cells[0].find('.verdict').trigger('mouseleave')
     expect(document.body.querySelector('.nightly-reason-tip')).toBeNull()
@@ -444,18 +446,24 @@ describe('NightlyHealthTable build view', () => {
       return document.body.querySelector('.nightly-reason-tip').textContent
     }
     const verdictTip = await tipOf(cells[0].find('.verdict'))
-    expect(verdictTip).toContain('BVT failed at RHOAI Deployment, so Smoke did not run')
+    expect(verdictTip).toContain('Not a candidate:BVT failed at RHOAI Deployment, so Smoke did not run')
+    expect(cells[0].find('.verdict').attributes('aria-label')).toMatch(/^Rejected, not a candidate: BVT failed/)
     expect(verdictTip).not.toContain('Deploy RHOAI operator failed')
     const stageTip = await tipOf(wrapper.find('.cell--has-reason'))
     expect(stageTip).toContain('Deploy RHOAI operator failed')
     expect(stageTip).toContain('Health checks: 3 passed · 1 failed · 0 skipped')
 
     // Cluster Health failed first: it carries the reason, and the deployment cell points to it
-    failed.days[0].runs.forEach((r) => { r.gates[0].state = 'failed' })
+    failed.days[0].runs.forEach((r) => {
+      r.gates[0].state = 'failed'
+      r.gates[1].state = 'blocked'
+    })
     wrapper.unmount()
     wrapper = mountTable(true, failed)
     const stages = wrapper.findAll('.cell--has-reason')
     expect(stages).toHaveLength(4)
+    expect(stages[0].classes()).toContain('cell-red')
+    expect(stages[2].classes()).toContain('cell-blocked')
     expect(await tipOf(stages[0])).toContain('Deploy RHOAI operator failed')
     const deploymentTip = await tipOf(stages[2])
     expect(deploymentTip).toContain('Cluster Health failed first')
@@ -480,6 +488,20 @@ describe('NightlyHealthTable build view', () => {
     const slots = wrapper.findAll('tbody tr').at(-1).findAll('.data-cell')[0].findAll('.gate-slot')
     expect(slots[0].classes()).toContain('gate-slot--grey')
     expect(slots[1].classes()).toContain('gate-slot--red')
+  })
+
+  it('has no column for a day without a build of the version, only a count', async () => {
+    wrapper = mountTable(true)
+    await wrapper.setProps({ dateWindow: { from: '2026-12-05', to: '2026-12-07' } })
+    expect(wrapper.findAll('.date-band')).toHaveLength(1)
+    expect(wrapper.findAll('.build-header')).toHaveLength(2)
+    expect(wrapper.find('.pager-label').text()).toContain('(3 days, 2 without a build)')
+    expect(wrapper.find('.no-builds').exists()).toBe(false)
+
+    await wrapper.setProps({ versionFilter: { version: '9.9', release: 'EA1' } })
+    expect(wrapper.find('.nightly-matrix').exists()).toBe(false)
+    expect(wrapper.find('.no-builds').text()).toBe('No available 9.9 EA1 nightly builds in these dates.')
+    expect(wrapper.find('.pager-label').text()).toContain('3 without a build')
   })
 
   it('hides the verdict legend while no build has a verdict', () => {

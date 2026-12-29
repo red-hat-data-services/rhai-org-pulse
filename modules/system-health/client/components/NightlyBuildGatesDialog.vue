@@ -86,7 +86,8 @@
 
           <ul class="gmt-legend">
             <li><span class="gmt-swatch gmt-tone-green" />Passed: no failed tests</li>
-            <li><span class="gmt-swatch gmt-blocked" />Failed (any failed test), Blocked (BVT failed) or Deployment blocked</li>
+            <li><span class="gmt-swatch gmt-tone-red" />Failed (any failed test) or Deployment blocked</li>
+            <li><span class="gmt-swatch gmt-blocked" />Blocked: did not run, BVT failed</li>
             <li><span class="gmt-swatch gmt-none" />No tests for this component</li>
             <li><b>×2</b> the gate ran twice for this build; the last run that finished counts</li>
             <li><b>Known failure</b> the component already had an open Jira for this gate when the nightly started</li>
@@ -364,7 +365,11 @@ function cellClass(cell) {
 
 .gmt-tone-green { background: rgba(46, 213, 115, 0.15); border-color: rgba(46, 213, 115, 0.3); color: #15803d; }
 .gmt-tone-red { background: rgba(255, 71, 87, 0.12); border-color: rgba(255, 71, 87, 0.3); color: #b91c1c; }
-.gmt-blocked { background: rgba(255, 71, 87, 0.16); border: 1px solid rgba(220, 38, 38, 0.45); color: #b91c1c; }
+.gmt-blocked {
+  background: repeating-linear-gradient(135deg, rgba(107, 130, 153, 0.28) 0 3px, rgba(107, 130, 153, 0.08) 3px 6px);
+  border: 1px solid rgba(107, 130, 153, 0.6);
+  color: var(--te-text-muted, #6b7280);
+}
 .gmt-deploy { background: rgba(255, 71, 87, 0.08); border: 1px dashed rgba(220, 38, 38, 0.6); color: #b91c1c; }
 .gmt-running { border: 1px dashed var(--te-border-strong, #d1d5db); color: var(--te-text-muted, #6b7280); }
 .gmt-none { background: rgba(107, 130, 153, 0.12); color: var(--te-text-muted, #6b7280); }
@@ -372,7 +377,6 @@ function cellClass(cell) {
 
 html.dark .gmt-tone-green { color: #2ed573; }
 html.dark .gmt-tone-red,
-html.dark .gmt-blocked,
 html.dark .gmt-deploy { color: #ff6b78; }
 
 .gmt-legend {

@@ -43,7 +43,7 @@
         </button>
         <span class="pager-label">
           {{ visibleDayRangeLabel }}
-          <span class="pager-count">({{ visibleDays.length }} days)</span>
+          <span class="pager-count">({{ visibleDays.length }} days{{ hiddenDaysNote }})</span>
         </span>
         <button
           type="button"
@@ -82,7 +82,8 @@
       </span>
       <span class="gate-strip-legend-tones">
         <span><i class="gate-slot gate-slot--green" /> passed</span>
-        <span><i class="gate-slot gate-slot--red" /> failed (any failed test) / blocked</span>
+        <span><i class="gate-slot gate-slot--red" /> failed (any failed test)</span>
+        <span><i class="gate-slot gate-slot--blocked" /> blocked (did not run: BVT failed)</span>
         <span><i class="gate-slot gate-slot--grey" /> no tests</span>
         <span><i class="gate-slot gate-slot--pending" /> running / not reported</span>
       </span>
@@ -93,20 +94,20 @@
       </span>
     </div>
 
-    <div class="matrix-wrapper">
+    <p v-if="buildView && buildColumns.length === 0" class="no-builds" role="status">{{ noBuildsMessage }}</p>
+    <div v-else class="matrix-wrapper">
       <table class="nightly-matrix" :class="{ 'nightly-matrix--builds': buildView }">
         <thead v-if="buildView">
           <tr>
             <th class="comp-header" rowspan="2">Nightly build</th>
             <th
-              v-for="day in visibleDays"
+              v-for="day in daysWithBuilds"
               :key="day.date"
               class="date-header date-band"
-              :colspan="Math.max(1, dayHasRuns(day) ? day.runs.length : 1)"
+              :colspan="day.runs.length"
               :class="{ 'date-header--selected': selectedDate === day.date }"
             >
               <button
-                v-if="dayHasRuns(day)"
                 type="button"
                 class="date-header-btn"
                 :title="`Show all builds on ${day.date}`"
@@ -118,10 +119,6 @@
                   <span v-if="showMoreInfo" class="more-info-label">More info</span>
                 </div>
               </button>
-              <div v-else class="date-cell">
-                <span class="date-label">{{ friendlyDate(day.date) }}</span>
-                <span class="empty-day-label">{{ emptyDayMessage(day) || NO_NIGHTLY_BUILDS_MESSAGE }}</span>
-              </div>
             </th>
           </tr>
           <tr>
@@ -131,7 +128,7 @@
               class="build-header"
               :class="{ 'col-day-start': col.firstOfDay }"
             >
-              <div v-if="col.run" class="build-head">
+              <div class="build-head">
                 <span class="build-head-num">BVT {{ buildNumberLabel(col.run) }}</span>
                 <span class="build-head-time">{{ buildTime(col) }}</span>
                 <span v-if="col.image" class="build-head-image" :title="col.image.image">fbc {{ col.image.short }}</span>
@@ -141,7 +138,6 @@
                   :title="`Build ${col.image.attempt} on this FBC image: same image as ${buildNumberLabel(col.image.rerunOf)}`"
                 >rerun of {{ buildNumberLabel(col.image.rerunOf) }}</span>
               </div>
-              <span v-else class="build-head-time">–</span>
             </th>
           </tr>
           <tr class="verdict-row">
@@ -164,7 +160,7 @@
                 @focus="showVerdictTip(col, $event)"
                 @blur="hideReasonTip"
               >{{ verdictFor(col).symbol }} {{ verdictFor(col).label }}</span>
-              <span v-else class="build-head-time" :title="col.run ? 'No verdict: the gate results of this build are not available' : undefined">–</span>
+              <span v-else class="build-head-time" title="No verdict: the gate results of this build are not available">–</span>
             </th>
           </tr>
         </thead>
@@ -257,7 +253,7 @@
                   <div
                     class="cell"
                     :class="[
-                      `cell-${nightlyCellTone(colCell(col, rowId))}`,
+                      `cell-${cellTone(col, rowId)}`,
                       { 'cell--has-reason': cellHasTip(col, rowId), 'cell--opens-gates': cellOpensGates(col, rowId) }
                     ]"
                     v-bind="cellAttrs(col, rowId)"
@@ -270,7 +266,7 @@
                   >
                     <div
                       class="cell-pct"
-                      :class="`cell-pct-${nightlyCellTone(colCell(col, rowId))}`"
+                      :class="`cell-pct-${cellTone(col, rowId)}`"
                     >
                       {{ cellDisplayStatus(colCell(col, rowId)) }}
                     </div>
@@ -491,6 +487,7 @@ import {
   collectComponentMetaById,
   resolveDisplayMatrixCell,
   cellDisplayStatus,
+  EMPTY_DAY_REASON,
   emptyNightlyDayMessage,
   NO_NIGHTLY_BUILDS_MESSAGE,
   nightlyCellTone,
@@ -731,6 +728,12 @@ function colCell(col, rowId) {
   return col.run ? resolveDisplayMatrixCell(col.run, rowId, sortedDays.value) : null
 }
 
+/** Build view: a stage that never ran is grey like a blocked gate, so only what failed is red. */
+function cellTone(col, rowId) {
+  const cell = colCell(col, rowId)
+  return props.buildView && cell?.state === 'blocked' ? 'blocked' : nightlyCellTone(cell)
+}
+
 /** Build view: the failure reason belongs to the first stage that failed; a later stage only points to it. */
 function stageReason(run, rowId) {
   const stage = failedBvtStage(run)
@@ -753,8 +756,8 @@ function showReasonTip(col, rowId, event) {
 
 /** Card under a build's verdict: what decided it. */
 function showVerdictTip(col, event) {
-  const { label, reasons } = verdictFor(col)
-  showTip(event, `Why: ${label}`, reasons)
+  const { meaning, reasons } = verdictFor(col)
+  showTip(event, `${meaning}:`, reasons)
 }
 
 /** Small card under a cell, on hover or keyboard focus. */
@@ -785,7 +788,7 @@ const NON_COMPONENT_ROW_IDS = new Set(['cluster-health', 'operator-health'])
 const gatesDialogTarget = ref(null)
 
 function cellOpensGates(col, rowId) {
-  return props.buildView && !props.cellsOpenDayPanel && !NON_COMPONENT_ROW_IDS.has(rowId) && Boolean(col.run)
+  return props.buildView && !props.cellsOpenDayPanel && !NON_COMPONENT_ROW_IDS.has(rowId)
 }
 
 function cellHasTip(col, rowId) {
@@ -818,17 +821,24 @@ function rowGroupLabel(index) {
 /** FBC image per build of the visible days. */
 const fbcImages = computed(() => fbcImagesForRuns(visibleDays.value.flatMap((day) => day.runs || [])))
 
-/** Build columns: one per nightly build, newest first, grouped by day; an empty day keeps one column. */
+/** Build view: days with a build of the selected version. The other days get no column, only a count. */
+const daysWithBuilds = computed(() => visibleDays.value.filter(dayHasRuns))
+
+const hiddenDaysNote = computed(() => {
+  const hidden = props.buildView ? visibleDays.value.length - daysWithBuilds.value.length : 0
+  return hidden > 0 ? `, ${hidden} without a build` : ''
+})
+
+const noBuildsMessage = computed(() =>
+  `${emptyNightlyDayMessage({ empty_reason: EMPTY_DAY_REASON.NO_MATCHING_RUNS }, props.versionFilter)} in these dates.`)
+
+/** Build columns: one per nightly build, newest first, grouped by day. */
 const buildColumns = computed(() => {
   const cols = []
-  for (const day of visibleDays.value) {
+  for (const day of daysWithBuilds.value) {
     const runs = (Array.isArray(day.runs) ? day.runs : [])
       .filter((run) => run && typeof run === 'object')
       .sort((a, b) => String(b.started_at || '').localeCompare(String(a.started_at || '')))
-    if (runs.length === 0) {
-      cols.push({ key: `${day.date}-none`, day, run: null, image: null, firstOfDay: true })
-      continue
-    }
     runs.forEach((run, index) => {
       cols.push({ key: run.run_id, day, run, image: fbcImages.value.get(run.run_id) || null, firstOfDay: index === 0 })
     })
@@ -878,7 +888,6 @@ const slots = computed(() => {
   const map = new Map()
   if (!props.buildView) return map
   for (const col of buildColumns.value) {
-    if (!col.run) continue
     for (const rowId of tableRowIds.value) {
       if (NON_COMPONENT_ROW_IDS.has(rowId)) continue
       const component = { id: rowId, label: rowName(rowId) }
@@ -902,8 +911,8 @@ function verdictFor(col) {
 }
 
 function verdictTitle(col) {
-  const { label, reasons } = verdictFor(col)
-  return `${label}: ${reasons.join('. ')}`
+  const { label, meaning, reasons } = verdictFor(col)
+  return `${label === meaning ? label : `${label}, ${meaning.toLowerCase()}`}: ${reasons.join('. ')}`
 }
 
 function stripAriaLabel(col, rowId) {
@@ -1380,13 +1389,13 @@ table.nightly-matrix th {
   border: 1px solid rgba(255, 165, 2, 0.25);
 }
 
-/* Blocked = the BVT gate failed, so nothing after it ran: a failure, not a warning. */
-.cell-red,
-.cell-blocked {
+.cell-red {
   background: rgba(255, 71, 87, 0.12);
   border: 1px solid rgba(255, 71, 87, 0.25);
 }
 
+/* Blocked = it never ran because an earlier check failed */
+.cell-blocked,
 .cell-muted,
 .cell-neutral {
   background: rgba(107, 130, 153, 0.12);
@@ -1410,11 +1419,11 @@ table.nightly-matrix th {
   color: #ffa502;
 }
 
-.cell-pct-red,
-.cell-pct-blocked {
+.cell-pct-red {
   color: #ff4757;
 }
 
+.cell-pct-blocked,
 .cell-pct-muted,
 .cell-pct-neutral {
   color: var(--te-text-muted);
@@ -1786,6 +1795,10 @@ html.dark .test-execution-theme .pager-label {
 .gate-slot--green { background: #2ed573; }
 .gate-slot--red { background: #ff4757; }
 .gate-slot--grey { background: #a3afbd; }
+.gate-slot--blocked {
+  background: repeating-linear-gradient(135deg, #6b8299 0 2px, transparent 2px 4px);
+  border: 1px solid #6b8299;
+}
 .gate-slot--pending { background: transparent; border: 1px dashed rgba(107, 130, 153, 0.55); }
 
 .gate-slot-label {
@@ -1793,6 +1806,13 @@ html.dark .test-execution-theme .pager-label {
   line-height: 1;
   color: var(--te-text-muted);
   font-weight: 600;
+}
+
+.no-builds {
+  margin: 0;
+  padding: 24px;
+  text-align: center;
+  color: var(--te-text-muted);
 }
 
 .gate-strip-legend {

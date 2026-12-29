@@ -1381,13 +1381,11 @@ test.describe('Test Execution Dashboard @system-health', () => {
     await expect(releases.locator('table.heatmap')).toHaveCount(0);
     await expect(releases.getByText(/Execution Across Versions|Total Tests|Component Heatmap/)).toHaveCount(0);
 
-    // One column per day of the default 5-day window, newest first
+    // Default 5-day window: only the day with a 3.7 EA1 build has a column. Yesterday only had a 3.6 build
     const matrix = releases.locator('.rhoai-deployment-section .nightly-matrix');
-    await expect(matrix.locator('th.date-header')).toHaveCount(5);
-    await expect(matrix.locator('th.date-header').nth(0)).toContainText('No available nightly builds');
-    await expect(matrix.locator('th.date-header').nth(1)).toContainText('No available 3.7 EA1 nightly builds');
-    // That date only had a 3.6 run: it does not open a panel of other versions' runs
-    await expect(matrix.locator('th.date-header').nth(1).locator('.date-header-btn')).toHaveCount(0);
+    await expect(matrix.locator('th.date-header')).toHaveCount(1);
+    await expect(matrix.locator('th.date-header .date-header-btn')).toHaveAttribute('title', `Show all builds on ${twoDaysAgo.date}`);
+    await expect(releases.locator('.pager-count')).toHaveText('(5 days, 4 without a build)');
 
     // Cells do not open the day panel; the date header does
     await matrix.locator('td.data-cell .cell-btn').first().click();
@@ -1404,6 +1402,7 @@ test.describe('Test Execution Dashboard @system-health', () => {
     const toBefore = await releases.locator('#te-filter-to').inputValue();
     await releases.getByRole('button', { name: /Older 5 days/ }).click();
     await expect(releases.locator('#te-filter-to')).not.toHaveValue(toBefore);
+    await expect(releases.locator('.no-builds')).toHaveText('No available 3.7 EA1 nightly builds in these dates.');
 
     // No data before Nov 26: an earlier From is clamped, and Older stops there
     await releases.locator('#te-filter-from').fill('2026-11-20');
