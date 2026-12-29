@@ -1,5 +1,5 @@
 /**
- * Quality gates and promotion verdict of a nightly build (RHAI-59062), for the build-per-column nightly table.
+ * Quality gates and verdict of a nightly build (RHAI-59062), for the build-per-column nightly table.
  *
  * BVT is read from the nightly_health run itself. The later gates come from `run.quality_gates[]` and the verdict
  * from `run.payload`; both are computed by the Test Reports Dashboard (src/nightly_gates.py) and only displayed here.
@@ -317,7 +317,7 @@ function blockingText(run, entry, requiredGates) {
 }
 
 /**
- * Promotion verdict of a nightly build, with the lines that explain it. TRD decides; this only words it.
+ * Verdict of a nightly build, with the lines that explain it. TRD decides; this only words it.
  *
  * @param {object} run nightly_health run
  * @returns {{ verdict: string, symbol: string, label: string, reasons: string[] }|null} null when the run has none

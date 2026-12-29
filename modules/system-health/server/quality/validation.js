@@ -241,7 +241,7 @@ function validateNightlyQualityGates(qualityGates, runLabel) {
 }
 
 /**
- * `run.payload`: the promotion verdict of a nightly build (RHAI-59062).
+ * `run.payload`: the verdict of a nightly build (RHAI-59062).
  *
  * @param {unknown} verdict
  * @param {string} runLabel

@@ -216,7 +216,7 @@ describe('test-execution bulk nightly guard', () => {
     expect(stored).toEqual(prior)
   })
 
-  describe('quality gates and promotion verdict', () => {
+  describe('quality gates and nightly build verdict', () => {
     const gate = (fields = {}) => ({
       gate: 'smoke', build_number: 1611, build_url: 'https://jenkins.example/1611/', result: 'UNSTABLE',
       reason: null, running: false, attempts: [{ build_number: 1611 }],

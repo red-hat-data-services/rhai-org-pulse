@@ -87,7 +87,7 @@
         <span><i class="gate-slot gate-slot--pending" /> running / not reported</span>
       </span>
       <span v-if="requiredGates" class="gate-strip-legend-verdicts">
-        <b>Promotion verdict</b>
+        <b>Nightly build verdict</b>
         <span v-for="v in PAYLOAD_VERDICTS" :key="v.verdict" class="verdict" :class="`verdict--${v.verdict}`">{{ v.symbol }} {{ v.label }}</span>
         <span>{{ requiredGates }} must pass for every component.</span>
       </span>
@@ -145,7 +145,7 @@
             </th>
           </tr>
           <tr class="verdict-row">
-            <th class="comp-header" scope="row">Promotion verdict</th>
+            <th class="comp-header" scope="row">Nightly build verdict</th>
             <th
               v-for="col in tableColumns"
               :key="`verdict-${col.key}`"
@@ -587,7 +587,7 @@ const props = defineProps({
     default: false
   },
   /**
-   * One column per nightly build instead of one per day (RHAI-59062): the promotion verdict on top, and in each
+   * One column per nightly build instead of one per day (RHAI-59062): the nightly build verdict on top, and in each
    * component cell one slot per quality gate; clicking it opens that build's gates. Only for tables whose cells are
    * not buttons (cellsOpenDayPanel false).
    */
@@ -751,7 +751,7 @@ function showReasonTip(col, rowId, event) {
   showTip(event, reason && !props.buildView ? 'Why the deployment failed' : `${rowName(rowId)}: ${cellDisplayStatus(colCell(col, rowId))}`, lines)
 }
 
-/** Card under a build's promotion verdict: what decided it. */
+/** Card under a build's verdict: what decided it. */
 function showVerdictTip(col, event) {
   const { label, reasons } = verdictFor(col)
   showTip(event, `Why: ${label}`, reasons)
@@ -892,7 +892,7 @@ function slotsFor(col, rowId) {
   return slots.value.get(`${rowId}|${col.key}`) || []
 }
 
-/** Promotion verdict per build; null for a build published without gate results. */
+/** Verdict per nightly build; null for a build published without gate results. */
 const verdicts = computed(() => new Map(buildColumns.value.map((col) => [col.key, payloadVerdict(col.run)])))
 
 const requiredGates = computed(() => requiredGatesLabel(buildColumns.value.map((col) => col.run)))
@@ -1825,7 +1825,7 @@ html.dark .test-execution-theme .pager-label {
   align-items: center;
 }
 
-/* RHAI-59062: promotion verdict of each build, and the headings of the two row groups */
+/* RHAI-59062: verdict of each build, and the headings of the two row groups */
 .verdict {
   display: inline-block;
   padding: 2px 8px;

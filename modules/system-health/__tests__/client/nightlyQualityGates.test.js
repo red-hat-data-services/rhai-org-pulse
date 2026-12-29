@@ -399,7 +399,7 @@ describe('NightlyHealthTable build view', () => {
     expect(document.activeElement).toBe(cell.element)
   })
 
-  it('shows a promotion verdict per build and separates pipeline stages from components', async () => {
+  it('shows a nightly build verdict per build and separates pipeline stages from components', async () => {
     const data = JSON.parse(JSON.stringify(payload))
     data.days[0].runs[1].gates[0].tests = { passed: 4, failed: 0, skipped: 0 }
     wrapper = mountTable(true, data)
