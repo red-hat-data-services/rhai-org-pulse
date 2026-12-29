@@ -125,7 +125,6 @@ import { inject } from 'vue'
 
 const nav = inject('moduleNav')
 
-// Navigate to a view within your module
 nav.navigateTo('detail', { id: '123' })
 
 // Go back via browser history
@@ -187,7 +186,6 @@ import { useModuleLink } from '@shared/client/composables/useModuleLink.js'
 
 const { navigateTo: crossNavigate } = useModuleLink()
 
-// Navigate to another module's view
 crossNavigate('releases', 'feature-detail', { key: 'RHAISTRAT-123' })
 ```
 
@@ -436,7 +434,6 @@ module.exports = async function(addFile, storage, mapping) {
     anonymized.userName = mapping.getOrCreateNameMapping(anonymized.userName);
   }
 
-  // Add to the export tarball
   addFile('my-data.json', anonymized);
 };
 ```
@@ -458,18 +455,15 @@ Call `context.registerDiagnostics(fn)` inside your `registerRoutes` function. Th
 module.exports = function registerRoutes(router, context) {
   const { storage } = context
 
-  // Module-local runtime state
   const refreshState = { running: false }
 
   // ... route definitions ...
 
-  // Register diagnostics hook (optional)
   if (context.registerDiagnostics) {
     context.registerDiagnostics(async function() {
       return {
         refreshState,
         dataExists: !!storage.readFromStorage('my-data.json'),
-        // Include whatever is useful for debugging
       }
     })
   }
@@ -508,12 +502,10 @@ module.exports = function registerRoutes(router, context) {
 
   // ... route definitions ...
 
-  // Register message provider (optional)
   if (context.registerMessageProvider) {
     context.registerMessageProvider('my-module:my-alert', async function(user) {
       // user = { email, uid, isAdmin, isTeamAdmin, isManager, roles }
 
-      // Return empty array if nothing to alert on
       if (!someCondition) return []
 
       return [{
@@ -706,7 +698,6 @@ module.exports = function registerRoutes(router, context) {
   // Dynamic secrets (resolved at call time from process.env)
   const instanceToken = context.resolveSecret('MY_SERVICE_US_TOKEN')
 
-  // Register a validator for connectivity checks
   // Important: never include secret values in messages — they appear in admin API responses
   context.registerSecretValidator('MY_API_TOKEN', async function(value) {
     // Return { valid: true } or { valid: false, message: 'reason' }
@@ -724,7 +715,6 @@ Shared server utilities provide `createX(config)` factories that bind credential
 const { createJiraClient } = require('../../../shared/server/jira')
 
 module.exports = function registerRoutes(router, context) {
-  // Create a Jira client with credentials from context.secrets
   const jira = createJiraClient({
     email: (context.secrets && context.secrets.JIRA_EMAIL) || '',
     token: (context.secrets && context.secrets.JIRA_TOKEN) || '',

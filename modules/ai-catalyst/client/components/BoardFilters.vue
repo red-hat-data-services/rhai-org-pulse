@@ -50,7 +50,6 @@ const sortOptions = [
     </div>
 
     <div class="flex flex-wrap items-center gap-2 min-w-0">
-      <!-- Status filter -->
       <select
         :value="selectedStatus"
         aria-label="Status"
@@ -61,7 +60,6 @@ const sortOptions = [
         <option v-for="(meta, key) in DECISION_STATUSES" :key="key" :value="key">{{ meta.label }}</option>
       </select>
 
-      <!-- Source filter -->
       <select
         :value="selectedSource"
         aria-label="Source"
@@ -72,7 +70,6 @@ const sortOptions = [
         <option v-for="(label, key) in SOURCE_LABELS" :key="key" :value="key">{{ label }}</option>
       </select>
 
-      <!-- Sort -->
       <select
         :value="selectedSort"
         aria-label="Sort order"

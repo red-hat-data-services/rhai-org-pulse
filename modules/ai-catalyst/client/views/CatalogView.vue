@@ -8,13 +8,11 @@
       </p>
     </div>
 
-    <!-- Loading state -->
     <template v-if="loading">
       <ShowcaseSkeleton type="pillars" />
       <ShowcaseSkeleton type="cards" />
     </template>
 
-    <!-- Error state -->
     <div v-else-if="error" class="text-center py-12">
       <component :is="AlertCircleIcon" :size="40" class="mx-auto text-red-400 mb-3" />
       <p class="text-gray-600 dark:text-gray-400">{{ error }}</p>
@@ -101,7 +99,6 @@
         />
       </div>
 
-      <!-- Empty state -->
       <div v-else class="text-center py-12">
         <component :is="SearchIcon" :size="40" class="mx-auto text-gray-300 dark:text-gray-600 mb-3" />
         <p class="text-gray-500 dark:text-gray-400">No projects match your filters.</p>

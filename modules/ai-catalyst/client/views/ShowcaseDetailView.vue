@@ -1,13 +1,11 @@
 <template>
   <div data-ai-catalyst-view class="max-w-5xl mx-auto px-4 py-6">
-    <!-- Loading -->
     <div v-if="loading" class="space-y-4" aria-busy="true">
       <div class="h-6 w-24 bg-gray-200 dark:bg-gray-700 rounded animate-pulse" />
       <div class="h-8 w-2/3 bg-gray-200 dark:bg-gray-700 rounded animate-pulse" />
       <div class="h-4 w-full bg-gray-200 dark:bg-gray-700 rounded animate-pulse" />
     </div>
 
-    <!-- Error -->
     <div v-else-if="error" class="text-center py-12">
       <component :is="AlertCircleIcon" :size="40" class="mx-auto text-red-400 mb-3" />
       <p v-if="isNotFound" class="text-gray-600 dark:text-gray-400">Entry not found.</p>
@@ -31,7 +29,6 @@
 
     <!-- Entry detail -->
     <template v-else-if="entry">
-      <!-- Back button -->
       <button
         class="inline-flex items-center gap-1 text-sm text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300 mb-4"
         @click="nav.goBack()"
@@ -122,7 +119,6 @@
         </div>
       </div>
 
-      <!-- Known good with -->
       <div v-if="entry.knownGoodWith && entry.knownGoodWith.length" class="mb-6">
         <h2 class="text-sm font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide mb-2">Known Good With</h2>
         <div class="flex flex-wrap gap-2">
@@ -130,7 +126,6 @@
         </div>
       </div>
 
-      <!-- Tags -->
       <div class="mb-6">
         <h2 class="text-sm font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide mb-2">Tags</h2>
         <div class="flex flex-wrap gap-2">
@@ -141,7 +136,6 @@
         </div>
       </div>
 
-      <!-- Resources -->
       <div v-if="resourceLinks.length" class="bg-white dark:bg-gray-800 rounded-xl border border-gray-100 dark:border-gray-700/60 p-5">
         <h2 class="text-sm font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide mb-3">Resources</h2>
         <ul class="space-y-2">

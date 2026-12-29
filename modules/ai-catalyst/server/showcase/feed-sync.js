@@ -54,8 +54,6 @@ const DIAGRAM_MAX_TEXT = 120;
 // component checks in isValidPublishedAt.
 const PUBLISHED_AT_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d{1,6})?(Z|\+00:00)$/;
 
-// Keep the fallback palette stable. The key-based hash means a new pillar can
-// be added to the feed without needing a code change just to get a colour.
 const PILLAR_FALLBACK_COLORS = [
   '#3b82f6', // blue
   '#a855f7', // purple
@@ -366,7 +364,6 @@ function normalizeShowcaseData(data) {
     ordered = [...rawEntries].sort((a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999));
   }
 
-  // One lookup per entry: the projects already carry normalized diagrams.
   const projectBySlug = new Map((projects || []).map(p => [p.slug, p]));
 
   const entries = ordered.map(entry => {
@@ -388,7 +385,6 @@ function normalizeShowcaseData(data) {
   return result;
 }
 
-/** Fetch and map the showcase feed, then publish it to the cache and storage. */
 async function fetchShowcaseData(baseUrl, token, storage, allowedOrigins, allowLoopback, timeoutMs) {
   const client = createFeedClient({ baseUrl, token, allowedOrigins, allowLoopback, timeoutMs });
   const payload = await client.getShowcase();

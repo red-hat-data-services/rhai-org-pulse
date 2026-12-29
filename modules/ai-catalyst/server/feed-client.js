@@ -39,7 +39,6 @@ function proxyEnvKey(env) {
   return [env.HTTPS_PROXY, env.https_proxy, env.HTTP_PROXY, env.http_proxy, env.NO_PROXY, env.no_proxy].join('\u0000');
 }
 
-/** Memoize the proxy dispatcher for the current proxy environment. */
 function defaultDispatcher(env = process.env) {
   // Reuse one agent per proxy configuration. Keying on the env (instead of
   // caching a single value) keeps tests and any runtime env change honest.

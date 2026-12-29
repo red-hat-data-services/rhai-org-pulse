@@ -95,7 +95,6 @@ function reviewMeta(decision) {
   return getDecisionMeta(getDecisionStatus({ pmDecision: decision }))
 }
 
-/** Resource rows: real URLs become links, other values render as text. */
 const resourceLinks = computed(() => {
   if (!candidate.value) return []
   const links = []
@@ -121,7 +120,6 @@ function goBack() {
 
 <template>
   <div data-ai-catalyst-view class="space-y-6 max-w-4xl">
-    <!-- Back button -->
     <button
       class="flex items-center gap-1 text-sm text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
       @click="goBack"
@@ -130,14 +128,12 @@ function goBack() {
       Back
     </button>
 
-    <!-- Loading -->
     <div v-if="loading" class="space-y-4">
       <div class="h-8 bg-gray-200 dark:bg-gray-700 rounded animate-pulse w-64"></div>
       <div class="h-4 bg-gray-200 dark:bg-gray-700 rounded animate-pulse w-96"></div>
       <div class="h-40 bg-gray-200 dark:bg-gray-700 rounded animate-pulse"></div>
     </div>
 
-    <!-- Error -->
     <div v-else-if="error" class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4">
       <p class="text-sm text-red-700 dark:text-red-400">{{ error }}</p>
       <button
@@ -239,7 +235,6 @@ function goBack() {
         </div>
       </div>
 
-      <!-- Technical profile -->
       <div class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4">
         <h3 class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-3">Technical Profile</h3>
         <div class="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
@@ -315,7 +310,6 @@ function goBack() {
         </div>
       </div>
 
-      <!-- Review status -->
       <div v-if="candidate.pmDecision || (candidate.pmReviewHistory && candidate.pmReviewHistory.length)" class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4">
         <h3 class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-3">Review Status</h3>
         <div v-if="candidate.pmReviewHistory && candidate.pmReviewHistory.length" class="space-y-2">
@@ -329,7 +323,6 @@ function goBack() {
         <p v-else class="text-sm text-gray-500 dark:text-gray-400">No reviews yet</p>
       </div>
 
-      <!-- Resource links -->
       <div v-if="resourceLinks.length" class="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4">
         <h3 class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-3">Resources</h3>
         <div class="flex flex-wrap gap-2">

@@ -218,7 +218,6 @@ describe('LanguageBarChart', () => {
     const wrapper = mount(LanguageBarChart, {
       props: { candidates: manyCandidates }
     })
-    // Check that the component computes "Other" group
     const chartData = wrapper.vm.chartData
     expect(chartData.labels).toContain('Other')
     expect(chartData.labels).toHaveLength(7) // Top 6 + Other

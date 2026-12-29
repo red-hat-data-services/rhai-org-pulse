@@ -152,17 +152,14 @@ const summaryText = computed(() => {
       <span v-if="monthLabel">{{ monthLabel }}</span>
     </div>
 
-    <!-- Loading -->
     <div v-if="loading" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
       <div v-for="i in 6" :key="i" class="bg-gray-100 dark:bg-gray-800 rounded-lg h-40 animate-pulse"></div>
     </div>
 
-    <!-- Error -->
     <div v-else-if="error" class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4">
       <p class="text-sm text-red-700 dark:text-red-400">{{ error }}</p>
     </div>
 
-    <!-- Empty state -->
     <p v-else-if="!selectedMonth && nav.params.value?.month !== undefined" class="text-sm text-gray-500 dark:text-gray-400">
       Board for {{ nav.params.value.month }} is unavailable.
     </p>

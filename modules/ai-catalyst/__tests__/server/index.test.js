@@ -2286,7 +2286,6 @@ describe('ai-catalyst showcase portal routes', () => {
       }),
     }))
 
-    // "Draft" with different casing still hides from detail.
     const draft = { json: vi.fn(), status: vi.fn().mockReturnThis() }
     await handlers['/showcase/entries/:slug']({ params: { slug: 'draft-idea' } }, draft)
     expect(draft.status).toHaveBeenCalledWith(404)
@@ -2295,7 +2294,6 @@ describe('ai-catalyst showcase portal routes', () => {
 
   it('falls back to legacy order in list responses when the portal sequence is broken', async () => {
     const payload = structuredClone(SHOWCASE_PORTAL_PAYLOAD)
-    // Partial coverage: kagenti missing from the sequence.
     payload.portal_v1 = { projects: [{ slug: 'openclaw-mcp', published_at: null }] }
     const storage = makeStorage()
     stubFeedFeed(

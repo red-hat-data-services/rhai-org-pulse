@@ -104,7 +104,6 @@ onMounted(() => {
 
 <template>
   <div class="space-y-6">
-    <!-- Scout results section -->
     <div class="space-y-4">
       <h3 class="text-sm font-semibold text-gray-900 dark:text-gray-100">Scout results</h3>
 
@@ -166,7 +165,6 @@ onMounted(() => {
 
     <hr class="border-gray-200 dark:border-gray-700" />
 
-    <!-- Showcase section -->
     <div class="space-y-4">
       <h3 class="text-sm font-semibold text-gray-900 dark:text-gray-100">Showcase</h3>
 
