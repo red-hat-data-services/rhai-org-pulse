@@ -1458,7 +1458,7 @@ test.describe('Test Execution Dashboard @system-health', () => {
 
     // Default: newest version (3.6); the build columns and the day panel show 3.6 runs only (#23 newest, #21)
     await expect(page.locator('.ver-picker-btn')).toHaveText('3.6');
-    await expect(builds).toHaveText(['BVT #23', 'BVT #21']);
+    await expect(builds).toHaveText(['#23', '#21']);
     await header.click();
     await expect(dayPanel.locator('.run-list-item')).toHaveCount(2);
     await expect(dayPanel.locator('.run-list-item').first()).toContainText('#23');
@@ -1472,7 +1472,7 @@ test.describe('Test Execution Dashboard @system-health', () => {
     await page.locator('.ver-popover button.ver-item', { hasText: /^3\.5$/ }).click();
     await page.locator('.ver-popover button.ver-item', { hasText: /^3\.5\.4$/ }).click();
     await expect(page.locator('.ver-picker-btn')).toHaveText('3.5.4');
-    await expect(builds).toHaveText(['BVT #22']);
+    await expect(builds).toHaveText(['#22']);
     await header.click();
     await expect(dayPanel.locator('.run-list-item')).toHaveCount(1);
     await expect(dayPanel.getByRole('link', { name: 'Jenkins run #22' })).toBeVisible();

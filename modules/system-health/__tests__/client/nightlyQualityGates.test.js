@@ -317,14 +317,14 @@ describe('NightlyHealthTable build view', () => {
     // one date band over two build columns, newest build first
     expect(wrapper.find('.date-band').attributes('colspan')).toBe('2')
     const heads = wrapper.findAll('.build-header')
-    expect(heads.map((h) => h.find('.build-head-num').text())).toEqual(['BVT #59', 'BVT #58'])
-    const cell = wrapper.findAll('.cell--opens-gates').find((c) => c.attributes('aria-label').startsWith('AI Core Platform, BVT #59'))
+    expect(heads.map((h) => h.find('.build-head-num').text())).toEqual(['#59', '#58'])
+    const cell = wrapper.findAll('.cell--opens-gates').find((c) => c.attributes('aria-label').startsWith('AI Core Platform, build #59'))
     expect(cell.findAll('.gate-slot').length).toBe(RUN_GATES.length)
     await cell.trigger('click')
     await nextTick()
     const dialog = document.body.querySelector('.gmt-dialog')
     expect(dialog).not.toBeNull()
-    expect(dialog.textContent).toContain('BVT #59')
+    expect(dialog.querySelector('.gmt-title').textContent).toBe('AI Core Platform · #59')
     expect(dialog.querySelector('.gmt-image').textContent).toBe(IMAGE)
     const rows = [...dialog.querySelectorAll('.gmt-gates tbody tr')]
     expect(rows.map((row) => row.querySelector('th').textContent.trim())).toEqual(RUN_GATES.map((g) => g.label))
@@ -337,7 +337,7 @@ describe('NightlyHealthTable build view', () => {
 
   async function openDashboardGates(data) {
     wrapper = mountTable(true, data)
-    const cell = wrapper.findAll('.cell--opens-gates').find((c) => c.attributes('aria-label').startsWith('Dashboard, BVT #59'))
+    const cell = wrapper.findAll('.cell--opens-gates').find((c) => c.attributes('aria-label').startsWith('Dashboard, build #59'))
     cell.element.focus()
     await cell.trigger('click')
     await nextTick()
@@ -373,11 +373,10 @@ describe('NightlyHealthTable build view', () => {
   })
 
   it.each([['ready', 'Ready'], ['failed', 'Not Ready'], ['unknown', 'Unknown'], ['not_run', 'Not run']])(
-    'shows the same BVT result in the dialog header and row (%s)', async (state, headline) => {
+    'shows the BVT result in the BVT row of the dialog (%s)', async (state, headline) => {
       const data = JSON.parse(JSON.stringify(payload))
       data.days[0].runs[1].components[0].state = state
       const { dialog } = await openDashboardGates(data)
-      expect(dialog.querySelector('.gmt-bvt').textContent.trim()).toBe(`BVT: ${headline}`)
       expect(dialog.querySelector('.gmt-gates tbody tr .gmt-cell').textContent.trim()).toBe(headline)
     }
   )
@@ -410,7 +409,7 @@ describe('NightlyHealthTable build view', () => {
     data.days[0].runs[1].gates[0].tests = { passed: 4, failed: 0, skipped: 0 }
     wrapper = mountTable(true, data)
     const cells = wrapper.findAll('.verdict-row .verdict-cell')
-    // BVT #58 was published without gate results: no verdict rather than a guess
+    // #58 was published without gate results: no verdict rather than a guess
     expect(cells.map((c) => c.text())).toEqual(['✓ Candidate', '–'])
     await cells[0].find('.verdict').trigger('mouseenter')
     const tip = document.body.querySelector('.nightly-reason-tip')

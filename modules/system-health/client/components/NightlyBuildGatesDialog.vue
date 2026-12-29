@@ -12,13 +12,12 @@
       >
         <header class="gmt-header">
           <div>
-            <h3 :id="titleId" class="gmt-title">{{ componentLabel }} · BVT {{ runLabel(run) }}</h3>
+            <h3 :id="titleId" class="gmt-title">{{ componentLabel }} · {{ runLabel(run) }}</h3>
             <p class="gmt-subtitle">
               {{ runStarted(run) }}{{ versionLabel ? ` · RHOAI ${versionLabel}` : '' }}
-              <span class="gmt-bvt" :class="cellClass(bvtCell)">BVT: {{ gateCellHeadline(bvtCell) }}</span>
             </p>
             <p v-if="image" class="gmt-subtitle gmt-image-line">
-              FBC image <code class="gmt-image">{{ image.image }}</code><template v-if="image.rerunOf"> · rerun of BVT {{ runLabel(image.rerunOf) }}</template>
+              FBC image <code class="gmt-image">{{ image.image }}</code><template v-if="image.rerunOf"> · rerun of {{ runLabel(image.rerunOf) }}</template>
             </p>
           </div>
           <button type="button" class="gmt-close" @click="emit('close')">Close</button>
@@ -138,7 +137,6 @@ const rows = computed(() => {
 })
 
 /** The header repeats the BVT row of this component, so the two can't disagree. */
-const bvtCell = computed(() => rows.value.find((row) => row.gate.id === 'bvt').cell)
 
 const versionLabel = computed(() => {
   const vr = nightlyRunVersionRelease(props.run)
@@ -337,12 +335,6 @@ function cellClass(cell) {
   font-size: 10px;
   font-weight: 400;
   color: var(--te-text-muted, #6b7280);
-}
-
-.gmt-bvt {
-  font-size: 10px;
-  padding: 1px 6px;
-  border-radius: 999px;
 }
 
 .gmt-cell {

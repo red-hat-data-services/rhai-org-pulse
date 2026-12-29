@@ -132,13 +132,13 @@
               :class="{ 'col-day-start': col.firstOfDay }"
             >
               <div v-if="col.run" class="build-head">
-                <span class="build-head-num">BVT {{ buildNumberLabel(col.run) }}</span>
+                <span class="build-head-num">{{ buildNumberLabel(col.run) }}</span>
                 <span class="build-head-time">{{ buildTime(col) }}</span>
                 <span v-if="col.image" class="build-head-image" :title="col.image.image">fbc {{ col.image.short }}</span>
                 <span
                   v-if="col.image?.rerunOf"
                   class="build-head-rerun"
-                  :title="`Build ${col.image.attempt} on this FBC image: same image as BVT ${buildNumberLabel(col.image.rerunOf)}`"
+                  :title="`Build ${col.image.attempt} on this FBC image: same image as ${buildNumberLabel(col.image.rerunOf)}`"
                 >rerun of {{ buildNumberLabel(col.image.rerunOf) }}</span>
               </div>
               <span v-else class="build-head-time">–</span>
@@ -908,7 +908,7 @@ function verdictTitle(col) {
 
 function stripAriaLabel(col, rowId) {
   const results = slotsFor(col, rowId).map((slot) => slot.text).join('; ')
-  return `${rowName(rowId)}, BVT ${buildNumberLabel(col.run)}: ${results}. Open the quality gates of this build.`
+  return `${rowName(rowId)}, build ${buildNumberLabel(col.run)}: ${results}. Open the quality gates of this build.`
 }
 
 function openGatesDialog(col, rowId) {
