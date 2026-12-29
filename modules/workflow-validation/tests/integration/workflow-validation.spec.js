@@ -322,6 +322,133 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     expect(lookups).toBe(2)
   })
 
+  test('shows only recorded phases for the selected suites and groups the full family', async ({ page }) => {
+    const timestamp = '2026-12-28T10:00:00Z'
+    const run = (rhoaiVersion, suite = 'aramco') => ({
+      suite, invocationId: `${suite}-${rhoaiVersion}`, rhoaiVersion, timestamp
+    })
+    const rows = [
+      ...['3.7.0-ea.1', '3.6.0', '3.6.0-ea.2', '3.6.0-ea.1'].map(version => run(version)),
+      run('3.7', 'productization'),
+      { ...run('3.7.0', 'release_gate'), timestamp: null, announcedAt: timestamp, hasExecutions: false }
+    ]
+    await mockRecentData(page, rows)
+    await page.route('**/api/modules/workflow-validation/release-default', route =>
+      route.fulfill({ json: { release: { family: '3.7' } } }))
+    await page.goto('/#/workflow-validation/recent-runs')
+
+    const picker = page.getByRole('button', { name: 'RHOAI versions', exact: true })
+    const choice = version => page.getByRole('checkbox', { name: version, exact: true })
+    await expect(picker).toHaveText('3.7 EA1▾')
+    await picker.click()
+    await expect(choice('3.7.0-ea.1')).toBeChecked()
+    await expect(choice('3.7')).toHaveCount(0)
+    await expect(choice('3.7.0')).toHaveCount(0)
+    await page.keyboard.press('Escape')
+
+    rows.push(run('3.7.0-ea.2'))
+    await page.getByRole('main').getByRole('button', { name: 'Refresh', exact: true }).click()
+    await expect(picker).toHaveText('3.7 (all phases)▾')
+    await picker.click()
+    await expect(choice('3.7.0-ea.1')).toBeChecked()
+    await expect(choice('3.7.0-ea.2')).toBeChecked()
+    await expect(choice('3.7 (all phases)')).toHaveCount(0)
+
+    await choice('All versions').check()
+    for (const version of ['3.6.0', '3.6.0-ea.2', '3.6.0-ea.1']) await choice(version).check()
+    await expect(picker).toHaveText('3.6 (all phases)▾')
+    await expect(choice('3.6 (all phases)')).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await page.getByText('More filters', { exact: true }).click()
+    await page.getByRole('checkbox', { name: 'Display internal suites' }).check()
+    await selectRecentVersions(page, ['3.7'])
+    await expect(picker).toHaveText('3.7▾')
+    await expect(page.getByRole('row', { name: 'Open run productization-3.7', exact: true })).toBeVisible()
+  })
+
+  test('retains hidden saved versions until All versions is selected', async ({ page }) => {
+    const timestamp = '2026-12-28T10:00:00Z'
+    await mockRecentData(page, [
+      { suite: 'aramco', invocationId: 'recorded-ea', rhoaiVersion: '3.7.0-ea.1', timestamp },
+      { suite: 'aramco', invocationId: 'recorded-ga', rhoaiVersion: '3.6.0', timestamp },
+      { suite: 'productization', invocationId: 'internal-run', rhoaiVersion: '3.7', timestamp }
+    ])
+    const query = new URLSearchParams({
+      recentExternalOnly: 'false', recentVersions: JSON.stringify(['3.7', '3.7.0-ea.1', 'family:3.8'])
+    })
+    await page.goto('/#/workflow-validation/recent-runs?' + query)
+    await expect(page.getByRole('row', { name: 'Open run internal-run' })).toBeVisible()
+    await page.getByText('More filters', { exact: true }).click()
+    await page.getByRole('checkbox', { name: 'Display internal suites' }).uncheck()
+
+    const picker = page.getByRole('button', { name: 'RHOAI versions', exact: true })
+    const choice = version => page.getByRole('checkbox', { name: version, exact: true })
+    const selected = () => new URLSearchParams(page.url().split('?')[1]).get('recentVersions')
+    await picker.click()
+    await expect(choice('3.7')).toHaveCount(0)
+    await choice('3.7.0-ea.1').uncheck()
+    await expect.poll(selected).toBe('["3.7","family:3.8"]')
+    await expect(page.getByText('No runs match these filters.')).toBeVisible()
+    await expect(choice('All versions')).not.toBeChecked()
+    await choice('3.6.0').check()
+    await expect.poll(selected).toBe('["3.7","3.6.0","family:3.8"]')
+    await expect(page.getByRole('row', { name: 'Open run recorded-ga' })).toBeVisible()
+    await choice('All versions').check()
+    await expect.poll(selected).toBe('')
+    await expect(page.getByRole('row', { name: 'Open run recorded-ea' })).toBeVisible()
+  })
+
+  test('waits for version choices for the active suites and retries failed loads', async ({ page }) => {
+    const timestamp = '2026-12-28T10:00:00Z'
+    await mockRecentData(page, [
+      { suite: 'release_gate', invocationId: 'release-ea', rhoaiVersion: '3.7.0-ea.1', timestamp },
+      { suite: 'productization', invocationId: 'internal-run', rhoaiVersion: '3.7', timestamp }
+    ])
+    const initialRequest = Promise.withResolvers()
+    const failingRequest = Promise.withResolvers()
+    let failInitialLoad = true
+    let failSuiteChange = true
+    await page.route('**/api/modules/workflow-validation/test-suites?**', async route => {
+      if (failInitialLoad) {
+        failInitialLoad = false
+        await initialRequest.promise
+        return route.fulfill({ status: 502, json: { error: 'Runs temporarily unavailable' } })
+      }
+      const suite = new URL(route.request().url()).searchParams.get('suites')
+      if (suite !== 'release_gate' || !failSuiteChange) return route.fallback()
+      failSuiteChange = false
+      await failingRequest.promise
+      return route.fulfill({ status: 502, json: { error: 'Release Gate temporarily unavailable' } })
+    })
+    try {
+      await page.goto('/#/workflow-validation/recent-runs?recentExternalOnly=false')
+      const picker = page.getByRole('button', { name: 'RHOAI versions', exact: true })
+      const retry = page.getByRole('button', { name: 'Retry', exact: true })
+      await expect(picker).toBeDisabled()
+      initialRequest.resolve()
+      await expect(retry).toBeVisible()
+      await expect(picker).toBeDisabled()
+      await retry.click()
+      await expect(page.getByRole('row', { name: 'Open run internal-run' })).toBeVisible()
+      await picker.click()
+      await expect(page.getByRole('checkbox', { name: '3.7', exact: true })).toBeVisible()
+      await page.keyboard.press('Escape')
+      await selectRecentSuites(page, ['Release Gate'])
+      await expect(picker).toBeDisabled()
+      await expect(page.getByRole('searchbox', { name: 'Run ID' })).toBeEnabled()
+      failingRequest.resolve()
+      await expect(retry).toBeVisible()
+      await expect(picker).toBeDisabled()
+      await retry.click()
+      await picker.click()
+      await expect(page.getByRole('checkbox', { name: '3.7.0-ea.1', exact: true })).toBeVisible()
+      await expect(page.getByRole('checkbox', { name: '3.7', exact: true })).toHaveCount(0)
+    } finally {
+      initialRequest.resolve()
+      failingRequest.resolve()
+    }
+  })
+
   test('summarizes checked versions by release family as new phases become available', async ({ page }) => {
     const run = rhoaiVersion => ({
       suite: 'aramco', invocationId: 'release-' + rhoaiVersion, rhoaiVersion, timestamp: '2027-02-01T10:00:00Z'

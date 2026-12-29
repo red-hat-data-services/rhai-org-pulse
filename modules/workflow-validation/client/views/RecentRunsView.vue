@@ -14,7 +14,8 @@
     </div>
     <form aria-label="Run filters" class="mb-5 rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800" @submit.prevent="applyFilters">
       <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <RecentVersionSelect v-model="draft.versions" :options="options.versions" @update:model-value="applyFilters('versions')" />
+        <RecentVersionSelect v-model="draft.versions" :options="versionOptionsReady ? options.versions : []"
+          :disabled="!versionOptionsReady" @update:model-value="applyFilters('versions')" />
         <RecentFilterSelect v-model="draft.suites" :options="draft.externalOnly ? externalSuites : options.suites" label="Test suites"
           all-label="All suites"
           :format-label="value => suiteFilterLabel(value, draft)" @update:model-value="applyFilters('suites')" />
@@ -232,6 +233,9 @@ function apiQuery({ externalOnly, ...query }) {
   const suites = query.suites.length ? query.suites : externalSuites
   return { ...query, suites: suites.flatMap(suite => externalSuiteValues[suite]) }
 }
+function suiteScope(query) {
+  return JSON.stringify([...apiQuery(query).suites].sort())
+}
 const restoreError = ref('')
 /** Return inclusive UTC calendar bounds for a date preset. */
 function utcRange(days, now = new Date()) {
@@ -298,6 +302,7 @@ watch(() => draft.runQuery, value => { runSearch.value = value })
 const invalidDateRange = computed(() => draft.dateFrom && draft.dateTo && draft.dateFrom > draft.dateTo)
 const runs = ref([]), options = ref({ versions: [], suites: [] }), page = ref({ total: 0, start: 0, end: 0, nextCursor: null, previousCursor: null })
 const loading = ref(false), hasLoaded = ref(false), error = ref(''), restartRequired = ref(false), lastAttempt = ref({ ...applied.value })
+const versionOptionsReady = computed(() => hasLoaded.value && suiteScope(draft) === suiteScope(applied.value))
 function suiteFilterLabel(value, { externalOnly, suites }) {
   const name = formatSuiteName(value)
   const aliases = externalSuiteValues.release_gate

@@ -16,6 +16,12 @@ describe('Recent Runs version selector', () => {
     expect(wrapper.emitted('update:modelValue').at(-1)[0]).toEqual([])
     wrapper.unmount()
   })
+  it('keeps individual labels when every selected patch belongs to the same phase', () => {
+    const versions = ['3.6.0', '3.6.1']
+    const wrapper = mount(RecentVersionSelect, { props: { options: versions, modelValue: versions } })
+    expect(wrapper.get('button').text()).toBe('3.6.1, 3.6 GA▾')
+    wrapper.unmount()
+  })
   it('limits the selection to 50 and lets users clear one before selecting another', async () => {
     const versions = Array.from({ length: 51 }, (_, index) => `3.6.${index}`)
     const wrapper = mount(RecentVersionSelect, { props: { options: versions, modelValue: versions.slice(0, 50) } })

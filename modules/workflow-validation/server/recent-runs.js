@@ -10,8 +10,8 @@ const hasIncompleteBugs = row => row._bugKeysIncomplete || !Array.isArray(row._b
 
 /** Keep the fields needed to locate runs outside the prepared page range. */
 function paginationFields(row) {
-  const { suite, invocationId, timestamp, announcedAt, rhoaiVersion, buildDate, suiteRun } = row;
-  return { suite, invocationId, timestamp, announcedAt, rhoaiVersion, buildDate, suiteRun, hasBugs: hasVerifiedBugs(row) };
+  const { suite, invocationId, timestamp, announcedAt, rhoaiVersion, buildDate, suiteRun, hasExecutions } = row;
+  return { suite, invocationId, timestamp, announcedAt, rhoaiVersion, buildDate, suiteRun, hasExecutions, hasBugs: hasVerifiedBugs(row) };
 }
 
 /** Create paging helpers with the same release rules used by the client. */
@@ -131,6 +131,7 @@ module.exports = function createRecentRuns({ parseVersion, normalizeVersion, nor
   function sameRun(a, b) { return a.suite === b.suite && a.invocationId === b.invocationId; }
   const hasRunIdentity = row => typeof row?.suite === 'string' && row.suite.length > 0
     && typeof row.invocationId === 'string' && row.invocationId.length > 0;
+  const matchesSuite = (row, { suite, suites }) => (!suite || row.suite === suite) && (!suites || suites.includes(row.suite));
   /** Apply all filters that do not depend on Jira lookups. */
   function selectRuns(rows, filters) {
     const from = filters.dateFrom ? Date.parse(`${filters.dateFrom}T00:00:00Z`) : null;
@@ -141,7 +142,7 @@ module.exports = function createRecentRuns({ parseVersion, normalizeVersion, nor
       const recorded = time(row.timestamp ?? row.announcedAt);
       return (!filters.versions.length || filters.versions.includes(normalizeVersion(row.rhoaiVersion))
         || (families.size > 0 && families.has(releaseFamily(row.rhoaiVersion))))
-        && (!filters.suite || row.suite === filters.suite) && (!filters.suites || filters.suites.includes(row.suite))
+        && matchesSuite(row, filters)
         && (!filters.runQuery || row.invocationId.toLowerCase().includes(filters.runQuery))
         && (!filters.suiteRunsOnly || row.suiteRun === true)
         && (from === null || (recorded !== null && recorded >= from)) && (until === null || (recorded !== null && recorded < until));
@@ -181,7 +182,11 @@ module.exports = function createRecentRuns({ parseVersion, normalizeVersion, nor
       error.code = 'STALE_CURSOR';
       throw error;
     }
-    const options = { versions: normalizeVersions(available.map(row => row.rhoaiVersion)), suites: [...new Set(available.map(row => row.suite))].sort() };
+    const recordedInSelectedSuites = available.filter(row => row.hasExecutions !== false && matchesSuite(row, filters));
+    const options = {
+      versions: normalizeVersions(recordedInSelectedSuites.map(row => row.rhoaiVersion)),
+      suites: [...new Set(available.map(row => row.suite))].sort()
+    };
     const matching = selectRuns(available, filters);
     const bugsIncomplete = cached?.bugsIncomplete ?? matching.some(hasIncompleteBugs);
     const rows = matching.filter(row => !filters.bugsOnly || hasVerifiedBugs(row))
