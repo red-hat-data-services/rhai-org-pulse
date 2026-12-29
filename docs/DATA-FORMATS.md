@@ -3756,6 +3756,16 @@ Synced from the POC Explorer feed via the ai-catalyst module (showcase feature).
       "sortOrder": 1,
       "featured": true,
       "publishedAt": "2026-06-01T10:00:00Z",
+      "diagram": {
+        "description": "Client sends an inference request to vLLM on OpenShift",
+        "nodes": [
+          { "id": "client", "label": "Client" },
+          { "id": "vllm", "label": "vLLM" }
+        ],
+        "edges": [
+          { "from": "client", "to": "vllm", "label": "HTTPS" }
+        ]
+      },
       "shortSummary": "High-performance LLM inference serving.",
       "customerProblem": "Problem statement text.",
       "solutionSummary": "Solution description text.",
