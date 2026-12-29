@@ -413,7 +413,7 @@ describe('NightlyHealthTable build view', () => {
     await cells[0].find('.verdict').trigger('mouseleave')
     expect(document.body.querySelector('.nightly-reason-tip')).toBeNull()
     expect(wrapper.find('.gate-strip-legend-verdicts').text()).toContain('BVT and Smoke must pass for every component')
-    expect(wrapper.findAll('.row-group').map((g) => g.text())).toEqual(['Pipeline stages', 'Components'])
+    expect(wrapper.findAll('.row-group').map((g) => g.text())).toEqual(['BVT Pipeline stages', 'Components'])
     // "4 0 0" read as four deployments
     expect(wrapper.find('.cell-counts').exists()).toBe(false)
     // a passed stage has no hover card

@@ -812,7 +812,7 @@ function healthCheckCounts(col, rowId) {
 function rowGroupLabel(index) {
   const isStage = (i) => NON_COMPONENT_ROW_IDS.has(tableRowIds.value[i])
   if (index > 0 && isStage(index) === isStage(index - 1)) return ''
-  return isStage(index) ? 'Pipeline stages' : 'Components'
+  return isStage(index) ? 'BVT Pipeline stages' : 'Components'
 }
 
 /** FBC image per build of the visible days. */
