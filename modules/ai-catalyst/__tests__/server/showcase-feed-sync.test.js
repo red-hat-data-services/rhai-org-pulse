@@ -724,6 +724,16 @@ describe('portal v1 normalization', () => {
     expect(stored.entries.find(e => e.slug === 'solo').featured).toBe(true);
   });
 
+  it('rejects matching blank portal identities without dropping stored rows', () => {
+    const entries = [{ slug: ' \t ', sortOrder: 2 }, { slug: 'a', sortOrder: 1 }];
+    const projects = entries.map(({ slug }) => ({ slug, published_at: '2026-12-01T00:00:00Z' }));
+    const stored = normalizeShowcaseData({ entries, portalV1: { projects } });
+
+    expect(stored.entries.map(e => e.slug)).toEqual(['a', ' \t ']);
+    expect(stored.entries.every(e => e.publishedAt === null)).toBe(true);
+    expect(stored.portalV1).toBeUndefined();
+  });
+
   it('falls back and keeps every row when a stored snapshot has a row without a valid slug', () => {
     const stored = normalizeShowcaseData({
       entries: [

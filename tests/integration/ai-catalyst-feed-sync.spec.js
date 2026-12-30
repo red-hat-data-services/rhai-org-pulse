@@ -959,6 +959,22 @@ test.describe('AI Catalyst feed sync (local stub) @ai-catalyst', () => {
     ]);
   });
 
+  test('keeps both stored rows in legacy order when a matched slug is blank', async ({ request, backend }) => {
+    await seedShowcaseFromProducer(request);
+    const file = path.join(backend.dataDir, 'ai-catalyst/showcase/showcase-data.json');
+    const stored = JSON.parse(fs.readFileSync(file, 'utf8'));
+    stored.entries = [{ slug: '   ', sortOrder: 2 }, { slug: 'a', sortOrder: 1 }];
+    stored.portalV1.projects = stored.entries.map(({ slug }) => ({ slug, published_at: '2026-12-01T00:00:00Z' }));
+    const bytes = JSON.stringify(stored);
+    fs.writeFileSync(file, bytes);
+    stub.showcaseRaw = Buffer.from('{}');
+    require('../../modules/ai-catalyst/server/showcase/feed-sync').clearCache();
+
+    const { entries } = await (await request.get('/api/modules/ai-catalyst/showcase/entries')).json();
+    expect(entries.map(e => [e.slug, e.publishedAt])).toEqual([['a', null], ['   ', null]]);
+    expect(fs.readFileSync(file, 'utf8')).toBe(bytes);
+  });
+
   test('should reject an oversized showcase response through the real client', async ({ request, backend }) => {
     await seedShowcaseFromProducer(request);
     const showcaseFile = path.join(backend.dataDir, 'ai-catalyst/showcase/showcase-data.json');
