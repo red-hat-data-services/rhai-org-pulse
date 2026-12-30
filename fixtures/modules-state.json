@@ -1,5 +1,6 @@
 {
   "upstream-pulse": true,
+  "component-versions": true,
   "ai-impact": true,
   "releases": true,
   "team-tracker": true,
