@@ -210,8 +210,15 @@ function validateNightlyQualityGates(qualityGates, runLabel) {
         return `${label}.${field} must be a string or null when present`;
       }
     }
+    if (!isCount(entry.build_number)) {
+      return `${label}.build_number must be a non-negative integer`;
+    }
     if (entry.attempts !== undefined && !(Array.isArray(entry.attempts) && entry.attempts.every(isObject))) {
       return `${label}.attempts must be an array of objects when present`;
+    }
+    // The page shows the results of the attempt whose number is the entry's own.
+    if ((entry.attempts || []).some((attempt) => !isCount(attempt.build_number))) {
+      return `${label}.attempts[].build_number must be a non-negative integer`;
     }
     for (const field of ['result', 'build_url']) {
       if ((entry.attempts || []).some((attempt) => !isTextOrMissing(attempt[field]))) {

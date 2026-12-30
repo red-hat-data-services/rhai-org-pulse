@@ -335,7 +335,7 @@ export function payloadVerdict(run) {
   } else if (verdict.verdict === 'in_progress') {
     reasons = [`Waiting for ${labelList(payload.waiting || [])}`]
   } else {
-    reasons = [`Every component passed at least the ${labelList(required)} gates`]
+    reasons = [`No component failed the ${labelList(required)} gates`]
   }
   return { ...verdict, reasons }
 }
@@ -356,6 +356,7 @@ export function gateOnlyComponents(runs, rowLabels) {
     const bvtIds = new Set((run?.components || []).map((c) => c?.id))
     for (const entry of Array.isArray(run?.quality_gates) ? run.quality_gates : []) {
       for (const comp of entry?.components || []) {
+        if (typeof comp?.name !== 'string') continue
         if (shown.has(comp.name.toLowerCase()) || bvtIds.has(comp.id) || (comp.unmapped && !(comp.failed > 0))) continue
         names.add(comp.name)
       }

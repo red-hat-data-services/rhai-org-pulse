@@ -213,11 +213,15 @@ describe('gateOnlyComponents', () => {
           counts('OGX Core', 1, 0),
           counts('Model Runtimes', 1, 0),
           counts('Passing Suite', 1, 0, { unmapped: true }),
-          counts('Failing Suite', 0, 1, { unmapped: true })
+          counts('Failing Suite', 0, 1, { unmapped: true }),
+          // stored before uploads were checked
+          { passed: 1, failed: 1, skipped: 0 },
+          null
         ]
       })]
     })
     expect(gateOnlyComponents([r, null], ['OGX Core'])).toEqual(['Failing Suite', 'Model Runtimes'])
+    expect(cellsByGate(r, { id: 'ogx', label: 'OGX Core' }).smoke).toMatchObject({ state: 'tested', passed: 1 })
   })
 })
 
@@ -249,7 +253,7 @@ describe('payloadVerdict', () => {
 
   it('words a candidate', () => {
     expect(payloadVerdict({ payload: payloadOf('candidate') })).toMatchObject({ verdict: 'candidate', symbol: '✓' })
-    expect(reasons(payloadOf('candidate'))).toEqual(['Every component passed at least the BVT and Smoke gates'])
+    expect(reasons(payloadOf('candidate'))).toEqual(['No component failed the BVT and Smoke gates'])
   })
 
   it('names the components or the reason that rejected the build', () => {
@@ -420,7 +424,7 @@ describe('NightlyHealthTable build view', () => {
     await cells[0].find('.verdict').trigger('mouseenter')
     const tip = document.body.querySelector('.nightly-reason-tip')
     expect(tip.textContent).toContain('Candidate:')
-    expect(tip.textContent).toContain('Every component passed at least the BVT and Smoke gates')
+    expect(tip.textContent).toContain('No component failed the BVT and Smoke gates')
     await cells[0].find('.verdict').trigger('mouseleave')
     expect(document.body.querySelector('.nightly-reason-tip')).toBeNull()
     expect(wrapper.find('.gate-strip-legend-verdicts').text()).toContain('BVT and Smoke must pass for every component')
