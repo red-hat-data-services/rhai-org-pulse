@@ -5,7 +5,7 @@ import { dirname, join } from 'path'
 import { createRequire } from 'module'
 
 const require = createRequire(import.meta.url)
-const { validateNightlyHealthPayload } = require('../../../server/quality/validation')
+const { validateNightlyHealthPayload, stripInvalidGateResults } = require('../../../server/quality/validation')
 
 const fixturePath = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -229,16 +229,22 @@ describe('test-execution bulk nightly guard', () => {
       known_failures: [{ gate: 'smoke', component: 'OGX Core', issues: ['RHAI-155106'] }],
       ...fields
     })
-    const validate = (fields) => {
+    // The run under test, next to a run with valid gate results.
+    const upload = (fields) => {
       const day = validDay()
+      day.runs.push({ ...day.runs[0], run_id: 'run-b', quality_gates: [gate()], payload: verdict() })
       Object.assign(day.runs[0], fields)
-      return validateNightlyHealthPayload({ schema_version: 1, days: [day] })
+      return { schema_version: 1, days: [day] }
     }
 
-    it('accepts what TRD publishes, and runs without it', () => {
-      expect(validate({ quality_gates: [gate(), gate({ gate: 'sanity', running: true, result: null, components: [] })], payload: verdict() })).toBeNull()
-      expect(validate({ quality_gates: [] })).toBeNull()
-      expect(validate({})).toBeNull()
+    it.each([
+      [{ quality_gates: [gate(), gate({ gate: 'sanity', running: true, result: null, components: [] })], payload: verdict() }],
+      [{ quality_gates: [] }],
+      [{}]
+    ])('keeps what TRD publishes, and runs without it: %j', (fields) => {
+      const payload = upload(fields)
+      expect(validateNightlyHealthPayload(payload)).toBeNull()
+      expect(stripInvalidGateResults(payload)).toEqual({ payload, warnings: [] })
     })
 
     it.each([
@@ -261,8 +267,21 @@ describe('test-execution bulk nightly guard', () => {
       [{ payload: verdict({ waiting: undefined }) }, /waiting must be an array/],
       [{ payload: verdict({ blocking: [{ gate: 'smoke' }] }) }, /blocking must be an array/],
       [{ payload: verdict({ known_failures: ['x'] }) }, /known_failures must be an array/]
-    ])('rejects %j', (fields, message) => {
-      expect(validate(fields)).toMatch(message)
+    ])('stores the run without gate results and warns: %j', (fields, message) => {
+      const payload = upload({ quality_gates: [gate()], payload: verdict(), ...fields })
+      const original = structuredClone(payload)
+      expect(validateNightlyHealthPayload(payload)).toBeNull()
+
+      const cleaned = stripInvalidGateResults(payload)
+      expect(cleaned.payload).toEqual(upload({}))
+      expect(cleaned.warnings).toHaveLength(1)
+      expect(cleaned.warnings[0]).toMatch(/^Run run-a was stored without/)
+      expect(cleaned.warnings[0]).toMatch(message)
+      expect(payload).toEqual(original)
+    })
+
+    it('still refuses broken BVT data next to malformed gate results', () => {
+      expect(validateNightlyHealthPayload(upload({ quality_gates: {}, components: null }))).toMatch(/components must be an array/)
     })
   })
 })

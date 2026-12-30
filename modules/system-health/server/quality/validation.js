@@ -363,12 +363,6 @@ function validateNightlyHealthPayload(payload) {
         return gatesError;
       }
 
-      const gateResultsError =
-        validateNightlyQualityGates(run.quality_gates, runLabel) || validateNightlyVerdict(run.payload, runLabel);
-      if (gateResultsError) {
-        return gateResultsError;
-      }
-
       if (!Array.isArray(run.components)) {
         return `${runLabel}.components must be an array`;
       }
@@ -400,9 +394,39 @@ function validateNightlyHealthPayload(payload) {
   return null;
 }
 
+/**
+ * Removes malformed gate results from a payload that passed `validateNightlyHealthPayload`.
+ * They are an optional addition to the BVT data, so a bad one must not stop the upload. A run
+ * loses both `quality_gates` and `payload`: the verdict is based on the gates.
+ *
+ * @param {object} payload not modified
+ * @returns {{ payload: object, warnings: string[] }} one warning per run that lost its fields
+ */
+function stripInvalidGateResults(payload) {
+  const warnings = [];
+  const cleanRun = (run, runLabel) => {
+    const error =
+      validateNightlyQualityGates(run.quality_gates, runLabel) || validateNightlyVerdict(run.payload, runLabel);
+    if (!error) {
+      return run;
+    }
+    warnings.push(`Run ${run.run_id} was stored without quality_gates and payload: ${error}`);
+    const cleaned = { ...run };
+    delete cleaned.quality_gates;
+    delete cleaned.payload;
+    return cleaned;
+  };
+  const days = payload.days.map((day, dayIndex) => ({
+    ...day,
+    runs: day.runs.map((run, runIndex) => cleanRun(run, `nightly_health.days[${dayIndex}].runs[${runIndex}]`))
+  }));
+  return { payload: { ...payload, days }, warnings };
+}
+
 module.exports = {
   validateQualityReport,
   validateNightlyHealthPayload,
+  stripInvalidGateResults,
   NIGHTLY_COMPONENT_STATES,
   SCORECARD_DIMENSIONS,
   VALID_TIERS
