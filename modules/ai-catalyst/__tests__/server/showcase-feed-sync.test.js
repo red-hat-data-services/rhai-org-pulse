@@ -724,12 +724,12 @@ describe('portal v1 normalization', () => {
     expect(stored.entries.find(e => e.slug === 'solo').featured).toBe(true);
   });
 
-  it('rejects matching blank portal identities without dropping stored rows', () => {
-    const entries = [{ slug: ' \t ', sortOrder: 2 }, { slug: 'a', sortOrder: 1 }];
+  it.each([' \t ', '\u0085', ' \u0085\t'])('falls back without dropping the blank stored slug %j', blank => {
+    const entries = [{ slug: blank, sortOrder: 2 }, { slug: 'a', sortOrder: 1 }];
     const projects = entries.map(({ slug }) => ({ slug, published_at: '2026-12-01T00:00:00Z' }));
     const stored = normalizeShowcaseData({ entries, portalV1: { projects } });
 
-    expect(stored.entries.map(e => e.slug)).toEqual(['a', ' \t ']);
+    expect(stored.entries.map(e => e.slug)).toEqual(['a', blank]);
     expect(stored.entries.every(e => e.publishedAt === null)).toBe(true);
     expect(stored.portalV1).toBeUndefined();
   });

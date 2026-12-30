@@ -343,7 +343,7 @@ function normalizeShowcaseData(data) {
   let slugsUnique = true;
   for (const entry of rawEntries) {
     const slug = entry && entry.slug;
-    if (typeof slug !== 'string' || !slug.trim() || uniqueSlugs.has(slug)) {
+    if (typeof slug !== 'string' || !/[^\s\p{White_Space}]/u.test(slug) || uniqueSlugs.has(slug)) {
       slugsUnique = false;
       break;
     }
