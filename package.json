@@ -86,6 +86,6 @@
     "mongoose": "9.12.2",
     "cross-spawn": "7.1.2",
     "fast-xml-parser": "5.12.1",
-    "tar": "8.0.5"
+    "tar": "8.2.3"
   }
 }
