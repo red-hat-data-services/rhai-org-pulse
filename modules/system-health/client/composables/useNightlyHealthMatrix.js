@@ -98,27 +98,56 @@ export function calendarDatesDesc(from, to) {
 }
 
 /**
- * Move a From/To window by its own length: +1 newer, -1 older. Newer stops at `maxDate` and older stops at `minDate`
- * (the window keeps its length and ends on `maxDate`, or starts on `minDate`).
+ * Dates that have a run of a version/release, newest first.
+ *
+ * @param {object|null|undefined} payload nightly_health payload
+ * @param {{ version?: string, release?: string }|null} filter
+ * @param {string} [minDate] YYYY-MM-DD; earlier dates are left out
+ * @returns {string[]} YYYY-MM-DD
+ */
+export function nightlyBuildDates(payload, filter, minDate = '') {
+  const days = Array.isArray(payload?.days) ? payload.days : []
+  const dates = days
+    .filter((day) => day?.date >= minDate && filterNightlyDayByVersionRelease(day, filter)?.runs?.length > 0)
+    .map((day) => day.date)
+  return [...new Set(dates)].sort().reverse()
+}
+
+/**
+ * From/To window over the newest `count` dates with builds, ending on `maxDate`.
+ *
+ * @param {string[]} buildDates newest first, see nightlyBuildDates
+ * @param {number} count
+ * @param {string} maxDate YYYY-MM-DD
+ * @returns {{ from: string, to: string }|null} null without builds
+ */
+export function newestBuildWindow(buildDates, count, maxDate) {
+  const shown = buildDates.slice(0, count)
+  return shown.length > 0 ? { from: shown[shown.length - 1], to: maxDate } : null
+}
+
+/**
+ * Move a From/To window to the next `count` dates with builds: +1 newer, -1 older. Counting builds instead of calendar
+ * days keeps a version that is built now and then from being spread over near-empty pages.
  *
  * @param {{ from: string, to: string }} dateWindow YYYY-MM-DD, from <= to
  * @param {number} direction +1 or -1
- * @param {string|null} [maxDate] YYYY-MM-DD
- * @param {string|null} [minDate] YYYY-MM-DD
- * @returns {{ from: string, to: string }} unchanged when the window is invalid
+ * @param {string[]} buildDates newest first, see nightlyBuildDates
+ * @param {number} count
+ * @param {string} maxDate YYYY-MM-DD
+ * @returns {{ from: string, to: string }} unchanged when there are no builds on that side
  */
-export function shiftDateWindow(dateWindow, direction, maxDate = null, minDate = null) {
-  const days = calendarDatesDesc(dateWindow?.from, dateWindow?.to)
-  if (days.length === 0) return dateWindow
-  const span = days.length
-  const dayMs = 86400000
-  let to = Date.parse(`${dateWindow.to}T00:00:00Z`) + direction * span * dayMs
-  const max = maxDate ? Date.parse(`${maxDate}T00:00:00Z`) : NaN
-  if (!Number.isNaN(max) && to > max) to = max
-  const min = minDate ? Date.parse(`${minDate}T00:00:00Z`) : NaN
-  if (!Number.isNaN(min) && to - (span - 1) * dayMs < min) to = min + (span - 1) * dayMs
-  const iso = (ms) => new Date(ms).toISOString().slice(0, 10)
-  return { from: iso(to - (span - 1) * dayMs), to: iso(to) }
+export function stepBuildWindow(dateWindow, direction, buildDates, count, maxDate) {
+  if (direction < 0) {
+    const older = buildDates.filter((date) => date < dateWindow.from).slice(0, count)
+    return older.length > 0 ? { from: older[older.length - 1], to: older[0] } : dateWindow
+  }
+  const newer = buildDates.filter((date) => date > dateWindow.to)
+  if (newer.length === 0) return dateWindow
+  // The newest page is always the same one, however it is reached.
+  if (newer.length <= count) return newestBuildWindow(buildDates, count, maxDate)
+  const shown = newer.slice(-count)
+  return { from: shown[shown.length - 1], to: shown[0] }
 }
 
 /** Why a matrix column has no run to show. */

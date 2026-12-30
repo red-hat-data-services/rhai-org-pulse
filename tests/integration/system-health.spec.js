@@ -1381,11 +1381,11 @@ test.describe('Test Execution Dashboard @system-health', () => {
     await expect(releases.locator('table.heatmap')).toHaveCount(0);
     await expect(releases.getByText(/Execution Across Versions|Total Tests|Component Heatmap/)).toHaveCount(0);
 
-    // Default 5-day window: only the day with a 3.7 EA1 build has a column. Yesterday only had a 3.6 build
+    // Opens on the days with a 3.7 EA1 build, so From is that day. Yesterday only had a 3.6 build: no column
     const matrix = releases.locator('.rhoai-deployment-section .nightly-matrix');
     await expect(matrix.locator('th.date-header')).toHaveCount(1);
     await expect(matrix.locator('th.date-header .date-header-btn')).toHaveAttribute('title', `Show all builds on ${twoDaysAgo.date}`);
-    await expect(releases.locator('.pager-count')).toHaveText('(5 days, 4 without a build)');
+    await expect(releases.locator('.pager-count')).toHaveText('(3 days, 2 without a build)');
 
     // Cells do not open the day panel; the date header does
     await matrix.locator('td.data-cell .cell-btn').first().click();
@@ -1398,17 +1398,21 @@ test.describe('Test Execution Dashboard @system-health', () => {
     await expect(page.locator('.nightly-day-popup [data-testid="run-jira-line"]')).toBeVisible();
     await page.keyboard.press('Escape');
 
-    // Older moves the whole window back by its length
-    const toBefore = await releases.locator('#te-filter-to').inputValue();
-    await releases.getByRole('button', { name: /Older 5 days/ }).click();
-    await expect(releases.locator('#te-filter-to')).not.toHaveValue(toBefore);
+    await expect(releases.locator('#te-filter-from')).toHaveValue(twoDaysAgo.date);
+
+    // No older build of this version
+    await expect(releases.getByRole('button', { name: /Older builds/ })).toBeDisabled();
+
+    // Dates set by hand are kept; without a build in them there is a message instead of the table
+    const today = await releases.locator('#te-filter-to').inputValue();
+    await releases.locator('#te-filter-from').fill(today);
+    await releases.locator('#te-filter-from').dispatchEvent('change');
     await expect(releases.locator('.no-builds')).toHaveText('No available 3.7 EA1 nightly builds in these dates.');
 
-    // No data before Nov 26: an earlier From is clamped, and Older stops there
+    // No data before Nov 26: an earlier From is clamped
     await releases.locator('#te-filter-from').fill('2026-11-20');
     await releases.locator('#te-filter-from').dispatchEvent('change');
     await expect(releases.locator('#te-filter-from')).toHaveValue('2026-11-26');
-    await expect(releases.getByRole('button', { name: /Older \d+ days/ })).toBeDisabled();
 
     expectNoBenignConsoleErrors(page);
   });

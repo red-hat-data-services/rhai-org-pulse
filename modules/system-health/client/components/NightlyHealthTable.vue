@@ -39,20 +39,20 @@
           :disabled="!canStepWindowNewer"
           @click="emit('step-window', 1)"
         >
-          ← Newer {{ visibleDays.length }} days
+          ← Newer builds
         </button>
         <span class="pager-label">
           {{ visibleDayRangeLabel }}
-          <span class="pager-count">({{ visibleDays.length }} days{{ hiddenDaysNote }})</span>
+          <span class="pager-count">({{ visibleDays.length }} {{ visibleDays.length === 1 ? 'day' : 'days' }}{{ hiddenDaysNote }})</span>
         </span>
         <button
           type="button"
           class="pager-btn"
           :disabled="!canStepWindowOlder"
-          :title="canStepWindowOlder ? undefined : `No nightly data before ${friendlyDate(windowMinDate)}`"
+          :title="canStepWindowOlder ? undefined : `No builds before ${friendlyDate(windowMinDate)}`"
           @click="emit('step-window', -1)"
         >
-          Older {{ visibleDays.length }} days →
+          Older builds →
         </button>
       </div>
     </div>
