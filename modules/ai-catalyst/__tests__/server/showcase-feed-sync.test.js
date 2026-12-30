@@ -524,9 +524,11 @@ describe('fetchShowcaseData', () => {
   it.each([
     ['slug', { showcase_entries: [{ slug: 123, title: 'Numeric', status: 'active' }], strategy_pillars: [] }, 'non-empty string slug'],
     ['missing slug', { showcase_entries: [{ title: 'No slug', status: 'active' }], strategy_pillars: [] }, 'non-empty string slug'],
+    ['blank slug', { showcase_entries: [{ slug: '\u0085' }], strategy_pillars: [] }, 'non-empty string slug'],
+    ['blank pillar_key', { showcase_entries: [], strategy_pillars: [{ pillar_key: '\u0085' }] }, 'non-empty string pillar_key'],
     ['pillar_key', { showcase_entries: [], strategy_pillars: [{ pillar_key: 7, title: 'Numeric' }] }, 'non-empty string pillar_key'],
     ['missing pillar_key', { showcase_entries: [], strategy_pillars: [{ title: 'No key' }] }, 'non-empty string pillar_key'],
-  ])('rejects a non-string %s instead of stringifying it', async (label, payload, message) => {
+  ])('rejects an invalid %s before writing the catalog', async (label, payload, message) => {
     stubFeed({ [PORTAL_FEED_PATH]: payload });
     const storage = { writeToStorage: vi.fn(async () => {}), readFromStorage: vi.fn(async () => null) };
 
@@ -772,6 +774,16 @@ describe('diagram validation', () => {
     expect(normalizeDiagram({ ...validDiagram, description: `${'x'.repeat(DIAGRAM_MAX_TEXT)}x` })).toBeNull();
   });
 
+  it('matches endpoints by exact node identity', () => {
+    const graph = {
+      description: 'Two services',
+      nodes: [{ id: 'a', label: 'First' }, { id: ' a ', label: 'Second' }],
+      edges: [{ from: ' a ', to: 'a', label: '' }],
+    };
+    expect(normalizeDiagram(graph)).toEqual(graph);
+    expect(normalizeDiagram({ ...graph, nodes: graph.nodes.slice(0, 1) })).toBeNull();
+  });
+
   it('validates raw length before trimming', () => {
     // 120 visible characters plus padding exceed the raw limit even though
     // the trimmed value would fit.
@@ -793,6 +805,7 @@ describe('diagram validation', () => {
   it.each([
     ['non-object diagram', 42],
     ['blank description', { ...validDiagram, description: '   ' }],
+    ['blank Unicode description', { ...validDiagram, description: '\u0085' }],
     ['missing description', { nodes: validDiagram.nodes, edges: validDiagram.edges }],
     ['zero nodes', { ...validDiagram, nodes: [] }],
     ['too many nodes', { ...validDiagram, nodes: Array.from({ length: DIAGRAM_MAX_NODES + 1 }, (_, i) => ({ id: `n${i}`, label: `N${i}` })) }],

@@ -239,9 +239,13 @@ function countCodePoints(value) {
   return [...value].length;
 }
 
+function isNonBlank(value) {
+  return /[^\s\p{White_Space}]/u.test(value);
+}
+
 function isDiagramText(value) {
   // Raw length first: trimming must not mask an oversized value.
-  return typeof value === 'string' && countCodePoints(value) <= DIAGRAM_MAX_TEXT && value.trim() !== '';
+  return typeof value === 'string' && countCodePoints(value) <= DIAGRAM_MAX_TEXT && isNonBlank(value);
 }
 
 /**
@@ -260,7 +264,7 @@ function normalizeDiagram(raw) {
   for (const node of raw.nodes) {
     if (!node || typeof node !== 'object' || Array.isArray(node)) return null;
     if (!isDiagramText(node.id) || !isDiagramText(node.label)) return null;
-    const id = node.id.trim();
+    const id = node.id;
     if (ids.has(id)) return null;
     ids.add(id);
     nodes.push({ id, label: node.label.trim() });
@@ -276,8 +280,8 @@ function normalizeDiagram(raw) {
     if (!isDiagramText(edge.from) || !isDiagramText(edge.to)) return null;
     // Edge label may be empty; anything else follows the same raw text limit.
     if (typeof edge.label !== 'string' || countCodePoints(edge.label) > DIAGRAM_MAX_TEXT) return null;
-    const from = edge.from.trim();
-    const to = edge.to.trim();
+    const from = edge.from;
+    const to = edge.to;
     if (!ids.has(from) || !ids.has(to)) return null;
     edges.push({ from, to, label: edge.label.trim() });
   }
@@ -343,7 +347,7 @@ function normalizeShowcaseData(data) {
   let slugsUnique = true;
   for (const entry of rawEntries) {
     const slug = entry && entry.slug;
-    if (typeof slug !== 'string' || !/[^\s\p{White_Space}]/u.test(slug) || uniqueSlugs.has(slug)) {
+    if (typeof slug !== 'string' || !isNonBlank(slug) || uniqueSlugs.has(slug)) {
       slugsUnique = false;
       break;
     }
@@ -394,7 +398,7 @@ async function fetchShowcaseData(baseUrl, token, storage, allowedOrigins, allowL
   // stringifying it, which would silently collapse rows and wipe the stored
   // catalog.
   for (const row of payload.showcase_entries) {
-    if (typeof row.slug !== 'string' || !row.slug.trim()) {
+    if (typeof row.slug !== 'string' || !isNonBlank(row.slug)) {
       throw new FeedError('unexpected response shape from /feed/showcase.json — every "showcase_entries" row must carry a non-empty string slug');
     }
   }
@@ -408,7 +412,7 @@ async function fetchShowcaseData(baseUrl, token, storage, allowedOrigins, allowL
   }
 
   for (const row of payload.strategy_pillars) {
-    if (typeof row.pillar_key !== 'string' || !row.pillar_key.trim()) {
+    if (typeof row.pillar_key !== 'string' || !isNonBlank(row.pillar_key)) {
       throw new FeedError('unexpected response shape from /feed/showcase.json — every "strategy_pillars" row must carry a non-empty string pillar_key');
     }
   }

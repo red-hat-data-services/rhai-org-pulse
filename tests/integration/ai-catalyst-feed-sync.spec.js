@@ -422,9 +422,10 @@ test.describe('AI Catalyst feed sync (local stub) @ai-catalyst', () => {
     logCapturedErrors(page, { title: 'render synced showcase data' });
   });
 
-  for (const [field, rows] of [
+  for (const [field, rows, detail = field] of [
     ['showcase_entries', [null]],
     ['slug', [{ slug: { broken: true } }]],
+    ['blank Unicode slug', [{ slug: '\u0085' }], 'slug'],
     ['capability_tags', [{ slug: 'bad-tags', capability_tags: [{}] }]],
   ]) {
     test(`should preserve the showcase catalog when ${field} is malformed`, async ({ page, request, backend }) => {
@@ -446,7 +447,7 @@ test.describe('AI Catalyst feed sync (local stub) @ai-catalyst', () => {
 
       const failedRefresh = await request.post('/api/modules/ai-catalyst/showcase/refresh');
       expect(failedRefresh.status()).toBe(500);
-      expect((await failedRefresh.json()).details).toContain(field);
+      expect((await failedRefresh.json()).details).toContain(detail);
       expect(fs.readFileSync(showcaseFile)).toEqual(bytesBefore);
 
       const entriesRes = await request.get('/api/modules/ai-catalyst/showcase/entries');
@@ -920,6 +921,28 @@ test.describe('AI Catalyst feed sync (local stub) @ai-catalyst', () => {
       logCapturedErrors(page, { title: `legacy rank fallback (${label} portal sequence)` });
     });
   }
+
+  test('preserves exact node identities and omits only a dangling diagram', async ({ request, backend }) => {
+    await seedShowcaseFromProducer(request);
+    const payload = JSON.parse(stub.showcaseRaw);
+    const graph = {
+      description: 'Two services',
+      nodes: [{ id: 'a', label: 'First' }, { id: ' a ', label: 'Second' }],
+      edges: [{ from: ' a ', to: 'a', label: '' }],
+    };
+    const [first, second] = payload.portal_v1.projects;
+    first.diagram = graph;
+    second.diagram = { ...graph, nodes: graph.nodes.slice(0, 1) };
+    stub.showcaseRaw = Buffer.from(JSON.stringify(payload));
+    expect((await request.post('/api/modules/ai-catalyst/showcase/refresh')).ok()).toBe(true);
+    const file = path.join(backend.dataDir, 'ai-catalyst/showcase/showcase-data.json');
+    const stored = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const read = await (await request.get('/api/modules/ai-catalyst/showcase/entries')).json();
+    for (const rows of [stored.portalV1.projects, stored.entries, read.entries]) {
+      expect(rows.find(row => row.slug === first.slug).diagram).toEqual(graph);
+      expect(rows.find(row => row.slug === second.slug).diagram).toBeUndefined();
+    }
+  });
 
   test('should preserve the stored showcase across failed refreshes, reads, and a restart', async ({ request, backend }) => {
     await seedShowcaseFromProducer(request);
