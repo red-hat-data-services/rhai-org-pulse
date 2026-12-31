@@ -584,7 +584,7 @@ module.exports = function registerQualityRoutes(router, context) {
   // ─── Test Execution Dashboard Data API ───
   // Display-layer only (HC3): an external pipeline (test-reports-opensearch)
   // pre-computes the dashboard JSON and pushes it here via the bulk endpoint.
-  // The app just stores and serves it. See docs/DATA-FORMATS.md.
+  // The app just stores and serves it. See modules/system-health/docs/test-execution-dashboard.md.
 
   const TEST_EXEC_BASE = 'system-health/test-execution';
   const TEST_EXEC_FILES = ['heatmap', 'components', 'jira_config', 'meta', 'nightly_health'];

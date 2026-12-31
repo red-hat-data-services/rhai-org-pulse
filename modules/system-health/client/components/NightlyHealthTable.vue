@@ -226,7 +226,7 @@
                 v-bind="cellsOpenDayPanel ? { type: 'button' } : {}"
                 class="cell-btn"
                 :class="{ 'cell-btn--static': !cellsOpenDayPanel }"
-                @click="cellsOpenDayPanel && onMatrixDayClick(col.day.date, $event)"
+                @click="cellsOpenDayPanel && onMatrixDayClick(col.day.date, $event, rowId)"
               >
                 <div
                   v-if="cellOpensGates(col, rowId)"
@@ -326,6 +326,11 @@
         aria-modal="false"
         :aria-labelledby="dayPanelTitleId"
       >
+        <button type="button" class="day-panel-close day-panel-close--floating" aria-label="Close" title="Close" @click="dismissDayPanel">
+          <svg class="day-panel-close-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+            <path d="M3.5 3.5l9 9m0-9l-9 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+          </svg>
+        </button>
         <div class="day-panel-header">
           <div class="day-panel-title">
             <h3 :id="dayPanelTitleId">Runs on {{ selectedDayEntry.date }}</h3>
@@ -338,9 +343,6 @@
               @click="s3HelpOpen = !s3HelpOpen"
             ><span class="s3-help-icon" aria-hidden="true">?</span>S3 access help</button>
           </div>
-          <button type="button" class="day-panel-close" @click="dismissDayPanel">
-            Close
-          </button>
         </div>
         <div
           v-if="s3HelpOpen"
@@ -379,8 +381,10 @@
             :aria-current="run.run_id === selectedDayEntry.latest_run_id ? 'true' : undefined"
           >
             <div class="run-lines">
+              <!-- Compute once per run instead of per binding: the v-for over a one-item array scopes promotionGate(run) to the template block. -->
+              <template v-for="pg in [cellsOpenDayPanel ? promotionGate(run) : null]" :key="pg ? 'pg' : 'none'">
               <template v-for="jenkinsRow in [runJenkinsRow(run)]" :key="`${jenkinsRow.showJenkins ? 'j' : 's3'}-${jenkinsRow.s3?.href || ''}`">
-                <div v-if="jenkinsRow.showJenkins" class="run-line">
+                <div v-if="jenkinsRow.showJenkins" class="run-line run-line-jenkins">
                   <a
                     v-if="safeHttpUrl(run.jenkins_url)"
                     class="run-inline-link"
@@ -388,7 +392,13 @@
                     target="_blank"
                     rel="noopener noreferrer"
                   >{{ runJenkinsLinkText(run) }}</a>
-                  <span v-else>{{ runJenkinsLinkText(run) }}</span><template v-if="jenkinsRow.s3"> · <template v-if="jenkinsRow.s3.plainPrefix"><span class="run-s3-prefix">{{ jenkinsRow.s3.plainPrefix }}</span><span v-text="' '" class="run-s3-gap" /></template><a
+                  <span v-else>{{ runJenkinsLinkText(run) }}</span><span
+                    v-if="pg && pg.status"
+                    class="status-badge status-badge--inline"
+                    :class="`status-badge--${pg.status.tone}`"
+                    :title="pg.status.tooltip"
+                    tabindex="0"
+                  >{{ pg.status.label }}</span><template v-if="jenkinsRow.s3"> · <template v-if="jenkinsRow.s3.plainPrefix"><span class="run-s3-prefix">{{ jenkinsRow.s3.plainPrefix }}</span><span v-text="' '" class="run-s3-gap" /></template><a
                     class="run-inline-link"
                     :href="jenkinsRow.s3.href"
                     target="_blank"
@@ -427,11 +437,12 @@
                   <template v-for="(issue, idx) in runJiraSummary(run).issues" :key="issue.key">
                     <span v-if="idx > 0"> · </span>
                     <a
+                      v-if="issue.href"
                       class="run-inline-link"
                       :href="issue.href"
                       target="_blank"
                       rel="noopener noreferrer"
-                    >{{ issue.key }}</a><template v-if="issue.action"> ({{ issue.action }})</template>
+                    >{{ issue.key }}</a><span v-else>{{ issue.key }}</span><template v-if="issue.action"> ({{ issue.action }})</template>
                   </template>
                 </template>
                 <template v-else>{{ runJiraSummary(run).emptyText }}</template>
@@ -444,6 +455,63 @@
                   rel="noopener noreferrer"
                 >{{ runLeaderPr(run).label }}</a>
               </div>
+              <div v-if="runTimestampLine(run)" class="run-line">{{ runTimestampLine(run) }}</div>
+
+              <div v-if="!panelRowId && lastPanelRowId" class="run-line scoped-line" data-testid="day-panel-expanded">
+                <div class="gate-main">
+                  <button type="button" class="day-panel-toggle scoped-toggle" data-testid="day-panel-hide-rest" @click="hideRestFocusedRows">Hide all results</button>
+                </div>
+              </div>
+              <template v-if="panelRowId">
+                <div class="run-line scoped-line" data-testid="run-scoped-row">
+                  <button type="button" class="scoped-toggle" data-testid="day-panel-focus-clear" @click="showAllFocusedRows">Show all results</button>
+                  <template v-for="cell in [scopedMatch(run)]" :key="cell">
+                    <template v-if="cell">
+                      <div class="scoped-result">
+                        <span class="gate-comp-name" :class="{ 'gate-comp-name--failed': scopedToneOf(cell) === 'fail' }">{{ scopedName(cell) }}</span>
+                        <span class="gate-result" :class="`gate-result--${scopedToneOf(cell)}`">{{ scopedStatusLabel(cell) }}</span>
+                        <span v-if="scopedCounts(cell)" class="gate-counts">{{ scopedCounts(cell) }}</span>
+                      </div>
+                      <div v-if="scopedCaption(cell)" class="gate-sub">{{ scopedCaption(cell) }}</div>
+                    </template>
+                    <div v-else class="gate-sub">Not reported in this build.</div>
+                  </template>
+                </div>
+              </template>
+              <template v-else>
+              <div v-if="pg && pg.gates.length" class="run-line gates-line" data-testid="run-gates">
+                <ul class="gates-list">
+                  <li v-for="gate in pg.gates" :key="gate.id" class="gate-row" :class="`gate-row--${gate.tone}`">
+                    <div class="gate-main">
+                      <span class="gate-comp-name" :class="{ 'gate-comp-name--failed': gate.tone === 'fail' }">{{ gate.name }}</span>
+                      <span class="gate-counts">{{ gate.tests.passed }} passed · {{ gate.tests.failed }} failed · {{ gate.tests.skipped }} skipped</span>
+                    </div>
+                  </li>
+                </ul>
+              </div>
+              <div v-if="pg && pg.components.length" class="run-line gates-line" data-testid="run-component-tests">
+                <div class="gates-heading">
+                  Component tests · {{ pg.totals.passed }} passed · {{ pg.totals.failed }} failed · {{ pg.totals.skipped }} skipped
+                </div>
+                <ul class="gates-list">
+                  <li v-for="comp in pg.components" :key="comp.id" class="gate-row" :class="`gate-row--${comp.tone}`">
+                    <div class="gate-main">
+                      <span class="gate-comp-name" :class="{ 'gate-comp-name--failed': comp.tests.failed > 0 }">{{ comp.name }}</span>
+                      <span class="gate-counts">{{ comp.tests.passed }} passed · {{ comp.tests.failed }} failed · {{ comp.tests.skipped }} skipped</span>
+                      <span v-if="comp.dsc" class="gate-build-num">DSC {{ comp.dsc }}</span>
+                    </div>
+                  </li>
+                </ul>
+              </div>
+              <div v-else-if="pg && pg.gates.length" class="run-line gates-line" data-testid="run-component-tests-empty">
+                <div class="gates-heading">Component tests</div>
+                <div class="gate-sub">No component tests reported for this build yet.</div>
+              </div>
+              <div v-if="pg && pg.unmapped.length" class="run-line gates-line" data-testid="run-unmapped">
+                <div class="gate-sub">Unmapped suites (no matrix row): {{ pg.unmapped.join(', ') }}</div>
+              </div>
+              </template>
+              </template>
               <div v-if="runFooterLinks(run).length" class="run-line">
                 <template v-for="(link, idx) in runFooterLinks(run)" :key="link.key">
                   <span v-if="idx > 0"> · </span>
@@ -466,7 +534,6 @@
                   >{{ link.label }}</a>
                 </template>
               </div>
-              <div v-if="runTimestampLine(run)" class="run-line">{{ runTimestampLine(run) }}</div>
             </div>
           </li>
         </ul>
@@ -501,6 +568,7 @@ import {
   nightlyColumnHeaderSubline,
   runArtifactPanelEntries,
   runJiraSummary,
+  promotionGatePanel,
   S3_ACCESS_HELP,
   runOrgPulsePanelLinks,
   runS3ArtifactsInlineLink,
@@ -697,6 +765,8 @@ function focusDayPopup() {
 }
 
 function dismissDayPanel() {
+  panelRowId.value = null
+  lastPanelRowId.value = null
   const restore = lastMatrixClickTarget.value
   closeDay()
   nextTick(() => {
@@ -708,6 +778,8 @@ function dismissDayPanel() {
 
 const reasonTipId = useId()
 const reasonTip = ref(null)
+const panelRowId = ref(null)
+const lastPanelRowId = ref(null)
 const REASON_TIP_WIDTH = 320
 
 const reasonTipStyle = computed(() => ({
@@ -931,7 +1003,18 @@ watch(
   }
 )
 
-function onMatrixDayClick(date, event) {
+function showAllFocusedRows() {
+  lastPanelRowId.value = panelRowId.value
+  panelRowId.value = null
+}
+
+function hideRestFocusedRows() {
+  panelRowId.value = lastPanelRowId.value
+}
+
+function onMatrixDayClick(date, event, rowId = null) {
+  panelRowId.value = rowId
+  lastPanelRowId.value = rowId
   lastMatrixClickTarget.value = event?.currentTarget ?? null
   lastPopupClickEvent.value = event ?? null
   openDay(date)
@@ -1029,6 +1112,46 @@ function selectedRun(day) {
   return resolveSelectedRun(day).run
 }
 
+function scopedMatch(run) {
+  if (!panelRowId.value) return null
+  return resolveDisplayMatrixCell(run, panelRowId.value, sortedDays.value)
+}
+
+function scopedName(cell) {
+  return panelRowId.value ? rowName(panelRowId.value) : cell?.name || ''
+}
+
+function scopedStatusLabel(cell) {
+  return cell ? cellDisplayStatus(cell) : ''
+}
+
+function scopedToneOf(cell) {
+  const s = String(scopedStatusLabel(cell)).trim().toLowerCase()
+  if (!s) return 'unknown'
+  if (Number(cell?.tests?.failed) > 0) return 'fail'
+  if (/not[\s_-]*ready|fail|blocked/.test(s)) return 'fail'
+  if (/ready|pass|success/.test(s)) return 'pass'
+  return 'unknown'
+}
+
+function scopedCounts(cell) {
+  const t = cell?.tests
+  if (!t || typeof t !== 'object') return ''
+  const passed = Number(t.passed) || 0
+  const failed = Number(t.failed) || 0
+  const skipped = Number(t.skipped) || 0
+  return `${passed} passed · ${failed} failed · ${skipped} skipped`
+}
+
+function scopedCaption(cell) {
+  if (!cell) return ''
+  const parts = []
+  const caption = cellDscCaption(panelRowId.value, cell)
+  if (caption?.text) parts.push(caption.text)
+  else if (cell.dsc_component) parts.push(`DSC ${cell.dsc_component}: ${cell.source_status || cell.state || ''}`)
+  return parts.join(' · ')
+}
+
 function cellFor(day, rowId) {
   return resolveDisplayMatrixCell(selectedRun(day), rowId, sortedDays.value)
 }
@@ -1039,8 +1162,10 @@ function columnBuildLabel(day) {
 
 function runJenkinsLinkText(run) {
   const num = runJenkinsBuildNumberDisplay(run)
-  if (num) return `Jenkins run ${num}`
-  return 'Jenkins run'
+  const gate = typeof run?.promotion_gate?.quality_gate === 'string' ? run.promotion_gate.quality_gate.trim() : ''
+  const gateCap = gate ? gate.charAt(0).toUpperCase() + gate.slice(1).toLowerCase() : ''
+  const suffix = num ? ` ${num}` : ''
+  return gateCap ? `Jenkins ${gateCap} Tests${suffix}` : `Jenkins Tests${suffix}`
 }
 
 /** @returns {{ showJenkins: boolean, s3: ReturnType<typeof runS3ArtifactsInlineLink> }} */
@@ -1048,6 +1173,11 @@ function runJenkinsRow(run) {
   const s3 = runS3ArtifactsInlineLink(run)
   const showJenkins = Boolean(safeHttpUrl(run?.jenkins_url) || runJenkinsBuildNumberDisplay(run))
   return { showJenkins, s3 }
+}
+
+/** @returns {ReturnType<typeof promotionGatePanel>} */
+function promotionGate(run) {
+  return promotionGatePanel(run)
 }
 
 /** @returns {{ href: string, label: string } | null} */
@@ -1926,4 +2056,198 @@ table.nightly-matrix--builds tr.row-group th {
   color: #b45309;
 }
 
+.day-panel-close-icon {
+  display: block;
+}
+
+.day-panel-close--floating {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  float: right;
+  margin: 0 0 -2rem 0;
+}
+
+.day-panel-toggle {
+  border: none;
+  background: none;
+  color: var(--te-link, #2563eb);
+  cursor: pointer;
+  font-size: 12px;
+  padding: 0 0.2rem;
+  margin-left: auto;
+}
+
+.scoped-toggle {
+  border: none;
+  background: none;
+  color: var(--te-link, #2563eb);
+  cursor: pointer;
+  font-size: 12px;
+  padding: 0;
+}
+
+.scoped-result {
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+  margin-top: 2px;
+}
+
+.gates-heading {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--te-text-subtle);
+}
+
+.gates-list {
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 0;
+}
+
+.gate-row {
+  padding: 2px 0;
+  border-top: 1px solid var(--te-divider-soft);
+}
+
+.gate-row:first-child {
+  border-top: none;
+}
+
+.gate-result {
+  display: inline-block;
+  min-width: 4.5rem;
+  font-size: 11px;
+  font-weight: 600;
+  margin-left: 0.4rem;
+}
+
+.gate-result--pass {
+  color: #065f46;
+}
+
+.gate-result--fail {
+  color: #991b1b;
+}
+
+.gate-result--unknown {
+  color: var(--te-text-muted);
+}
+
+.gate-build-num,
+.gate-counts {
+  color: var(--te-text-muted);
+  font-size: 11px;
+  margin-left: 0.35rem;
+}
+
+.gate-sub {
+  margin-left: 7.5rem;
+  font-size: 11px;
+  color: var(--te-text-muted);
+}
+
+.gate-comp-name {
+  color: var(--te-text);
+  font-weight: 500;
+}
+
+.gate-comp-name--failed {
+  color: #991b1b;
+  font-weight: 600;
+}
+
+.gate-row--pass {
+  background: rgba(16, 185, 129, 0.08);
+  border-radius: 4px;
+}
+
+.gate-row--fail {
+  background: rgba(239, 68, 68, 0.06);
+  border-radius: 4px;
+}
+
+.gate-unmapped {
+  color: var(--te-text-subtle);
+  font-style: italic;
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+.status-badge {
+  display: inline-block;
+  padding: 0 0.45rem;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.5;
+  border: 1px solid transparent;
+  cursor: default;
+}
+
+.status-badge--pass {
+  background: #d1fae5;
+  color: #065f46;
+  border-color: #a7f3d0;
+}
+
+.status-badge--fail {
+  background: #fee2e2;
+  color: #991b1b;
+  border-color: #fecaca;
+}
+
+.status-badge--unknown {
+  background: #fef9c3;
+  color: #854d0e;
+  border-color: #fde68a;
+}
+
+.run-line-jenkins {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.status-badge--inline {
+  margin-left: 0.15rem;
+}
+
+html.dark .test-execution-theme .status-badge--pass {
+  background: rgba(16, 185, 129, 0.15);
+  color: #6ee7b7;
+  border-color: rgba(16, 185, 129, 0.4);
+}
+
+html.dark .test-execution-theme .status-badge--fail {
+  background: rgba(239, 68, 68, 0.15);
+  color: #fca5a5;
+  border-color: rgba(239, 68, 68, 0.4);
+}
+
+html.dark .test-execution-theme .status-badge--unknown {
+  background: rgba(234, 179, 8, 0.15);
+  color: #fde68a;
+  border-color: rgba(234, 179, 8, 0.4);
+}
+
+html.dark .test-execution-theme .gate-comp-name {
+  color: #c8d4de;
+}
+
+html.dark .test-execution-theme .gate-comp-name--failed {
+  color: #fca5a5;
+}
+
+html.dark .test-execution-theme .gate-row--pass {
+  background: rgba(16, 185, 129, 0.10);
+}
+
+html.dark .test-execution-theme .gate-row--fail {
+  background: rgba(239, 68, 68, 0.10);
+}
 </style>

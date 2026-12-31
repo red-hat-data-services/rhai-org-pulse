@@ -36,3 +36,7 @@
 # Product Builds integration tests.
 /tests/integration/package-analysis.spec.js @red-hat-data-services/org-pulse-maintainers @epacific1 @andre-motta
 /tests/integration/product-builds.spec.js @red-hat-data-services/org-pulse-maintainers @epacific1 @andre-motta
+
+# System Health data fixtures and integration test.
+/fixtures/system-health/                 @aloganat @AjayJagan @gnaponie @manosnoam
+/tests/integration/system-health.spec.js @aloganat @AjayJagan @gnaponie @manosnoam

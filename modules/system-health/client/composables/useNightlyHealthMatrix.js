@@ -1721,16 +1721,16 @@ function isJiraKeyLabel(label) {
  * When there are none, `emptyText` explains why (e.g. dry-run) next to "No Jira tied in this run".
  *
  * @param {object|null|undefined} run
- * @returns {{ issues: { key: string, href: string, action: string }[], emptyText: string }}
+ * @returns {{ issues: { key: string, href: string|null, action: string }[], emptyText: string }}
  */
 export function runJiraSummary(run) {
-  /** @type {{ key: string, href: string, action: string }[]} */
+  /** @type {{ key: string, href: string|null, action: string }[]} */
   const issues = []
   const seen = new Set()
   const add = (key, rawHref, action) => {
     const k = typeof key === 'string' ? key.trim().toUpperCase() : ''
-    const href = safeHttpUrl(rawHref)
-    if (!k || !href || seen.has(k)) return
+    if (!k || seen.has(k)) return
+    const href = safeHttpUrl(rawHref) || null
     seen.add(k)
     issues.push({ key: k, href, action: action === 'created' || action === 'reused' ? action : '' })
   }
@@ -2323,4 +2323,139 @@ export function safeHttpUrl(url) {
     /* ignore */
   }
   return null
+}
+
+/**
+ * Promotion-gate run details. The promotion-gate stream carries `gates[]` (BVT health gates with test
+ * counts), `components[]` (DSC readiness + optional per-component test counts), `promotion_gate` metadata,
+ * `jira.issues` and `unmapped_components` - it does not carry the nightly `quality_gates`/`payload`.
+ */
+function gateToneFromStatus(status) {
+  const s = typeof status === 'string' ? status.trim().toLowerCase() : ''
+  if (s === 'passed' || s === 'pass' || s === 'success' || s === 'ready') return 'pass'
+  if (s === 'failed' || s === 'fail' || s === 'failure' || s === 'unstable') return 'fail'
+  return 'unknown'
+}
+
+/**
+ * @param {unknown} value
+ * @returns {number}
+ */
+function testCount(value) {
+  const t = typeof value
+  if (value === null || value === undefined) return 0
+  if (t !== 'number' && t !== 'string' && t !== 'boolean' && t !== 'bigint') return 0
+  const n = Number(value)
+  if (!Number.isFinite(n) || n < 0) return 0
+  return Math.floor(n)
+}
+
+/** Normalize a `{passed, failed, skipped, total}` test summary. */
+function testTotals(raw) {
+  const t = raw && typeof raw === 'object' ? raw : {}
+  const total = testCount(t.total)
+  const passed = testCount(t.passed)
+  const failed = testCount(t.failed)
+  const skipped = testCount(t.skipped)
+  return { passed, failed, skipped, total: total || passed + failed + skipped }
+}
+
+/**
+ * Status badge data from `promotion_gate.status` (`passed` / `failed`).
+ * @param {object|null|undefined} run
+ * @returns {{ status: string, label: string, tone: 'pass'|'fail'|'unknown', tooltip: string } | null}
+ */
+export function promotionGateStatus(run) {
+  const meta = run?.promotion_gate
+  const status = typeof meta?.status === 'string' ? meta.status.trim().toLowerCase() : ''
+  if (!status) return null
+  const tone = gateToneFromStatus(status)
+  const label = tone === 'pass' ? 'Passed' : tone === 'fail' ? 'Failed' : status
+  const parts = [`Promotion gate status: ${status}`]
+  if (meta?.rhoai_version) parts.push(`RHOAI ${meta.rhoai_version}${meta.update_channel ? ` (${meta.update_channel})` : ''}`)
+  if (meta?.cluster_name) parts.push(`cluster ${meta.cluster_name}`)
+  if (meta?.openshift_version) parts.push(`OCP ${meta.openshift_version}`)
+  return { status, label, tone, tooltip: parts.join('\n') }
+}
+
+/**
+ * BVT gate rows (`cluster-health` / `operator-health`) with test counts, from `gates[]`.
+ * @param {object|null|undefined} run
+ * @returns {{ id: string, name: string, status: string, tone: 'pass'|'fail'|'unknown',
+ *   tests: { passed: number, failed: number, skipped: number, total: number } }[]}
+ */
+export function gateRows(run) {
+  const gates = Array.isArray(run?.gates) ? run.gates : []
+  return gates
+    .filter((gate) => gate && typeof gate === 'object' && !Array.isArray(gate))
+    .map((gate) => {
+      const id = typeof gate.id === 'string' ? gate.id.trim() : ''
+      const name = typeof gate.name === 'string' && gate.name.trim() ? gate.name.trim() : id
+      const rawStatus =
+        typeof gate.source_status === 'string' && gate.source_status.trim()
+          ? gate.source_status.trim()
+          : typeof gate.state === 'string' ? gate.state.trim() : ''
+      return { id, name, status: rawStatus, tone: gateToneFromStatus(rawStatus), tests: testTotals(gate.tests) }
+    })
+    .filter((gate) => gate.id)
+}
+
+/**
+ * Components with test results (`tests.total > 0`), failures first, sorted by name.
+ * @param {object|null|undefined} run
+ * @returns {{ id: string, name: string, dsc: string, tone: 'pass'|'fail'|'unknown',
+ *   tests: { passed: number, failed: number, skipped: number, total: number } }[]}
+ */
+export function componentTestRows(run) {
+  const components = Array.isArray(run?.components) ? run.components : []
+  const rows = components
+    .filter((comp) => comp && typeof comp === 'object' && !Array.isArray(comp))
+    .map((comp) => {
+      const id = typeof comp.id === 'string' ? comp.id.trim() : ''
+      const name = typeof comp.name === 'string' && comp.name.trim() ? comp.name.trim() : id || 'unknown'
+      const tests = testTotals(comp.tests)
+      const failures = tests.failed > 0
+      return {
+        id,
+        name,
+        dsc: typeof comp.dsc_component === 'string' ? comp.dsc_component.trim() : '',
+        tone: failures ? 'fail' : tests.total > 0 ? 'pass' : 'unknown',
+        tests
+      }
+    })
+    .filter((comp) => comp.tests.total > 0)
+  rows.sort((a, b) => (b.tests.failed > 0 ? 1 : 0) - (a.tests.failed > 0 ? 1 : 0) || a.name.localeCompare(b.name))
+  return rows
+}
+
+/**
+ * Everything the promotion-gate day panel renders, or null when the run carries no promotion-gate data.
+ * @param {object|null|undefined} run
+ */
+export function promotionGatePanel(run) {
+  const status = promotionGateStatus(run)
+  const gates = gateRows(run)
+  const components = componentTestRows(run)
+  const totals = components.reduce(
+    (acc, comp) => ({
+      passed: acc.passed + comp.tests.passed,
+      failed: acc.failed + comp.tests.failed,
+      skipped: acc.skipped + comp.tests.skipped
+    }),
+    { passed: 0, failed: 0, skipped: 0 }
+  )
+  const unmapped = Array.isArray(run?.unmapped_components)
+    ? run.unmapped_components.filter((item) => typeof item === 'string' && item.trim()).map((item) => item.trim())
+    : []
+  const issues = Array.isArray(run?.jira?.issues)
+    ? run.jira.issues
+        .filter((issue) => issue && typeof issue === 'object' && typeof issue.key === 'string' && issue.key.trim())
+        .map((issue) => ({
+          key: issue.key.trim(),
+          href: safeHttpUrl(issue.href),
+          action: typeof issue.action === 'string' ? issue.action.trim() : ''
+        }))
+    : []
+  if (!status && !gates.length && !components.length && !issues.length && !unmapped.length) return null
+  return { status, gates, components, totals, unmapped, issues }
 }

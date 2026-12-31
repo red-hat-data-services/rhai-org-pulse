@@ -35,7 +35,7 @@ export async function fetchComponentDetail(componentName) {
  * Fetches and holds the test-execution dashboard payloads.
  *
  * The data is pushed into org-pulse storage by the external test-reports
- * pipeline (see docs/DATA-FORMATS.md) and served as a combined object:
+ * pipeline (see modules/system-health/docs/test-execution-dashboard.md) and served as a combined object:
  *   { heatmap, components, jira_config, meta, nightly_health, lastUpload }
  *
  * `heatmap` is the primary payload consumed by the dashboard and is either an

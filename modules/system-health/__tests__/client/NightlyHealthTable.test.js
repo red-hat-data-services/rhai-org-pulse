@@ -76,7 +76,7 @@ describe('NightlyHealthTable', () => {
     expect(document.body.textContent).toContain('Runs on 2026-11-01')
     expect(document.body.textContent).toContain('Blocked')
     expect(document.body.textContent).toContain('DSC: failed')
-    expect(document.body.textContent).toContain('Jenkins run')
+    expect(document.body.textContent).toContain('Jenkins Tests')
     expect(document.body.textContent).toContain('#101')
     expect(document.body.textContent).toContain('#102')
     expect(document.body.textContent).toContain('RHOAI 3.6.0')
@@ -309,7 +309,7 @@ describe('NightlyHealthTable', () => {
     const item = document.body.querySelector('.run-list-item')
     expect(item).toBeTruthy()
     const line = item.querySelector('.run-line')
-    expect(line.textContent).toContain('Jenkins run')
+    expect(line.textContent).toContain('Jenkins Tests')
     expect(line.textContent).toContain('#7')
     expect(line.textContent).toContain('S3 Artifacts')
     expect(line.textContent).not.toContain('passed')
@@ -317,7 +317,7 @@ describe('NightlyHealthTable', () => {
     const s3Anchor = Array.from(line.querySelectorAll('a')).find((a) => a.textContent === 'Artifacts')
     expect(s3Anchor?.getAttribute('href')).toBe(s3Href)
     const jenkinsAnchor = line.querySelector('a.run-inline-link')
-    expect(jenkinsAnchor?.textContent).toContain('Jenkins run')
+    expect(jenkinsAnchor?.textContent).toContain('Jenkins Tests')
     expect(jenkinsAnchor?.textContent).not.toBe('Artifacts')
   })
 
@@ -445,6 +445,26 @@ describe('NightlyHealthTable', () => {
     expect(anchors[0].getAttribute('rel')).toContain('noopener')
   })
 
+  it('renders a Jira key as plain text when its href is missing or invalid', async () => {
+    await mountSingleRun({
+      jira: {
+        status: 'live',
+        issues: [
+          { key: 'RHOAIENG-9', href: '', action: 'created' },
+          { key: 'RHOAIENG-10', href: 'javascript:alert(1)', action: '' },
+          { key: 'RHOAIENG-11', href: 'https://redhat.atlassian.net/browse/RHOAIENG-11', action: 'reused' }
+        ]
+      }
+    })
+    const line = document.body.querySelector('[data-testid="run-jira-line"]')
+    expect(line.textContent).toContain('RHOAIENG-9')
+    expect(line.textContent).toContain('RHOAIENG-10')
+    expect(line.textContent).toContain('RHOAIENG-11')
+    expect(line.textContent).not.toContain('No Jira tied in this run')
+    const hrefs = Array.from(line.querySelectorAll('a')).map((a) => a.getAttribute('href'))
+    expect(hrefs).toEqual(['https://redhat.atlassian.net/browse/RHOAIENG-11'])
+  })
+
   it('shows "No Jira tied in this run" when there are no tickets', async () => {
     await mountSingleRun({ jira: { status: 'live', issues: [] } })
     const line = document.body.querySelector('[data-testid="run-jira-line"]')
@@ -483,5 +503,215 @@ describe('NightlyHealthTable', () => {
     expect(wrapper.findAll('.comp-name a.comp-link')).toHaveLength(0)
     expect(wrapper.findAll('.comp-name span.comp-label').length).toBeGreaterThanOrEqual(2)
     expect(wrapper.emitted('component-click')).toBeFalsy()
+  })
+})
+
+describe('NightlyHealthTable promotion gate panel', () => {
+  const mountOptions = { attachTo: document.body }
+  /** @type {import('@vue/test-utils').VueWrapper|null} */
+  let wrapper = null
+
+  afterEach(() => {
+    wrapper?.unmount()
+    wrapper = null
+  })
+
+  function mountGateRun(run) {
+    const payload = {
+      schema_version: 1,
+      days: [{
+        date: '2026-12-16',
+        stream_key: 'promotion-gate',
+        latest_run_id: 'devops-promotion-gate-tests:16',
+        runs: [{
+          run_id: 'devops-promotion-gate-tests:16',
+          build_number: 16,
+          started_at: '2026-12-16T16:54:32Z',
+          completed_at: '2026-12-16T17:09:11Z',
+          jenkins_url: 'https://jenkins.example/job/devops/job/promotion-gate-tests/16/',
+          source_result: 'FAILURE',
+          promotion_gate: {
+            status: 'failed',
+            rhoai_version: '3.7.0',
+            update_channel: 'stable-3.x',
+            cluster_name: 'nmanos-stage',
+            openshift_version: '4.20-latest',
+            jenkins_path: '/job/devops/job/promotion-gate-tests/16/',
+            build: '16'
+          },
+          gates: [
+            { id: 'cluster-health', name: 'Cluster health', source_status: 'passed', state: 'ready', reason_code: 'promotion_gate_yaml', tests: { passed: 1, failed: 0, skipped: 0, total: 1 } },
+            { id: 'operator-health', name: 'RHOAI deployment', source_status: 'failed', state: 'failed', reason_code: 'promotion_gate_yaml', tests: { passed: 3, failed: 1, skipped: 0, total: 4 } }
+          ],
+          components: [
+            { id: 'kserve', name: 'Serving Orchestration', dsc_component: 'kserve', state: 'ready', source_status: 'Ready', tests: { passed: 30, failed: 2, skipped: 0, total: 32 } },
+            { id: 'trainer', name: 'Trainer', dsc_component: 'trainer', state: 'ready', source_status: 'Ready', tests: { passed: 5, failed: 0, skipped: 0, total: 5 } },
+            { id: 'ai-safety', name: 'AI Safety Orchestration', state: 'ready', source_status: 'Ready', tests: { passed: 0, failed: 0, skipped: 15, total: 15 } }
+          ],
+          jira: { issues: [{ key: 'RHAI-153781', href: 'https://redhat.atlassian.net/browse/RHAI-153781', action: 'created' }] },
+          unmapped_components: ['testops'],
+          ...run
+        }]
+      }]
+    }
+    wrapper = mount(NightlyHealthTable, { props: { payload }, ...mountOptions })
+    return wrapper.find('.date-header-btn').trigger('click').then(() => nextTick())
+  }
+
+  it('renders the status badge with tooltip; Jira key lives on the Jira line only', async () => {
+    await mountGateRun({})
+    const jenkinsLine = document.body.querySelector('.run-line-jenkins')
+    const badge = jenkinsLine.querySelector('.status-badge')
+    expect(badge.textContent).toBe('Failed')
+    expect(badge.getAttribute('title')).toContain('Promotion gate status: failed')
+    expect(badge.getAttribute('title')).toContain('RHOAI 3.7.0')
+    expect(badge.parentElement).toBe(jenkinsLine)
+    expect(document.body.querySelector('[data-testid="run-status-line"]')).toBeNull()
+    const jiraLine = document.body.querySelector('[data-testid="run-jira-line"]')
+    expect(jiraLine.querySelector('a[href="https://redhat.atlassian.net/browse/RHAI-153781"]')).toBeTruthy()
+  })
+
+  it('renders the promotion-gate rows with per-gate counts', async () => {
+    await mountGateRun({})
+    expect(document.body.textContent).toContain('Jenkins Tests #16')
+    expect(document.body.textContent).not.toContain('BVT gates')
+    const block = document.body.querySelector('[data-testid="run-gates"]')
+    expect(block).toBeTruthy()
+    expect(block.textContent).toContain('Cluster health')
+    expect(block.textContent).toContain('passed')
+    expect(block.textContent).toContain('RHOAI deployment')
+    expect(block.textContent).toContain('failed')
+    expect(block.textContent).toContain('3 passed · 1 failed · 0 skipped')
+  })
+
+  it('renders the component tests list, failures first, with totals and DSC caption', async () => {
+    await mountGateRun({})
+    const block = document.body.querySelector('[data-testid="run-component-tests"]')
+    expect(block).toBeTruthy()
+    expect(block.textContent).toContain('Component tests · 35 passed · 2 failed · 15 skipped')
+    expect(document.body.querySelector('[data-testid="run-unmapped"]').textContent).toContain('testops')
+    const names = [...block.querySelectorAll('.gate-comp-name')].map((el) => el.textContent)
+    expect(names).toEqual(['Serving Orchestration', 'AI Safety Orchestration', 'Trainer'])
+    expect(block.querySelector('.gate-comp-name--failed').textContent).toContain('Serving Orchestration')
+    expect(block.textContent).toContain('DSC kserve')
+  })
+
+  it('shows the empty state when no component tests ran', async () => {
+    await mountGateRun({ components: [] })
+    expect(document.body.querySelector('[data-testid="run-component-tests"]')).toBeNull()
+    expect(document.body.querySelector('[data-testid="run-component-tests-empty"]')).toBeTruthy()
+    expect(document.body.querySelector('[data-testid="run-component-tests-empty"]').textContent).toContain('No component tests reported')
+  })
+
+  it('omits the panel when the run carries no promotion-gate data', async () => {
+    wrapper = mount(NightlyHealthTable, {
+      props: {
+        payload: {
+          schema_version: 1,
+          days: [{
+            date: '2026-12-16',
+            latest_run_id: 'job:8',
+            runs: [{ run_id: 'job:8', gates: [], components: [] }]
+          }]
+        }
+      },
+      ...mountOptions
+    })
+    await wrapper.find('.date-header-btn').trigger('click')
+    await nextTick()
+    expect(document.body.querySelector('[data-testid="run-status-line"]')).toBeNull()
+    expect(document.body.querySelector('[data-testid="run-gates"]')).toBeNull()
+    expect(document.body.querySelector('[data-testid="run-component-tests"]')).toBeNull()
+  })
+})
+
+describe('NightlyHealthTable promotion gate panel focus', () => {
+  const mountOptions = { attachTo: document.body }
+  /** @type {import('@vue/test-utils').VueWrapper|null} */
+  let wrapper = null
+
+  afterEach(() => {
+    wrapper?.unmount()
+    wrapper = null
+  })
+
+  async function mountAndClickComponent(rowLabel, runOverrides = {}) {
+    const payload = {
+      schema_version: 1,
+      days: [{
+        date: '2026-12-16',
+        stream_key: 'promotion-gate',
+        latest_run_id: 'devops-promotion-gate-tests:16',
+        runs: [{
+          run_id: 'devops-promotion-gate-tests:16',
+          build_number: 16,
+          started_at: '2026-12-16T16:54:32Z',
+          completed_at: '2026-12-16T17:09:11Z',
+          jenkins_url: 'https://jenkins.example/job/16/',
+          promotion_gate: { status: 'failed', rhoai_version: '3.7.0', update_channel: 'stable-3.x', cluster_name: 'nmanos-stage', openshift_version: '4.20-latest', build: '16' },
+          gates: [
+            { id: 'cluster-health', name: 'Cluster health', source_status: 'passed', state: 'ready', tests: { passed: 1, failed: 0, skipped: 0, total: 1 } },
+            { id: 'operator-health', name: 'RHOAI deployment', source_status: 'failed', state: 'failed', tests: { passed: 3, failed: 1, skipped: 0, total: 4 } }
+          ],
+          components: [
+            { id: 'kserve', name: 'Serving Orchestration', dsc_component: 'kserve', jira_component: 'Serving Orchestration', state: 'failed', source_status: 'NotReady', tests: { passed: 30, failed: 2, skipped: 0, total: 32 } },
+            { id: 'trainer', name: 'Trainer', dsc_component: 'trainer', jira_component: 'Trainer', state: 'ready', source_status: 'Ready', tests: { passed: 5, failed: 1, skipped: 0, total: 6 } }
+          ],
+          ...runOverrides
+        }]
+      }]
+    }
+    wrapper = mount(NightlyHealthTable, { props: { payload, 'cells-open-day-panel': true }, ...mountOptions })
+    const rows = wrapper.findAll('tbody tr')
+    const target = rows.find((row) => row.text().includes(rowLabel))
+    if (!target) throw new Error(`row not found: ${rowLabel}`)
+    await target.find('.cell-btn').trigger('click')
+    await nextTick()
+  }
+
+  it('marks a Ready component with failed tests as fail in the scoped panel', async () => {
+    await mountAndClickComponent('Trainer')
+    const scoped = document.body.querySelector('[data-testid="run-scoped-row"]')
+    expect(scoped.textContent).toContain('Trainer')
+    expect(scoped.querySelector('.gate-result').className).toContain('gate-result--fail')
+  })
+
+  it('marks a Not Ready component as fail when prerequisite gates pass', async () => {
+    await mountAndClickComponent('Serving Orchestration', {
+      gates: [
+        { id: 'cluster-health', name: 'Cluster health', source_status: 'passed', state: 'ready', tests: { passed: 1, failed: 0, skipped: 0, total: 1 } },
+        { id: 'operator-health', name: 'RHOAI deployment', source_status: 'passed', state: 'ready', tests: { passed: 4, failed: 0, skipped: 0, total: 4 } }
+      ],
+      components: [
+        { id: 'kserve', name: 'Serving Orchestration', dsc_component: 'kserve', jira_component: 'Serving Orchestration', state: 'failed', source_status: 'NotReady', tests: { passed: 30, failed: 0, skipped: 0, total: 30 } }
+      ]
+    })
+    const scoped = document.body.querySelector('[data-testid="run-scoped-row"]')
+    expect(scoped).toBeTruthy()
+    expect(scoped.textContent).toContain('Not Ready')
+    expect(scoped.querySelector('.gate-result').className).toContain('gate-result--fail')
+  })
+
+  it('scopes the day panel to the clicked component and offers Show all', async () => {
+    await mountAndClickComponent('Serving Orchestration')
+    const focus = document.body.querySelector('[data-testid="run-scoped-row"]')
+    expect(focus).toBeTruthy()
+    expect(focus.textContent).toContain('Serving Orchestration')
+    const scoped = document.body.querySelector('[data-testid="run-scoped-row"]')
+    expect(scoped).toBeTruthy()
+    expect(scoped.textContent).toContain('30 passed · 2 failed · 0 skipped')
+    expect(scoped.querySelector('.gate-result').className).toContain('gate-result--fail')
+    expect(document.body.querySelector('[data-testid="run-gates"]')).toBeNull()
+    expect(document.body.querySelector('[data-testid="run-component-tests"]')).toBeNull()
+    document.querySelector('[data-testid="day-panel-focus-clear"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await nextTick()
+    expect(document.body.querySelector('[data-testid="run-scoped-row"]')).toBeNull()
+    expect(document.body.querySelector('[data-testid="day-panel-expanded"]')).toBeTruthy()
+    expect(document.body.querySelector('[data-testid="run-gates"]')).toBeTruthy()
+    document.querySelector('[data-testid="day-panel-hide-rest"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await nextTick()
+    expect(document.body.querySelector('[data-testid="day-panel-expanded"]')).toBeNull()
+    expect(document.body.querySelector('[data-testid="run-scoped-row"]')).toBeTruthy()
+    expect(document.body.querySelector('[data-testid="run-gates"]')).toBeNull()
   })
 })
