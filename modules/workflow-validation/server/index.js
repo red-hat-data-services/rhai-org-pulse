@@ -706,7 +706,7 @@ module.exports = function registerRoutes(router, context) {
     const executionQuery = await jiraExecutionQuery(scope, isClosed);
     if (executionQuery.match_none || !scope.versions?.length) return { executionQuery };
     const { client } = await getRuntimeClient();
-    const rows = await recentRunMetadata(client, { isClosed });
+    const rows = await recentRunMetadata(client, { refresh: scope.refresh === 'true', isClosed });
     if (!rows) return { executionQuery: { match_none: {} } };
     const { selectRuns } = await recentRunTools;
     const matching = selectRuns(rows, { versions: scope.versions, suite: scope.testSuite });
@@ -837,10 +837,16 @@ module.exports = function registerRoutes(router, context) {
 
   async function prepareCombinedJiraRows(keys, scope, isClosed) {
     const missing = [...new Set(keys)].filter(key => !scope.rows.has(key));
-    if (!missing.length) return;
+    if (!missing.length) return { rows: scope.rows, runLinksAvailable: true };
     const { dataset, runScope } = scope;
-    const linked = await combinedRunLinks(missing, dataset, runScope, isClosed);
+    let runLinksAvailable = true;
+    const linked = await combinedRunLinks(missing, dataset, runScope, isClosed).catch(() => {
+      runLinksAvailable = false;
+      if (!isClosed()) scope.expiresAt = 0;
+      return new Map();
+    });
     if (isClosed()) return;
+    const rows = runLinksAvailable ? scope.rows : new Map(scope.rows);
     const primary = [...linked.values()].map(item => item.runs.values().next().value).filter(Boolean);
     const fragments = await jiraPageFragments(primary.map(source => ({ _source: source })), isClosed).catch(() => new Map());
     if (isClosed()) return;
@@ -851,7 +857,7 @@ module.exports = function registerRoutes(router, context) {
       const linkedRuns = [...(item?.runs.values() ?? [])];
       const firstRun = linkedRuns[0];
       const details = decision?.details;
-      scope.rows.set(key, { ...item?.finding, id: key, bug_key: key, jira_url: issueUrl(jiraHost, key),
+      rows.set(key, { ...item?.finding, id: key, bug_key: key, jira_url: issueUrl(jiraHost, key),
         issueSource: dataset.sourceByKey.get(key), linkedRuns, runRecorded: dataset.originalKeys.has(key),
         execution_id: item?.executionId,
         jiraDetails: { ...jiraIssueMetadata(decision), priority: details?.priority, components: details?.components },
@@ -860,6 +866,7 @@ module.exports = function registerRoutes(router, context) {
         execution_rhoai_version: firstRun?.rhoai_version,
         fbcFragment: firstRun ? fragments.get(fbcRunKey(firstRun.telemetry_suite, firstRun.invocation_id)) : undefined });
     }
+    return { rows, runLinksAvailable };
   }
 
   async function serveCombinedJiraIssues(query, res) {
@@ -895,11 +902,13 @@ module.exports = function registerRoutes(router, context) {
       const positions = windowed ? pageWindowOffsets(position, size, keys.length) : [position];
       return { name, keys, positions, snapshot: signature(name) };
     });
-    await prepareCombinedJiraRows(windows.flatMap(({ keys, positions }) =>
+    const prepared = await prepareCombinedJiraRows(windows.flatMap(({ keys, positions }) =>
       positions.flatMap(position => keys.slice(position, position + size))), scope, isClosed);
-    if (isClosed()) return;
+    if (!prepared || isClosed()) return;
+    const { rows, runLinksAvailable } = prepared;
     const cacheMs = Math.max(0, scope.expiresAt - Date.now());
-    const shared = { filterOptions: dataset.options, sources: scope.sources, buckets: scope.buckets, cacheVersion: scope.cacheVersion, cacheMs };
+    const sources = runLinksAvailable ? scope.sources : { ...scope.sources, runLinks: false };
+    const shared = { filterOptions: dataset.options, sources, buckets: scope.buckets, cacheVersion: scope.cacheVersion, cacheMs };
     function viewFor({ name, keys, positions, snapshot }) {
       if (!scope.bucketData.has(name)) scope.bucketData.set(name, combinedJiraBucket(keys, dataset, scope.includeInternal));
       const pages = positions.map(position => ({
@@ -913,10 +922,10 @@ module.exports = function registerRoutes(router, context) {
     if (q.includeAdjacent === 'true') {
       const views = windowed && cacheMs ? windows.map(viewFor) : [];
       const keys = new Set(views.flatMap(view => view.pages.flatMap(page => page.issues)));
-      return res.json({ ...shared, views, issues: Object.fromEntries([...keys].map(key => [key, scope.rows.get(key)])) });
+      return res.json({ ...shared, views, issues: Object.fromEntries([...keys].map(key => [key, rows.get(key)])) });
     }
     const { pages: [page], ...view } = viewFor(windows[0]);
-    res.json({ ...shared, ...view, nextCursor: page.nextCursor, bugs: page.issues.map(key => scope.rows.get(key)) });
+    res.json({ ...shared, ...view, nextCursor: page.nextCursor, bugs: page.issues.map(key => rows.get(key)) });
   }
 
   async function productBugFindings(q, { invocationIds = [], workflows = [] } = {}) {

@@ -22,6 +22,9 @@
       <p v-if="sources && (!sources.jira || !sources.runs)" role="status" class="mt-2 text-xs text-amber-800 dark:text-amber-300">
         {{ sources.jira ? 'Run records' : 'The Jira search' }} unavailable. Showing available issues.
       </p>
+      <p v-else-if="sources?.runLinks === false" role="status" class="mt-2 text-xs text-amber-800 dark:text-amber-300">
+        Run links are temporarily unavailable.
+      </p>
     </div>
     <dl v-if="tickets" class="grid content-start gap-2 text-sm sm:border-l sm:border-gray-100 sm:pl-5 dark:sm:border-gray-700/60">
       <div class="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 text-gray-700 dark:text-gray-200">

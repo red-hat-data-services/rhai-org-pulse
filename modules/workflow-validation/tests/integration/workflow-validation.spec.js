@@ -1567,7 +1567,8 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     })
     await page.route('**/api/modules/workflow-validation/bugs?**', async route => {
       await issues.promise
-      return route.fulfill({ json: { bugs: [], total: 0, nextCursor: null, priority: { total: 0, blocker: 0, critical: 0, issues: [] }, byAction: [], kpis: { total: 0, opened: 0, distinctJira: 0 } } })
+      return route.fulfill({ json: { bugs: [], total: 0, nextCursor: null, sources: { jira: true, runs: true, runLinks: false },
+        priority: { total: 0, blocker: 0, critical: 0, issues: [] } } })
     })
 
 
@@ -1597,6 +1598,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
       issues.resolve()
     }
     await expect(page.getByRole('heading', { name: 'Jira Issues', exact: true })).toBeVisible()
+    await expect(page.getByText('Run links are temporarily unavailable.')).toBeVisible()
     await expect(results).toHaveCSS('filter', 'none')
     await expect(bar).toHaveCount(0)
   })
