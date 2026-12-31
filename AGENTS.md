@@ -85,7 +85,7 @@ annotation. CI enforces a minimum operation count via `validate:openapi`.
 
 Documentation changes must land in the same PR as the code they describe:
 
-- **Data format changes** → update `docs/DATA-FORMATS.md` and `fixtures/`
+- **Data format changes** → update `docs/DATA-FORMATS.md` and `fixtures/` (system-health test-execution formats live in `modules/system-health/docs/test-execution-dashboard.md`)
 - **New shared exports** → update `shared/API.md`
 - **Module system changes** → update `docs/MODULES.md`
 - **Node.js version changes** → update `README.md` and `CONTRIBUTING.md` to match `package.json` engines field
@@ -159,3 +159,4 @@ make test-module MODULE=<name>  # Run integration tests for a module
 | `docs/MODULES.md` | Module development guide | All |
 | `docs/PLATFORM.md` | Platform extensions guide | All |
 | `docs/DATA-FORMATS.md` | JSON schemas for data files | All |
+| `modules/system-health/docs/test-execution-dashboard.md` | System-health test-execution data formats | All |
