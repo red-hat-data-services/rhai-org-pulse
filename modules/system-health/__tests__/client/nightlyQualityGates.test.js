@@ -169,6 +169,14 @@ describe('BVT cell and slots', () => {
     expect(hasTestCounts(bvtCellForRun(run('bvt:1'), dashboard))).toBe(false)
   })
 
+  it('shows a failing source_status on a Ready component as Not Ready', () => {
+    const r = run('bvt:7')
+    r.components[0].source_status = 'NotReady'
+    expect(bvtCellForRun(r, dashboard)).toMatchObject({ state: 'failed', headline: 'Not Ready' })
+    r.components[0].source_status = 'passed'
+    expect(bvtCellForRun(r, dashboard)).toMatchObject({ state: 'tested', headline: 'Ready' })
+  })
+
   it.each([['unknown', 'Unknown'], ['not_run', 'Not run'], [undefined, 'Unknown']])('does not show state %s as Ready', (state, headline) => {
     const r = run('bvt:6')
     r.components[0].state = state

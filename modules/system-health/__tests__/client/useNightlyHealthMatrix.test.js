@@ -65,7 +65,11 @@ import {
   runMatchesRhoaiVersion,
   pickLatestRunId,
   collectVersionsFromNightlyHealth,
-  RHOAI_NIGHTLY_BVT_STREAM_KEY
+  RHOAI_NIGHTLY_BVT_STREAM_KEY,
+  promotionGateStatus,
+  gateRows,
+  componentTestRows,
+  promotionGatePanel
 } from '../../client/composables/useNightlyHealthMatrix'
 
 const fixturePath = join(
@@ -1541,5 +1545,111 @@ describe('useNightlyHealthMatrix helpers', () => {
     }
     await nextTick()
     expect(selectedStreamKey.value).toBe('job-b')
+  })
+})
+
+describe('promotion gate panel helpers', () => {
+  const promotionRun = {
+    run_id: 'devops-promotion-gate-tests:16',
+    promotion_gate: {
+      status: 'failed',
+      rhoai_version: '3.7.0',
+      update_channel: 'stable-3.x',
+      cluster_name: 'nmanos-stage',
+      openshift_version: '4.20-latest',
+      jenkins_path: '/job/devops/job/promotion-gate-tests/16/'
+    },
+    gates: [
+      {
+        id: 'cluster-health',
+        name: 'Cluster health',
+        source_status: 'passed',
+        state: 'ready',
+        tests: { passed: 1, failed: 0, skipped: 0, total: 1 }
+      },
+      {
+        id: 'operator-health',
+        name: 'RHOAI deployment',
+        source_status: 'failed',
+        state: 'failed',
+        tests: { passed: 3, failed: 1, skipped: 0, total: 4 }
+      }
+    ],
+    components: [
+      { id: 'kserve', name: 'Serving Orchestration', dsc_component: 'kserve', tests: { passed: 30, failed: 2, skipped: 0, total: 32 } },
+      { id: 'trainer', name: 'Trainer', dsc_component: 'trainer', tests: { passed: 5, failed: 0, skipped: 0, total: 5 } },
+      { id: 'ai-safety', name: 'AI Safety Orchestration', tests: { passed: 0, failed: 0, skipped: 15, total: 15 } },
+      { id: 'modelregistry', name: 'Model Registry', tests: null }
+    ],
+    jira: { issues: [{ key: 'RHAI-153781', href: 'https://redhat.atlassian.net/browse/RHAI-153781', action: 'created' }] },
+    unmapped_components: ['testops']
+  }
+
+  it('promotionGateStatus renders failed status with tooltip detail', () => {
+    const v = promotionGateStatus(promotionRun)
+    expect(v.status).toBe('failed')
+    expect(v.label).toBe('Failed')
+    expect(v.tone).toBe('fail')
+    expect(v.tooltip).toContain('Promotion gate status: failed')
+    expect(v.tooltip).toContain('RHOAI 3.7.0 (stable-3.x)')
+    expect(v.tooltip).toContain('cluster nmanos-stage')
+    expect(v.tooltip).toContain('OCP 4.20-latest')
+  })
+
+  it('promotionGateStatus is null without promotion_gate and passing for passed status', () => {
+    expect(promotionGateStatus({})).toBeNull()
+    expect(promotionGateStatus({ promotion_gate: {} })).toBeNull()
+    expect(promotionGateStatus({ promotion_gate: { status: 'passed' } }).tone).toBe('pass')
+  })
+
+  it('gateRows normalizes BVT gate rows with tone and test counts', () => {
+    const rows = gateRows(promotionRun)
+    expect(rows).toHaveLength(2)
+    expect(rows[0].id).toBe('cluster-health')
+    expect(rows[0].tone).toBe('pass')
+    expect(rows[0].tests).toEqual({ passed: 1, failed: 0, skipped: 0, total: 1 })
+    expect(rows[1].tone).toBe('fail')
+    expect(rows[1].status).toBe('failed')
+    expect(gateRows(null)).toEqual([])
+    expect(gateRows({ gates: 'nope' })).toEqual([])
+    expect(gateRows({ gates: [null, { id: '' }, { name: 'orphan' }] })).toEqual([])
+  })
+
+  it('componentTestRows keeps only components with tests, failures first', () => {
+    const rows = componentTestRows(promotionRun)
+    expect(rows.map((row) => row.id)).toEqual(['kserve', 'ai-safety', 'trainer'])
+    expect(rows[0].tone).toBe('fail')
+    expect(rows[0].dsc).toBe('kserve')
+    expect(rows[2].tone).toBe('pass')
+    expect(rows[1].tests.skipped).toBe(15)
+    expect(componentTestRows({ components: 'nope' })).toEqual([])
+    expect(componentTestRows(null)).toEqual([])
+  })
+
+  it('componentTestRows treats object-valued test counts as zero', () => {
+    const hostile = { toString: null }
+    const rows = componentTestRows({
+      components: [
+        { id: 'kserve', name: 'KServe', source_status: 'ready', tests: { passed: hostile, failed: hostile, skipped: 2, total: hostile } }
+      ]
+    })
+    expect(rows).toHaveLength(1)
+    expect(rows[0].tests).toEqual({ passed: 0, failed: 0, skipped: 2, total: 2 })
+  })
+
+  it('promotionGatePanel aggregates status, gates, components, issues and unmapped', () => {
+    const panel = promotionGatePanel(promotionRun)
+    expect(panel.status.tone).toBe('fail')
+    expect(panel.gates).toHaveLength(2)
+    expect(panel.components).toHaveLength(3)
+    expect(panel.totals).toEqual({ passed: 35, failed: 2, skipped: 15 })
+    expect(panel.issues).toEqual([{ key: 'RHAI-153781', href: 'https://redhat.atlassian.net/browse/RHAI-153781', action: 'created' }])
+    expect(panel.unmapped).toEqual(['testops'])
+  })
+
+  it('promotionGatePanel is null for runs without promotion-gate data', () => {
+    expect(promotionGatePanel(null)).toBeNull()
+    expect(promotionGatePanel({})).toBeNull()
+    expect(promotionGatePanel({ gates: 'nope' })).toBeNull()
   })
 })

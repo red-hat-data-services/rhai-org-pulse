@@ -121,7 +121,8 @@ function bvtResult(run, comp) {
     const reason = run?.deployment?.reason || 'The BVT cluster or RHOAI deployment check failed.'
     return newCell('bvt', { state: 'deployment_blocked', reason })
   }
-  if (state === 'failed') {
+  const sourceFailed = ['failed', 'failure', 'fail', 'notready'].includes(lower(comp.source_status).replace(/\s+/g, ''))
+  if (state === 'failed' || (state === 'ready' && sourceFailed)) {
     return newCell('bvt', { ...counts, state: 'failed', headline: 'Not Ready', reason: 'The DSC reported the component Not Ready.' })
   }
   if (counts.failed > 0) {

@@ -1270,7 +1270,7 @@ test.describe('Test Execution Dashboard @system-health', () => {
     await expect(dayPanel).toBeVisible();
     await expect(dayPanel).toContainText('Runs on 2026-11-01');
     await expect(dayPanel.locator('.run-list-item').first()).toBeVisible();
-    await expect(dayPanel.getByRole('link', { name: 'Jenkins run #102' })).toBeVisible();
+    await expect(dayPanel.getByRole('link', { name: 'Jenkins Tests #102' })).toBeVisible();
     await expect(dayPanel.locator('.run-list-item--selected')).toHaveCount(1);
 
     expectNoBenignConsoleErrors(page);
@@ -1465,8 +1465,8 @@ test.describe('Test Execution Dashboard @system-health', () => {
     await header.click();
     await expect(dayPanel.locator('.run-list-item')).toHaveCount(2);
     await expect(dayPanel.locator('.run-list-item').first()).toContainText('#23');
-    await expect(dayPanel.getByRole('link', { name: 'Jenkins run #21' })).toBeVisible();
-    await expect(dayPanel.getByRole('link', { name: 'Jenkins run #22' })).toHaveCount(0);
+    await expect(dayPanel.getByRole('link', { name: 'Jenkins Tests #21' })).toBeVisible();
+    await expect(dayPanel.getByRole('link', { name: 'Jenkins Tests #22' })).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(dayPanel).toHaveCount(0);
 
@@ -1478,7 +1478,7 @@ test.describe('Test Execution Dashboard @system-health', () => {
     await expect(builds).toHaveText(['BVT #22']);
     await header.click();
     await expect(dayPanel.locator('.run-list-item')).toHaveCount(1);
-    await expect(dayPanel.getByRole('link', { name: 'Jenkins run #22' })).toBeVisible();
+    await expect(dayPanel.getByRole('link', { name: 'Jenkins Tests #22' })).toBeVisible();
 
     expectNoBenignConsoleErrors(page);
   });
