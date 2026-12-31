@@ -76,10 +76,11 @@
   },
   "overrides": {
     "swagger-jsdoc": {
-      "brace-expansion": "5.0.12"
+      "brace-expansion": "5.0.12",
+      "js-yaml": "4.3.3"
     },
     "@apidevtools/json-schema-ref-parser": {
-      "js-yaml": "4.3.2"
+      "js-yaml": "4.3.3"
     },
     "vue": "3.5.43",
     "katex": "^0.18.11",
