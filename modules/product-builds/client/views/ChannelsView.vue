@@ -1,5 +1,10 @@
 <script setup>
-import { ref, computed, onMounted, inject, watch } from 'vue'
+import { ref, computed, onMounted, inject, watch, nextTick } from 'vue'
+import {
+  buildChannelsUrlPatch,
+  hydrateChannelsFromParams,
+  syncChannelsUrlParams
+} from '../utils/channels-url-filters.js'
 import { Search, ArrowUp, ArrowDown, ArrowUpDown } from 'lucide-vue-next'
 import { useChannels } from '../composables/useChannels'
 import {
@@ -29,6 +34,42 @@ const selectedTorchVersions = ref([])
 const selectedOsVersions = ref([])
 const sortField = ref('')
 const sortDirection = ref('asc')
+const filterRestoreError = ref('')
+let applyingFiltersFromUrl = false
+
+function applyFiltersFromUrl() {
+  applyingFiltersFromUrl = true
+  const hydrated = hydrateChannelsFromParams(nav?.params?.value || {})
+  filterRestoreError.value = hydrated.error || ''
+  query.value = hydrated.search
+  release.value = hydrated.release
+  os.value = hydrated.os
+  selectedAccelerators.value = [...hydrated.accelerators]
+  selectedTorchVersions.value = [...hydrated.torchVersions]
+  selectedOsVersions.value = [...hydrated.osVersions]
+  sortField.value = hydrated.sort
+  sortDirection.value = hydrated.sortDir
+  nextTick(() => {
+    applyingFiltersFromUrl = false
+  })
+}
+
+function syncFiltersToUrl() {
+  if (applyingFiltersFromUrl || !nav?.updateParams) return
+  syncChannelsUrlParams(
+    nav,
+    buildChannelsUrlPatch({
+      search: query.value,
+      release: release.value,
+      os: os.value,
+      accelerators: selectedAccelerators.value,
+      torchVersions: selectedTorchVersions.value,
+      osVersions: selectedOsVersions.value,
+      sort: sortField.value,
+      sortDir: sortDirection.value
+    })
+  )
+}
 
 const TABLE_COLUMNS = [
   { field: 'name', label: 'Channel' },
@@ -68,16 +109,67 @@ const torchOptions = computed(() => filterOptions.value.torchVersions.map(versio
 })))
 const osOptions = computed(() => filterOptions.value.osVersions.map(version => ({ value: version, label: osLabel(version) })))
 
-// Drop filter values that no longer exist after a reload.
+// Drop filter values that no longer exist after a catalog reload (skip while empty/loading so URL-hydrated All channels filters survive).
 watch(filterOptions, (opts) => {
-  if (release.value && !opts.releases.includes(release.value)) release.value = ''
-  if (os.value && !opts.osVersions.includes(os.value)) os.value = ''
-  selectedAccelerators.value = selectedAccelerators.value.filter(value => opts.accelerators.some(option => option.value === value))
-  selectedTorchVersions.value = selectedTorchVersions.value.filter(value => opts.torchVersions.includes(value))
-  selectedOsVersions.value = selectedOsVersions.value.filter(value => opts.osVersions.includes(value))
+  if (applyingFiltersFromUrl || loading.value || !channels.value.length) return
+  let changed = false
+  if (release.value && !opts.releases.includes(release.value)) {
+    release.value = ''
+    changed = true
+  }
+  if (os.value && !opts.osVersions.includes(os.value)) {
+    os.value = ''
+    changed = true
+  }
+  const nextAccelerators = selectedAccelerators.value.filter(value => opts.accelerators.some(option => option.value === value))
+  const nextTorch = selectedTorchVersions.value.filter(value => opts.torchVersions.includes(value))
+  const nextOs = selectedOsVersions.value.filter(value => opts.osVersions.includes(value))
+  if (nextAccelerators.length !== selectedAccelerators.value.length) {
+    selectedAccelerators.value = nextAccelerators
+    changed = true
+  }
+  if (nextTorch.length !== selectedTorchVersions.value.length) {
+    selectedTorchVersions.value = nextTorch
+    changed = true
+  }
+  if (nextOs.length !== selectedOsVersions.value.length) {
+    selectedOsVersions.value = nextOs
+    changed = true
+  }
+  if (changed) syncFiltersToUrl()
 })
 
-onMounted(() => load())
+onMounted(async () => {
+  applyFiltersFromUrl()
+  await load()
+  applyFiltersFromUrl()
+})
+
+watch(
+  () => nav?.params?.value,
+  () => {
+    if (applyingFiltersFromUrl) return
+    applyFiltersFromUrl()
+  },
+  { deep: true, immediate: true }
+)
+
+watch(
+  [
+    query,
+    release,
+    os,
+    selectedAccelerators,
+    selectedTorchVersions,
+    selectedOsVersions,
+    sortField,
+    sortDirection
+  ],
+  () => {
+    syncFiltersToUrl()
+  },
+  { deep: true }
+)
 
 function openChannel(name) {
   nav.updateParams({ channel: name }, { push: false })
@@ -92,12 +184,16 @@ function clearFilters() {
   release.value = ''
   os.value = ''
   clearTableFilters()
+  sortField.value = ''
+  sortDirection.value = 'asc'
+  syncFiltersToUrl()
 }
 
 function clearTableFilters() {
   selectedAccelerators.value = []
   selectedTorchVersions.value = []
   selectedOsVersions.value = []
+  syncFiltersToUrl()
 }
 
 function toggleSort(field) {
@@ -107,6 +203,7 @@ function toggleSort(field) {
     sortField.value = field
     sortDirection.value = 'asc'
   }
+  syncFiltersToUrl()
 }
 
 function viewBaseImages() {
@@ -181,6 +278,13 @@ function viewDrop(drop) {
             Rows are accelerator stacks, columns are torch versions. Pick a channel to see its RHAIBI drops and wheels.
           </p>
         </div>
+
+        <p
+          v-if="filterRestoreError"
+          class="mt-4 text-xs text-amber-700 dark:text-amber-300"
+        >
+          {{ filterRestoreError }}
+        </p>
 
         <!-- Filters -->
         <div class="mt-4 flex flex-wrap items-center gap-2">

@@ -159,6 +159,40 @@ describe('ChannelsView', () => {
     wrapper.unmount()
   })
 
+  it('syncs All channels accelerator pill selection to module nav params', async () => {
+    const { wrapper, nav } = mountView()
+    await flushPromises()
+
+    const section = wrapper.get('[data-testid="all-channels"]')
+    const accelerator = section.find('button[aria-label^="Accelerator filter"]')
+    await accelerator.trigger('click')
+    const options = section.find('#channel-accelerator-filter')
+    const cuda = options.findAll('label').find(l => l.text().includes('CUDA 13.0'))
+    await cuda.find('input[type="checkbox"]').setValue(true)
+    await flushPromises()
+
+    expect(nav.updateParams).toHaveBeenCalled()
+    const lastCall = nav.updateParams.mock.calls.at(-1)
+    expect(lastCall[0]).toMatchObject({ acc: 'cuda|13.0' })
+    expect(lastCall[1]).toEqual({ push: false })
+    expect(wrapper.findAll('[data-testid="channel-row"]')).toHaveLength(2)
+    wrapper.unmount()
+  })
+
+  it('restores All channels table filters from nav params after load', async () => {
+    const { wrapper } = mountView({ acc: 'cuda|13.0', sort: 'torch_version', sortDir: 'desc' })
+    await flushPromises()
+    await flushPromises()
+
+    expect(wrapper.find('button[aria-label="Accelerator filter, 1 selected"]').exists()).toBe(true)
+    const table = wrapper.find('[data-testid="channels-table"]')
+    const torchHeader = table.find('th[aria-sort="descending"]')
+    expect(torchHeader.exists()).toBe(true)
+    expect(torchHeader.text()).toContain('Torch')
+    expect(wrapper.findAll('[data-testid="channel-row"]')).toHaveLength(2)
+    wrapper.unmount()
+  })
+
   it('filters the table and dims non-matching matrix cells', async () => {
     const { wrapper } = mountView()
     await flushPromises()

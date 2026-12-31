@@ -633,6 +633,78 @@ test.describe('Product Builds Module @product-builds', () => {
     expect(appErrors).toHaveLength(0);
   });
 
+  test('should sync Channels matrix filters to the URL and restore on reload', async ({ page }) => {
+    const base = dashboardChannels.list.channels[0];
+    const channels = [
+      { ...base, name: 'cuda13.0-torch2.9-el9.8', torch_version: '2.9', compatible_releases: ['RHOAI 3.9'] },
+      { ...base, name: 'cuda12.9-torch2.10-el10.0', accelerator_version: '12.9', torch_version: '2.10',
+        rhel_version: '10.0', compatible_releases: ['RHOAI 3.10'] },
+    ];
+    await page.route('**/api/modules/product-builds/channels?*', route => route.fulfill({
+      json: { ...dashboardChannels.list, channels },
+    }));
+    await page.goto('/#/product-builds/channels');
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    await page.getByLabel('Search channels').fill('cuda13.0');
+    await page.getByLabel('Compatible release', { exact: true }).selectOption('RHOAI 3.9');
+    await expect.poll(() => {
+      const hash = page.url().split('#')[1] || '';
+      const query = hash.includes('?') ? hash.split('?')[1] : '';
+      const params = new URLSearchParams(query);
+      return [params.get('search'), params.get('release')];
+    }).toEqual(['cuda13.0', 'RHOAI 3.9']);
+
+    await page.reload();
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+    await expect(page.getByLabel('Search channels')).toHaveValue('cuda13.0');
+    await expect(page.getByLabel('Compatible release', { exact: true })).toHaveValue('RHOAI 3.9');
+
+    expect(page.errors).toHaveLength(0);
+  });
+
+  test('should sync All channels table filters and sort to the URL and restore on reload', async ({ page }) => {
+    const base = dashboardChannels.list.channels[0];
+    const channels = [
+      { ...base, name: 'cuda13.0-torch2.9-ubi9', torch_version: '2.9', rhel_version: 'ubi9' },
+      { ...base, name: 'cuda13.0-torch2.10-ubi10', torch_version: '2.10', rhel_version: 'ubi10' },
+      { ...base, name: 'rocm7.14-torch2.10-ubi9', accelerator: 'rocm', accelerator_version: '7.14', torch_version: '2.10', rhel_version: 'ubi9' },
+    ];
+    await page.route('**/api/modules/product-builds/channels?*', route => route.fulfill({
+      json: { ...dashboardChannels.list, channels },
+    }));
+    await page.goto('/#/product-builds/channels');
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+
+    const section = page.getByTestId('all-channels');
+    await section.getByRole('button', { name: 'Sort by Torch', exact: true }).click();
+    const accelerator = section.getByRole('button', { name: /^Accelerator filter/ });
+    await accelerator.click();
+    await section.getByRole('group', { name: 'Accelerator options', exact: true })
+      .getByRole('checkbox', { name: 'CUDA 13.0', exact: true }).check();
+
+    await expect.poll(() => {
+      const hash = page.url().split('#')[1] || '';
+      const query = hash.includes('?') ? hash.split('?')[1] : '';
+      const params = new URLSearchParams(query);
+      return [params.get('acc'), params.get('sort'), params.get('sortDir')];
+    }).toEqual(['cuda|13.0', 'torch_version', 'asc']);
+
+    await page.reload();
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(DEFAULT_PAGE_WAIT_TIME);
+    await expect(accelerator).toHaveAccessibleName('Accelerator filter, 1 selected');
+    const torchHeader = section.locator('table').getByRole('columnheader').filter({
+      has: page.getByRole('button', { name: 'Sort by Torch', exact: true }),
+    });
+    await expect(torchHeader).toHaveAttribute('aria-sort', 'ascending');
+
+    expect(page.errors).toHaveLength(0);
+  });
+
   test('should order Torch columns numerically from oldest to newest with No torch last', async ({ page }) => {
     const base = dashboardChannels.list.channels[0];
     const channels = ['2.15', '2.9', null, '2.11', '2.10'].map(version => ({
