@@ -1,5 +1,5 @@
 <template>
-  <div class="min-w-0" data-wv-mobile-menu>
+  <div class="min-w-0">
     <div class="mb-5 flex flex-wrap items-start justify-between gap-4">
       <div class="min-w-0">
         <h2 class="text-2xl font-bold text-gray-900 dark:text-gray-100">Recent Runs</h2>
@@ -19,19 +19,19 @@
         <RecentFilterSelect v-model="draft.suites" :options="draft.externalOnly ? externalSuites : options.suites" label="Test suites"
           all-label="All suites"
           :format-label="value => suiteFilterLabel(value, draft)" @update:model-value="applyFilters('suites')" />
-        <label class="text-sm text-gray-700 dark:text-gray-200">Run ID
+        <label :class="labelClass">Run ID
           <input v-model="runSearch" aria-label="Run ID" type="search" maxlength="256" placeholder="Search any run ID" :class="inputClass" @keydown.enter="applyRunSearch">
         </label>
-        <label class="text-sm text-gray-700 dark:text-gray-200">Date Range
+        <label :class="labelClass">Date Range
           <select v-model="draft.datePreset" aria-label="Date Range" :class="inputClass" @change="applyDatePreset">
             <option value="all">All time</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option><option value="custom">Custom dates</option>
           </select>
         </label>
         <template v-if="draft.datePreset === 'custom'">
-          <label class="text-sm text-gray-700 dark:text-gray-200">Start Date (UTC)
+          <label :class="labelClass">Start Date (UTC)
             <input v-model="draft.dateFrom" aria-label="Start Date (UTC)" type="date" :max="draft.dateTo || undefined" :class="inputClass" @change="applyFilters('dates')">
           </label>
-          <label class="text-sm text-gray-700 dark:text-gray-200">End Date (UTC)
+          <label :class="labelClass">End Date (UTC)
             <input v-model="draft.dateTo" aria-label="End Date (UTC)" type="date" :min="draft.dateFrom || undefined" :class="inputClass" @change="applyFilters('dates')">
           </label>
         </template>
@@ -192,13 +192,14 @@ import RunBugCount from '../components/RunBugCount.vue'
 import RunBugPreview from '../components/RunBugPreview.vue'
 import RunFbcDialog from '../components/RunFbcDialog.vue'
 import { fbcFragmentLabel } from '../utils/fbc-reference'
+import { filterInputClass as inputClass, filterLabelClass as labelClass } from '../utils/filter-styles'
 import VersionSummaryPanel from '../components/VersionSummaryPanel.vue'
 import WorkflowLoadingResults from '../components/WorkflowLoadingResults.vue'
 import * as versionRules from '../../lib/versions.js'
 import { useSharedWorkflowFilters } from '../composables/useSharedWorkflowFilters'
 import { initialReleaseVersion, resolveReleaseVersion } from '../composables/useReleaseDefault'
-import { describeVersionSelection } from '../utils/version-selection'
-import '../styles/mobile-menu.css'
+import { describeVersionSelection, parseSavedVersions } from '../utils/version-selection'
+import { externalSuites, runSuiteScope } from '../utils/run-suites'
 const { normalizeVersions, versionLabel } = versionRules
 const nav = inject('moduleNav', null)
 const sharedFilters = useSharedWorkflowFilters(nav)
@@ -225,13 +226,10 @@ const fields = { runQuery: 'recentRun', datePreset: 'recentDatePreset', dateFrom
 const toggleFields = ['bugsOnly', 'suiteRunsOnly']
 const legacyFilters = ['recentVersion', 'recentVersions', 'recentExternalOnly', ...Object.values(fields)]
 const unfiltered = () => ({ versions: [], suites: [], runQuery: '', datePreset: 'all', dateFrom: '', dateTo: '', sortField: 'timestamp', sortDir: 'desc', cursor: '', bugsOnly: false, suiteRunsOnly: false, externalOnly: false })
-const externalSuites = Object.keys(externalSuiteValues)
 const selectedExternalSuites = suites => externalSuites.filter(suite => externalSuiteValues[suite].some(value => suites.includes(value)))
 
 function apiQuery({ externalOnly, ...query }) {
-  if (!externalOnly) return query
-  const suites = query.suites.length ? query.suites : externalSuites
-  return { ...query, suites: suites.flatMap(suite => externalSuiteValues[suite]) }
+  return { ...query, suites: runSuiteScope(query.suites, externalOnly) }
 }
 function suiteScope(query) {
   return JSON.stringify([...apiQuery(query).suites].sort())
@@ -255,8 +253,7 @@ function fromUrl() {
   query.externalOnly = params.recentExternalOnly === 'true'
   if (params.recentVersions) {
     try {
-      query.versions = JSON.parse(params.recentVersions)
-      if (!Array.isArray(query.versions) || query.versions.length > 50 || query.versions.some(value => typeof value !== 'string' || !value || value.length > 256)) throw new Error()
+      query.versions = parseSavedVersions(params.recentVersions)
     } catch { query.versions = []; restoreError.value = 'The saved version selection is invalid. Choose versions again or clear filters.' }
   } else if (typeof params.recentVersion === 'string' && params.recentVersion) query.versions = [params.recentVersion]
   else if (!query.cursor && !Object.hasOwn(params, 'recentVersions') && !Object.hasOwn(params, 'recentVersion')) {
@@ -374,7 +371,6 @@ async function closeFbc() {
   const focusTarget = trigger?.isConnected ? trigger : clearFiltersButton.value
   focusTarget?.focus()
 }
-const inputClass = 'mt-1 block w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-900'
 const buttonClass = 'rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700'
 const formatter = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'medium', timeZone: 'UTC' })
 const validTime = value => typeof value === 'string' && Number.isFinite(Date.parse(value))

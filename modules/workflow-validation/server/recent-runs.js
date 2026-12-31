@@ -35,6 +35,16 @@ module.exports = function createRecentRuns({ parseVersion, normalizeVersion, nor
     return input;
   }
   const hash = value => createHash('sha256').update(value).digest('hex');
+  /** Read the version query shared by Runs and the Jira table. */
+  function parseVersionSelection(query) {
+    const version = text(query.version, 'version');
+    if (query.versions !== undefined && query.version !== undefined) invalid('Use versions or version, not both');
+    const rawVersions = query.versions === undefined ? (version ? [version] : []) : Array.isArray(query.versions) ? query.versions : [query.versions];
+    if (rawVersions.length > 50) invalid('Select at most 50 versions');
+    const selected = rawVersions.map(value => text(value, 'versions'));
+    if (selected.some(value => !value)) invalid('Invalid versions');
+    return { selected, versions: normalizeVersions(selected) };
+  }
   /** Validate paged filters and bind a cursor to the selected criteria. */
   function parseRecentRuns(query) {
     if (query.pageSize === undefined) {
@@ -43,18 +53,13 @@ module.exports = function createRecentRuns({ parseVersion, normalizeVersion, nor
     }
     if (typeof query.pageSize !== 'string' || !/^[1-9]\d*$/.test(query.pageSize) || Number(query.pageSize) > 200) invalid('pageSize must be an integer between 1 and 200');
     if (query.limit !== undefined || query.latest !== undefined || query.includeBugs === 'true') invalid('Paged run metadata cannot be combined with limit, latest, or bug enrichment');
-    const version = text(query.version, 'version');
-    if (query.versions !== undefined && query.version !== undefined) invalid('Use versions or version, not both');
-    const rawVersions = query.versions === undefined ? (version ? [version] : []) : Array.isArray(query.versions) ? query.versions : [query.versions];
-    if (rawVersions.length > 50) invalid('Select at most 50 versions');
-    const selected = rawVersions.map(value => text(value, 'versions'));
-    if (selected.some(value => !value)) invalid('Invalid versions');
+    const { selected, versions } = parseVersionSelection(query);
     if (query.suites !== undefined && query.suite !== undefined) invalid('Use suites or suite, not both');
     const rawSuites = query.suites === undefined ? [] : [query.suites].flat();
     if (rawSuites.length > 50) invalid('Select at most 50 test suites');
     const suites = [...new Set(rawSuites.map(value => text(value, 'suites')))].sort();
     if (suites.includes('')) invalid('Invalid suites');
-    const filters = { versions: normalizeVersions(selected), suite: suites.length === 1 ? suites[0] : text(query.suite, 'suite'),
+    const filters = { versions, suite: suites.length === 1 ? suites[0] : text(query.suite, 'suite'),
       runQuery: text(query.runQuery, 'runQuery').toLowerCase(), dateFrom: date(query.dateFrom, 'dateFrom'), dateTo: date(query.dateTo, 'dateTo') };
     // Keep the old scope for cursors with no suite or one suite.
     if (suites.length > 1) filters.suites = suites;
@@ -259,5 +264,5 @@ module.exports = function createRecentRuns({ parseVersion, normalizeVersion, nor
       total: rows.length, pageSize, snapshot,
       options, sortField, sortDir: direction };
   }
-  return { parseRecentRuns, pageRecentRuns, selectRuns, cacheRecentRuns };
+  return { parseVersionSelection, parseRecentRuns, pageRecentRuns, selectRuns, cacheRecentRuns };
 };

@@ -55,6 +55,39 @@ async function readJiraIssueGroups(search, query, isClosed) {
   return { keys, occurrences };
 }
 
+const jiraFilterFields = {
+  jiraComponent: { values: issue => issue.components?.length === 0 ? [null] : issue.components || [], empty: 'No component' },
+  jiraStatus: { values: issue => [issue.statusName] },
+  jiraPriority: { values: issue => [issue.priority], empty: 'No priority' }
+};
+
+function hasJiraFilterDetails(issue) {
+  return Array.isArray(issue?.components) && issue.priority !== undefined && Boolean(issue.statusName);
+}
+
+function jiraTableFilters(keys, decisions, selected) {
+  const details = keys.map(key => decisions.get(key)?.details);
+  const options = {};
+  const matches = [];
+  for (const [field, { values, empty }] of Object.entries(jiraFilterFields)) {
+    const choices = new Map();
+    const matching = new Set();
+    for (const [index, issue] of details.entries()) {
+      if (!issue) continue;
+      for (const name of values(issue)) {
+        const label = name === null ? empty : name;
+        if (!label) continue;
+        const value = name === null ? 'none' : `name:${name}`;
+        choices.set(value, label);
+        if (value === selected[field]) matching.add(keys[index]);
+      }
+    }
+    options[field] = [...choices].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label, 'en'));
+    if (selected[field]) matches.push(matching);
+  }
+  return { options, keys: keys.filter(key => matches.every(group => group.has(key))) };
+}
+
 function jiraBreakdown(keys, decisions, host, includeInternal, links = {}) {
   const groups = { components: new Map(), priorities: new Map(), statuses: new Map() };
   const seen = new Set();
@@ -87,7 +120,7 @@ function jiraBreakdown(keys, decisions, host, includeInternal, links = {}) {
       incomplete = true;
     }
     if (!issue) continue;
-    if (!Array.isArray(issue.components) || issue.priority === undefined || !issue.statusName) incomplete = true;
+    if (!hasJiraFilterDetails(issue)) incomplete = true;
     const labels = {
       components: issue.components?.length === 0 ? ['No component'] : issue.components || [],
       priorities: issue.priority === null ? ['No priority'] : [issue.priority],
@@ -113,7 +146,7 @@ function jiraBreakdown(keys, decisions, host, includeInternal, links = {}) {
   return {
     ...Object.fromEntries(Object.entries(groups).map(([group, buckets]) => [group, [...buckets]
       .map(([label, members]) => ({ label, count: members.length, url: links.slice
-        ? links.slice(group, label)
+        ? links.slice(group, label, members)
         : boundedJiraSearch(bugSearchUrl(host, members, { includeInternal })) }))
       .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, 'en'))])),
     unassigned: !hasVerifiedIssues && incomplete ? null : bugKeys.unassigned.length,
@@ -128,4 +161,4 @@ function jiraBreakdown(keys, decisions, host, includeInternal, links = {}) {
   };
 }
 
-module.exports = { readJiraIssueGroups, jiraBreakdown, occurrenceFilters };
+module.exports = { readJiraIssueGroups, jiraBreakdown, occurrenceFilters, jiraFilterFields, hasJiraFilterDetails, jiraTableFilters };

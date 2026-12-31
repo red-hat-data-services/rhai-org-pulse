@@ -1,5 +1,5 @@
 import { normalizeVersions, parseVersion, releaseFamily } from '../../lib/versions.js'
-import { selectedReleaseFamily } from '../composables/useReleaseDefault'
+import { resolveReleaseVersion, selectedReleaseFamily } from '../composables/useReleaseDefault'
 
 function groupVersions(versions, getFamily = releaseFamily) {
   const groups = new Map()
@@ -65,4 +65,19 @@ export function describeVersionSelection(values, options) {
   }
 
   return { checked, unavailable, groups }
+}
+
+export function parseSavedVersions(value) {
+  const versions = JSON.parse(value)
+  if (!Array.isArray(versions) || versions.length > 50 || versions.some(item => typeof item !== 'string' || !item || item.length > 256)) {
+    throw new Error('The saved version selection is invalid.')
+  }
+  return versions
+}
+
+/** Expand scheduled and family selections to exactly the versions offered in the picker. */
+export function recordedVersionSelection(values, options) {
+  const { checked, unavailable } = describeVersionSelection(values, options)
+  const recorded = [...checked, ...unavailable]
+  return normalizeVersions((recorded.length > 50 ? values : recorded).map(resolveReleaseVersion).filter(Boolean))
 }

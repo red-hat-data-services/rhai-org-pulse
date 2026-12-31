@@ -99,6 +99,9 @@ describe('Workflow Validation reporter summary', () => {
       expect(breakdown.tickets.total).toBe(1)
       expect(jql(breakdown.ticketLinks.total)).toContain(`affectedVersion IN (${id})`)
     }
+    const multiple = await read(false, false, ['3.7.0-ea.1', '3.6.0'])
+    expect(multiple.breakdown.tickets.total).toBe(3)
+    expect(jql(multiple.breakdown.ticketLinks.total)).toContain('affectedVersion IN (107607, 108914, 113468)')
     const empty = await read(false, false, '3.5.2')
     expect(empty.breakdown.tickets.total).toBe(0)
     expect(jql(empty.breakdown.ticketLinks.total)).toContain('affectedVersion IS EMPTY AND affectedVersion IS NOT EMPTY')

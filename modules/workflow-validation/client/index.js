@@ -4,6 +4,7 @@ import { createWorkflowLoadProgress, WORKFLOW_LOAD_PROGRESS } from './composable
 import { createJiraIssueDetailsLoader, JIRA_ISSUE_DETAILS } from './composables/useJiraIssueDetails'
 
 import { loadReleaseDefault } from './composables/useReleaseDefault'
+import './styles/mobile-menu.css'
 
 function trackedView(label, load, usesReleaseDefault = false) {
   const view = defineAsyncComponent(usesReleaseDefault
@@ -15,9 +16,10 @@ function trackedView(label, load, usesReleaseDefault = false) {
       const progress = createWorkflowLoadProgress()
       provide(WORKFLOW_LOAD_PROGRESS, progress)
       provide(JIRA_ISSUE_DETAILS, createJiraIssueDetailsLoader())
+      const renderView = () => h(view, { ...attrs, 'data-wv-mobile-menu': '' })
       return label
-        ? () => [h(WorkflowLoadProgress, { progress, label }), h(view, attrs)]
-        : () => h(view, attrs)
+        ? () => [h(WorkflowLoadProgress, { progress, label }), renderView()]
+        : renderView
     }
   }))
 }

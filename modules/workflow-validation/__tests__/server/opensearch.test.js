@@ -601,6 +601,58 @@ describe('workflow-validation live schema routes', () => {
     expect(stale.body.code).toBe('STALE_CURSOR')
   })
 
+  it('filters run-linked Jira metadata before paging, counting and building Jira links', async () => {
+    const [newest, older, wrongStatus, wrongPriority, noComponent, unknownComponent] =
+      ['RHAI-1', 'RHAI-2', 'RHAI-3', 'RHAI-4', 'RHAI-5', 'RHAI-6']
+    const fields = (components, status, priority, created = '2026-12-01') => ({ labels: [],
+      components: components?.map(name => ({ name })), status: { name: status }, priority: { name: priority }, created })
+    const issues = [
+      [newest, fields(['Networking', 'Storage'], 'In Progress', 'Critical', '2026-12-02')],
+      [older, fields(['Storage'], 'In Progress', 'Critical')],
+      [wrongStatus, fields(['Storage'], 'New', 'Critical')],
+      [wrongPriority, fields(['Storage'], 'In Progress', 'Major')],
+      [noComponent, fields([], 'In Progress', 'Critical')],
+      [unknownComponent, fields(undefined, 'In Progress', 'Critical')]
+    ]
+    vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+      const body = JSON.parse(options.body)
+      if (url.endsWith('/rest/api/3/search/jql')) {
+        return jsonResponse({ isLast: true, issues: issues.map(([key, issueFields]) => ({ key, fields: issueFields })) })
+      }
+      if (body.aggs.keys) {
+        return jsonResponse({ aggregations: { keys: { buckets: issues.map(([key]) => ({ key: { key }, occurred: {
+          doc_count: 1, outcomes: { buckets: { opened: { doc_count: 1 }, existing: { doc_count: 0 }, outcomeUnknown: { doc_count: 0 } } }
+        } })) } } })
+      }
+      const matching = body.query.bool.filter.find(filter => filter.terms?.bug_key).terms.bug_key
+      const composite = body.aggs.issues.composite
+      const dates = composite.sources[0].jiraCreated.terms.script.params.dates
+      const candidates = matching.slice(composite.after ? matching.indexOf(composite.after.jiraKey) + 1 : 0)
+      return jsonResponse({ aggregations: { issues: { buckets: candidates.map(key => ({
+        key: { jiraKey: key, jiraCreated: dates[key] }, doc_count: 1,
+        latest: { hits: { hits: [{ _id: key, _source: { bug_key: key } }] } }
+      })) } } })
+    }))
+    const route = register({ JIRA_EMAIL: 'demo@example.test', JIRA_TOKEN: 'synthetic-test-token' })['/bugs'].at(-1)
+    const query = { distinct: 'true', size: '1', sortBy: 'jiraCreated', includeLinks: 'true', includeInternal: 'false',
+      jiraComponent: 'name:Storage', jiraStatus: 'name:In Progress', jiraPriority: 'name:Critical' }
+    const first = makeResponse()
+    await route({ query }, first)
+    expect(first.body.total).toBe(2)
+    expect(first.body.bugs.map(bug => bug.bug_key)).toEqual([newest])
+    expect(first.body.filterOptions.jiraComponent).toEqual([
+      { value: 'name:Networking', label: 'Networking' }, { value: 'none', label: 'No component' }, { value: 'name:Storage', label: 'Storage' }
+    ])
+    expect(new URL(first.body.links.tickets).searchParams.get('jql')).toBe(`key IN (${newest}, ${older}) ORDER BY created DESC`)
+    const second = makeResponse()
+    await route({ query: { ...query, cursor: first.body.nextCursor } }, second)
+    expect(second.body.bugs.map(bug => bug.bug_key)).toEqual([older])
+    expect(second.body.nextCursor).toBeNull()
+    const empty = makeResponse()
+    await route({ query: { ...query, jiraComponent: 'none' } }, empty)
+    expect(empty.body.bugs.map(bug => bug.bug_key)).toEqual([noComponent])
+  })
+
   it('keeps an unmatched test suite empty after applying issue visibility', async () => {
     let rootCauseQuery
     vi.stubGlobal('fetch', vi.fn((url, options) => {
@@ -742,6 +794,157 @@ describe('workflow-validation live schema routes', () => {
     expect(response.statusCode).toBe(502)
     expect(response.body).toEqual({ error: 'Jira summary unavailable' })
     expect(warn).toHaveBeenCalledWith('[workflow-validation] Jira summary unavailable', 'Error')
+  })
+
+  it('uses the combined table keys for the Jira status summary and its links on prefetched pages', async () => {
+    let runLinksAvailable = false
+    const issue = (key, closed, assigned) => ({ key, fields: { labels: [], components: [],
+      issuetype: { name: 'Bug' }, priority: { name: 'Major' }, created: '2026-12-12T12:00:00Z',
+      status: closed ? { name: 'Closed', statusCategory: { key: 'done' } } : { name: 'New', statusCategory: { key: 'new' } },
+      assignee: assigned ? { displayName: 'Test Owner' } : null } })
+    const reported = [issue('RHAI-101'), issue('RHAI-102', true), issue('RHAI-103', false, true)]
+    const runIssues = [reported[0], issue('RHAI-104')]
+    vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+      const endpoint = new URL(url)
+      const query = options.body ? JSON.parse(options.body) : {}
+      if (endpoint.pathname === '/rest/api/3/search/jql') {
+        const jql = endpoint.searchParams.get('jql') || query.jql
+        return jsonResponse({ isLast: true, issues: jql.includes('reporter') ? reported : runIssues })
+      }
+      if (query.aggs?.keys) return jsonResponse({ aggregations: { keys: { buckets: (query.query.match_none ? [] : runIssues).map(({ key }) => ({
+        key: { key }, occurred: { doc_count: 1, outcomes: { buckets: {
+          opened: { doc_count: 1 }, existing: { doc_count: 0 }, outcomeUnknown: { doc_count: 0 }
+        } } }
+      })) } } })
+      if (endpoint.pathname.includes(`/${BUGS_INDEX}/`)) return jsonResponse({ hits: { hits: [{ _source: {
+        bug_key: 'RHAI-101', run_id: 'combined-run', workflow: 'model-serving', action: 'FILED'
+      } }] } })
+      if (endpoint.pathname.includes(`/${RUNS_INDEX}/`)) {
+        if (!runLinksAvailable) return jsonResponse({}, 503)
+        return jsonResponse({ hits: { hits: [{ _source: {
+          invocation_id: 'combined-run', workflow: 'model-serving', execution_id: 'combined-execution', telemetry_suite: 'release_gate'
+        } }] } })
+      }
+      return jsonResponse({ hits: { hits: [] } })
+    }))
+    const route = register({ JIRA_EMAIL: 'demo@example.test', JIRA_TOKEN: 'synthetic-test-token' })['/bugs'].at(-1)
+    const read = async query => {
+      const response = makeResponse()
+      await route({ query: { combined: 'true', ...query } }, response)
+      expect(response.statusCode).toBe(200)
+      return response.body
+    }
+    expect(await read({ includeAdjacent: 'true' })).toMatchObject({ cacheMs: 0, views: [] })
+    const partial = await read({})
+    expect(partial).toMatchObject({ total: 4, cacheMs: 0, sources: { jira: true, runs: true, runLinks: false } })
+    expect(partial.bugs.find(row => row.bug_key === 'RHAI-101')).toMatchObject({ linkedRuns: [], runRecorded: true })
+    runLinksAvailable = true
+    const initial = await read({})
+    expect(initial.total).toBe(4)
+    expect(initial.bugs.find(row => row.bug_key === 'RHAI-101')).toMatchObject({
+      execution_id: 'combined-execution', action: 'FILED', linkedRuns: [{ invocation_id: 'combined-run' }]
+    })
+    expect(initial.breakdown.tickets).toMatchObject({ total: 4, open: 3, closed: 1,
+      openBugs: { total: 3, assigned: 1, unassigned: 2 } })
+    const jql = new URL(initial.breakdown.ticketLinks.unassigned).searchParams.get('jql')
+    expect(jql).toBe('key IN (RHAI-101, RHAI-104) ORDER BY created DESC')
+
+    const filtered = await read({ jiraStatus: 'name:New' })
+    expect(filtered.total).toBe(3)
+    expect(filtered.breakdown.tickets).toMatchObject({ total: 3, open: 3, closed: 0 })
+    const prefetched = await read({ jiraStatus: 'name:New', includeAdjacent: 'true' })
+    expect(prefetched.views.find(view => view.bucket === 'all').breakdown).toEqual(filtered.breakdown)
+    const noMatchingFragment = await read({ fbc: '3.6.0-absent-fragment' })
+    expect(noMatchingFragment.total).toBe(0)
+
+    const firstPage = await read({ size: '1' })
+    const filteredResponse = makeResponse()
+    await route({ query: { combined: 'true', size: '1', jiraPriority: 'name:Major', cursor: firstPage.nextCursor } }, filteredResponse)
+    expect(filteredResponse.statusCode).toBe(409)
+    expect(filteredResponse.body).toMatchObject({ code: 'STALE_CURSOR' })
+  })
+
+  it('reloads run metadata on a combined Jira refresh while the metadata cache is warm', async () => {
+    let hasRun = false
+    let scans = 0
+    const execution = { invocation_id: 'new-run', telemetry_suite: 'release_gate', workflow: 'model-serving',
+      execution_id: 'new-execution', rhoai_version: '3.6.0' }
+    const issue = { key: 'RHAI-99', fields: { labels: [], components: [], priority: null,
+      status: { name: 'New', statusCategory: { key: 'new' } } } }
+    vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+      const endpoint = new URL(url)
+      const query = options.body ? JSON.parse(options.body) : {}
+      if (endpoint.pathname === '/rest/api/3/search/jql') {
+        const jql = endpoint.searchParams.get('jql') || query.jql
+        return jsonResponse({ isLast: true, issues: jql.includes('reporter') ? [] : [issue] })
+      }
+      if (query.aggs?.suite_runs) {
+        scans++
+        return jsonResponse({ aggregations: { suite_runs: { buckets: hasRun ? [{
+          key: { suite: execution.telemetry_suite, invocation: execution.invocation_id },
+          latest: { hits: { hits: [{ _source: execution }] } }
+        }] : [] } } })
+      }
+      if (query.aggs?.keys) {
+        const buckets = query.query.match_none ? [] : [{ key: { key: issue.key }, occurred: {
+          doc_count: 1, outcomes: { buckets: {
+            opened: { doc_count: 1 }, existing: { doc_count: 0 }, outcomeUnknown: { doc_count: 0 }
+          } }
+        } }]
+        return jsonResponse({ aggregations: { keys: { buckets } } })
+      }
+      if (endpoint.pathname.includes(`/${RUNS_INDEX}/`)) return jsonResponse({ hits: { hits: [{ _source: execution }] } })
+      if (endpoint.pathname.includes(`/${BUGS_INDEX}/`)) return jsonResponse({ hits: { hits: [{ _source: {
+        bug_key: issue.key, run_id: execution.invocation_id, workflow: execution.workflow
+      } }] } })
+      if (endpoint.pathname.includes(`/${IMAGES_INDEX}/`)) return imageResponse()
+      return jsonResponse({ hits: { hits: [] } })
+    }))
+    const route = register({ JIRA_EMAIL: 'demo@example.test', JIRA_TOKEN: 'synthetic-test-token' })['/bugs'].at(-1)
+    const query = { combined: 'true', versions: '3.6.0' }
+    const initial = makeResponse()
+    await route({ query }, initial)
+    expect(initial.body.total).toBe(0)
+    expect(scans).toBe(1)
+    hasRun = true
+    const refreshed = makeResponse()
+    await route({ query: { ...query, refresh: 'true' } }, refreshed)
+    expect(scans).toBe(2)
+    expect(refreshed.body).toMatchObject({ total: 1, bugs: [{ bug_key: issue.key, execution_id: execution.execution_id }] })
+  })
+
+  it.each([false, true])('retries incomplete Jira details when Jira returned partial metadata: %s', async partial => {
+    let jiraRecovered = false
+    const fields = { labels: [], components: [], issuetype: { name: 'Bug' }, assignee: null,
+      status: { name: 'New', statusCategory: { key: 'new' } } }
+    const issue = { key: 'RHAI-99', fields: { ...fields, priority: { name: 'Major' } } }
+    vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+      const endpoint = new URL(url)
+      const query = options.body ? JSON.parse(options.body) : {}
+      if (endpoint.pathname === '/rest/api/3/search/jql') {
+        const jql = endpoint.searchParams.get('jql') || query.jql
+        const issues = jql.includes('reporter') ? [] : jiraRecovered ? [issue] : partial ? [{ key: issue.key, fields }] : []
+        return jsonResponse({ isLast: true, issues })
+      }
+      if (endpoint.pathname.endsWith('/issue/RHAI-99')) return jiraRecovered ? jsonResponse(issue) : jsonResponse({}, 503)
+      if (query.aggs?.keys) return jsonResponse({ aggregations: { keys: { buckets: [{
+        key: { key: 'RHAI-99' }, occurred: { doc_count: 1, outcomes: { buckets: {
+          opened: { doc_count: 1 }, existing: { doc_count: 0 }, outcomeUnknown: { doc_count: 0 }
+        } } }
+      }] } } })
+      return jsonResponse({ hits: { hits: [] } })
+    }))
+    const route = register({ JIRA_EMAIL: 'demo@example.test', JIRA_TOKEN: 'synthetic-test-token' })['/bugs'].at(-1)
+    const read = async () => {
+      const res = makeResponse()
+      await route({ query: { combined: 'true', jiraPriority: 'name:Major' } }, res)
+      expect(res.statusCode).toBe(200)
+      return res.body
+    }
+    expect(await read()).toMatchObject({ total: 0, cacheMs: 0, breakdown: { incomplete: true } })
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 61_000)
+    jiraRecovered = true
+    expect(await read()).toMatchObject({ total: 1, bugs: [{ bug_key: 'RHAI-99' }], breakdown: { incomplete: false } })
   })
 
   it.each([

@@ -14,8 +14,23 @@ describe('Version summary panel', () => {
     expect(wrapper.get('[data-testid="summary-suiteRuns"] dd').text()).toBe('1')
     expect(wrapper.get('[data-testid="summary-workflows"] dt').text()).toBe('Recorded workflows')
     expect(wrapper.get('[data-testid="summary-workflows"] dd').text()).toBe('10')
-    expect(wrapper.get('[role="img"]').attributes('aria-label')).toBe('19 passed, 4 failed, 6 skipped tasks')
+    expect(wrapper.get('[role="img"][aria-label$=" tasks"]').attributes('aria-label')).toBe('19 passed, 4 failed, 6 skipped tasks')
     expect(wrapper.text()).toContain('66% passed')
+    wrapper.unmount()
+  })
+
+  it('shows workflow and task outcomes before suite coverage and the run counts', () => {
+    const summary = { ...props.summary,
+      workflowOutcomes: { passed: 6, failed: 4, skipped: 0, errors: 0, unknown: 0 },
+      workflowCoverage: { verifiedRuns: 1, recorded: 10, missing: 2, planned: 12 }
+    }
+    const wrapper = mount(VersionSummaryPanel, { props: { summary } })
+    expect(wrapper.findAll('h4').map(heading => heading.text())).toEqual([
+      'Workflow outcomes', 'Task outcomes', 'Suite coverage', 'Bug occurrences'
+    ])
+    expect(wrapper.findAll('[role="img"]').map(chart => chart.text())).toEqual([
+      '60% passed', '66% passed'
+    ])
     wrapper.unmount()
   })
 
@@ -46,7 +61,7 @@ describe('Version summary panel', () => {
     expect(wrapper.get('[data-testid="summary-tasks"] dd').text()).toBe('0')
     expect(wrapper.get('[aria-label="Task outcomes"]').findAll('dd').map(count => count.text())).toEqual(['0', '0', '0', '0'])
     expect(wrapper.findAll('[data-testid="summary-bugs"] dd').map(count => count.text())).toEqual(['0', '0', '0'])
-    expect(wrapper.find('[role="img"]').exists()).toBe(false)
+    expect(wrapper.find('[role="img"][aria-label$=" tasks"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
@@ -57,7 +72,7 @@ describe('Version summary panel', () => {
     expect(wrapper.get('[data-testid="summary-skipped"] dd').text()).toContain('Count unavailable')
     expect(wrapper.get('[data-testid="summary-bugs"]').text()).toContain('Counts unavailable.')
     expect(wrapper.text()).toContain('Some task counts are unavailable.')
-    expect(wrapper.find('[role="img"]').exists()).toBe(false)
+    expect(wrapper.find('[role="img"][aria-label$=" tasks"]').exists()).toBe(false)
     expect(wrapper.text()).not.toMatch(/NaN|Infinity|% passed/)
     wrapper.unmount()
   })
@@ -67,7 +82,7 @@ describe('Version summary panel', () => {
     expect(wrapper.get('[data-testid="summary-tasks"] dd').text()).toBe('30')
     expect(wrapper.get('[aria-label="Task outcomes"]').findAll('dd').map(count => count.text())).toEqual(['30', '19', '4', '6'])
     expect(wrapper.text()).toContain('Task outcomes do not add up to Total tasks.')
-    expect(wrapper.find('[role="img"]').exists()).toBe(false)
+    expect(wrapper.find('[role="img"][aria-label$=" tasks"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
@@ -92,22 +107,25 @@ describe('Version summary panel', () => {
     const coverage = wrapper.get('[data-testid="summary-workflow-missing"]')
     expect(coverage.get('dt').text()).toBe('No recorded results')
     expect(coverage.findAll('dd').map(count => count.text())).toEqual(['8'])
-    expect(wrapper.get('[aria-label="Recorded workflow outcomes"]').findAll('dt').map(label => label.text())).toEqual(['Passed', 'Failed', 'Skipped'])
-    expect(wrapper.get('[aria-label="Recorded workflow outcomes"]').findAll('dd').at(-1).findAll('span').map(value => value.text())).toEqual(['0', '0%'])
-    expect(wrapper.get('[role="img"]').text()).toBe('60% passed')
+    const outcomes = wrapper.get('[aria-label="Recorded workflow outcomes"]')
+    expect(outcomes.findAll('dt').map(label => label.text())).toEqual(['Recorded workflows', 'Passed 60%', 'Failed 40%', 'Skipped 0%'])
+    expect(outcomes.findAll('dd').map(value => value.text())).toEqual(['10', '6', '4', '0'])
+    expect(wrapper.get('[role="img"][aria-label^="10 recorded workflow"]').text()).toBe('60% passed')
     expect(wrapper.get('[data-testid="summary-skipped"] dd').text()).toBe('6')
     wrapper.unmount()
   })
 
   it.each([
-    [undefined, ['—', 'Suite coverage is unavailable.']],
-    [{ missing: null, unavailableRuns: 76, suiteRuns: 0 }, ['—', 'Suite plans could not be verified.']],
-    [{ missing: null, unavailableRuns: 1 }, ['—', 'Suite coverage is unavailable for 1 run.']],
+    [undefined, ['— Count unavailable'], 'Suite coverage is unavailable.'],
+    [{ missing: null, unavailableRuns: 76, suiteRuns: 0 }, ['— Count unavailable'], 'Suite plans could not be verified.'],
+    [{ missing: null, unavailableRuns: 1 }, ['— Count unavailable'], 'Suite coverage is unavailable for 1 run.'],
     [{ missing: 0, unavailableRuns: 0 }, ['0']],
-    [{ missing: 8, unavailableRuns: 2 }, ['8 confirmed', 'Suite coverage is unavailable for 2 runs.']]
-  ])('shows only verified coverage from %j', (workflowCoverage, expected) => {
+    [{ missing: 8, unavailableRuns: 2 }, ['8 confirmed'], 'Suite coverage is unavailable for 2 runs.']
+  ])('shows only verified coverage from %j', (workflowCoverage, expected, notice) => {
     const wrapper = mount(VersionSummaryPanel, { props: { summary: { ...props.summary, workflowCoverage } } })
     expect(wrapper.get('[data-testid="summary-workflow-missing"]').findAll('dd').map(count => count.text())).toEqual(expected)
+    expect(wrapper.find('[data-testid="suite-coverage-notice"]').exists()).toBe(Boolean(notice))
+    if (notice) expect(wrapper.get('[data-testid="suite-coverage-notice"]').text()).toBe(notice)
     wrapper.unmount()
   })
 

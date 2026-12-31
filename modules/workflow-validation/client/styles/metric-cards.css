@@ -1,0 +1,16 @@
+.wv-metric-cards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+
+.wv-metric-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  inline-size: min(100%, 5.5rem);
+  min-block-size: 4.5rem;
+  padding: 0.25rem 0.375rem;
+  text-align: center;
+  overflow-wrap: anywhere;
+}

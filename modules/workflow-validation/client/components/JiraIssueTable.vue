@@ -17,6 +17,10 @@
             <td class="align-top">
               <BugRow :bug="issue" compact :show-fbc="!preview" :preview="preview" @open-test="$emit('open-test', $event)">
                 <template #secondary>
+                  <p v-if="issue.issueSource" class="mt-1 text-xs text-gray-600 dark:text-gray-300 [overflow-wrap:anywhere]">
+                    <span v-if="issue.jiraDetails?.priority">{{ issue.jiraDetails.priority }}<template v-if="issue.jiraDetails.components"> · </template></span>
+                    <span v-if="issue.jiraDetails?.components">{{ issue.jiraDetails.components.join(', ') || 'No component' }}</span>
+                  </p>
                   <dl class="jira-inline-details mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5 text-xs [overflow-wrap:anywhere]">
                     <dt class="text-gray-500 dark:text-gray-400">Jira status</dt>
                     <dd class="font-medium text-gray-800 dark:text-gray-200">{{ loadingDetails ? 'Loading…' : status || 'Unavailable' }}</dd>
@@ -28,6 +32,23 @@
                       <span v-else aria-label="Jira creation date unavailable">Unavailable</span>
                     </dd>
                   </dl>
+                </template>
+                <template v-if="issue.issueSource" #runs>
+                  <div class="mt-2 text-xs text-gray-600 dark:text-gray-300">
+                    <button v-if="issue.linkedRuns?.length === 1" type="button"
+                      class="break-all text-left font-medium text-blue-700 underline dark:text-blue-400"
+                      @click="$emit('open-run', issue.linkedRuns[0])">Run ID: {{ issue.linkedRuns[0].invocation_id }}</button>
+                    <details v-else-if="issue.linkedRuns?.length > 1">
+                      <summary class="cursor-pointer text-blue-700 underline dark:text-blue-400">{{ issue.linkedRuns.length }} matching runs</summary>
+                      <ul class="mt-1 space-y-1">
+                        <li v-for="run in issue.linkedRuns" :key="run.execution_id">
+                          <button type="button" class="break-all text-left text-blue-700 underline dark:text-blue-400"
+                            @click="$emit('open-run', run)">Run ID: {{ run.invocation_id }}</button>
+                        </li>
+                      </ul>
+                    </details>
+                    <span v-else>{{ issue.runRecorded ? 'Run link unavailable' : issue.issueSource === 'unclassified' ? 'Run history unavailable' : 'No matching runs' }}</span>
+                  </div>
                 </template>
               </BugRow>
             </td>
@@ -62,7 +83,7 @@ defineProps({
   loading: Boolean,
   preview: Boolean
 })
-defineEmits(['open-test'])
+defineEmits(['open-test', 'open-run'])
 
 const jiraDate = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeZone: 'UTC' })
 </script>
