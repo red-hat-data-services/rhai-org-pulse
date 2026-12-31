@@ -32,6 +32,21 @@ selected test suites. A single selected phase shows its own label. Selecting
 every recorded version of a family with multiple distinct phases shows **all phases**.
 Explicit version selections stay active when a suite filter hides their options.
 
+## Customers report
+
+The Customers tab renders the Workflow Validation Insights explorer. The
+backend reads the graph from the published GitLab Pages report and renders it
+with the Org Pulse theme. The backend needs HTTPS access to
+`workflow-validation-insights-91b4f9.pages.redhat.com`. A first visit can load
+the report. The platform refresh job then checks for updates hourly.
+
+The backend keeps the last successful graph in Org Pulse storage at
+`workflow-validation-report-cache/report.json` and can use the earlier
+`workflow-validation-report/report.json` snapshot as a fallback. A temporary
+source failure leaves the saved graph available. The tab shows an unavailable
+message if both the source and the saved graph are unavailable. Keep saved
+graphs out of Git and container images because they can contain customer data.
+
 ## Pagination
 
 Workflow Validation lists use a shared pager with a row range and Previous and

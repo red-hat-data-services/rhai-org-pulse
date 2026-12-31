@@ -28,6 +28,7 @@ const { readOpenPriorityBugs, readJiraIssueDecisions, jiraIssueMetadata, jiraKey
 const { readJiraIssueGroups, occurrenceFilters } = require('./jira-breakdown');
 const { markSuiteRuns, addCoverage, suiteRunDetail, readCiJobReferences } = require('./suite-runs');
 const { registerCatalog } = require('./catalog');
+const { registerInsightsReport } = require('./insights-report');
 const { createCiStatusLookup } = require('./ci-status');
 const { RELEASE_REGISTRY, selectReleaseDefault } = require('./release-default');
 const recentRunTools = import('../lib/versions.js').then(rules => require('./recent-runs')(rules));
@@ -341,6 +342,13 @@ module.exports = function registerRoutes(router, context) {
   };
 
   registerCatalog(router, { requireAuth, safe, search: osSearch, visibleJiraIssues });
+  registerInsightsReport(router, {
+    requireAuth,
+    readFromStorage,
+    writeToStorage,
+    registerRefresh: context.registerRefresh,
+    demoMode: process.env.DEMO_MODE === 'true'
+  });
 
   /** Resolve exact fields for both the legacy and the current image mapping. */
   function imageMetadataFields(client) {

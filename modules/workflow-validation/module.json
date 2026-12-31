@@ -34,6 +34,11 @@
         "id": "activity",
         "label": "Jira",
         "icon": "activity"
+      },
+      {
+        "id": "about",
+        "label": "Customers",
+        "icon": "Users"
       }
     ],
     "hiddenRoutes": {
