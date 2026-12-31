@@ -3557,6 +3557,144 @@ test.describe('Workflow Validation module @workflow-validation', () => {
 
   })
 
+  test('restores Customers report lists, profiles, searches, and filters with browser history', async ({ page }) => {
+    const { registerInsightsReport } = require('../../server/insights-report')
+    const serving = 'Model serving with a dedicated runtime and private network in a multi-tenant cluster'
+    const nodes = [
+      { id: 'customer:example', type: 'customer', label: 'Example customer' },
+      { id: 'journey:example', type: 'journey', label: 'Model fine-tuning', persona: 'data_scientist',
+        info: { persona: 'data_scientist', complexityLevel: 'High' } },
+      { id: 'pattern:serving', type: 'pattern', label: serving, status: 'in_use', customerCount: 1 },
+      { id: 'pattern:training', type: 'pattern', label: 'Model training', status: 'requested' }
+    ]
+    const edges = [{ source: 'customer:example', target: 'pattern:serving' }]
+    let serveReport
+    registerInsightsReport({ get(_path, _auth, handler) { serveReport = handler } }, {
+      readFromStorage: async () => ({ graph: { nodes, edges } })
+    })
+    await page.route(url => url.pathname === '/api/modules/workflow-validation/insights-report', route => {
+      const headers = {}
+      return serveReport({}, {
+        set(name, value) { headers[name] = value },
+        type() { return this },
+        send(body) { return route.fulfill({ contentType: 'text/html', headers, body }) }
+      })
+    })
+
+    await page.setViewportSize({ width: 1060, height: 850 })
+    await page.goto('/#/workflow-validation/activity')
+    await page.locator('aside nav').getByRole('button', { name: 'Customers', exact: true }).click()
+    const report = page.getByTitle('Workflow Validation Insights', { exact: true }).contentFrame()
+    const heading = name => report.getByRole('heading', { name, exact: true })
+    const openList = type => report.locator(`[data-type="${type}"]`).getByRole('button').press('Enter')
+    const stepHistory = direction => page.evaluate(offset => window.history.go(offset), direction)
+    const servingBadge = report.getByRole('button', { name: /Model serving/ }).locator('.status-badge')
+    const expectUnclipped = async () => {
+      await expect(servingBadge).toHaveText('in use')
+      expect(await servingBadge.evaluate(element => {
+        const badge = element.getBoundingClientRect()
+        const row = element.closest('button').getBoundingClientRect()
+        return badge.width > 0 && badge.left >= row.left && badge.right <= row.right
+      })).toBe(true)
+    }
+    const expectReadable = async badges => {
+      for (const colorScheme of ['light', 'dark']) {
+        await page.emulateMedia({ colorScheme })
+        await expect.poll(() => badges.evaluateAll(elements => {
+          const canvas = document.createElement('canvas')
+          canvas.width = canvas.height = 1
+          const context = canvas.getContext('2d', { willReadFrequently: true })
+          function luminance(color) {
+            context.fillStyle = color
+            context.fillRect(0, 0, 1, 1)
+            const pixel = context.getImageData(0, 0, 1, 1).data
+            return [0.2126, 0.7152, 0.0722].reduce((total, weight, index) => {
+              const channel = pixel[index] / 255
+              const linear = channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+              return total + weight * linear
+            }, 0)
+          }
+          const contrasts = elements.map(element => {
+            const style = getComputedStyle(element)
+            const foreground = luminance(style.color)
+            const background = luminance(style.backgroundColor)
+            return (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05)
+          })
+          return contrasts.length ? Math.min(...contrasts) : 0
+        })).toBeGreaterThanOrEqual(4.5)
+      }
+    }
+
+    await report.getByRole('button', { name: 'Browse Customers', exact: true }).press('Enter')
+    await expect(heading('All Customers (1)')).toBeVisible()
+    await report.getByRole('button', { name: 'Example customer', exact: true }).press('Enter')
+    await expect(heading('Example customer')).toBeFocused()
+    await expectUnclipped()
+    await openList('journey')
+    await report.getByRole('button', { name: 'Model fine-tuning', exact: true }).press('Enter')
+    await expect(heading('Model fine-tuning')).toBeVisible()
+    const persona = report.locator('.type-badge.journey').filter({ hasText: 'data_scientist' })
+    await expect(persona).toHaveCount(2)
+    const complexity = report.locator('.info-brief .type-badge.high')
+    await expect(complexity).toHaveText('High')
+    await expectReadable(persona.or(complexity))
+
+    await stepHistory(-1)
+    await expect(heading('All Journeys (1)')).toBeFocused()
+    await stepHistory(-1)
+    await expect(heading('Example customer')).toBeVisible()
+    await stepHistory(-1)
+    await expect(heading('All Customers (1)')).toBeVisible()
+    await stepHistory(1)
+    await expect(heading('Example customer')).toBeVisible()
+
+    await openList('pattern')
+    await expectUnclipped()
+    await expectReadable(report.locator('#typeListItems .status-badge'))
+    const status = report.getByRole('combobox', { name: 'Status:' })
+    await status.selectOption('in_use')
+    await stepHistory(-1)
+    await expect(heading('Example customer')).toBeVisible()
+    await stepHistory(1)
+    await expect(heading('All Patterns (1/2)')).toBeVisible()
+    await expect(status).toHaveValue('in_use')
+    await status.selectOption('')
+    await stepHistory(-1)
+    await expect(heading('Example customer')).toBeVisible()
+    await stepHistory(1)
+    await expect(heading('All Patterns (2)')).toBeVisible()
+    await expect(status).toHaveValue('')
+
+    await status.selectOption('in_use')
+    await report.getByRole('button', { name: /Model serving/ }).press('Enter')
+    await expect(heading(serving)).toBeVisible()
+    await stepHistory(-1)
+    await expect(heading('All Patterns (1/2)')).toBeVisible()
+    await expect(status).toHaveValue('in_use')
+
+    const search = report.getByPlaceholder('Search all entities...')
+    await search.fill('serving')
+    await expectUnclipped()
+    await search.fill('fine-tuning')
+    await stepHistory(-1)
+    await expect(heading('Example customer')).toBeVisible()
+    await stepHistory(1)
+    await expect(search).toHaveValue('fine-tuning')
+    await expect(heading('Search: "fine-tuning" (1 results)')).toBeVisible()
+    await report.getByRole('button', { name: /Model fine-tuning/ }).press('Enter')
+    await expect(heading('Model fine-tuning')).toBeVisible()
+    await stepHistory(-1)
+    await expect(search).toHaveValue('fine-tuning')
+    await expect(heading('Search: "fine-tuning" (1 results)')).toBeVisible()
+    await search.clear()
+    await stepHistory(-1)
+    await expect(heading('Example customer')).toBeVisible()
+    await stepHistory(1)
+    await expect(heading('All Patterns (1/2)')).toBeVisible()
+    await expect(search).toHaveValue('')
+    await expect(status).toHaveValue('in_use')
+  })
+
   test('renders execution and workflow hidden routes from canonical identities', async ({ page }) => {
     await page.goto('/#/workflow-validation/run-detail?runKey=opaque-id')
     await expect(page.getByRole('heading', { name: 'Live workflow' })).toBeVisible()

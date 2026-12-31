@@ -32,6 +32,16 @@ selected test suites. A single selected phase shows its own label. Selecting
 every recorded version of a family with multiple distinct phases shows **all phases**.
 Explicit version selections stay active when a suite filter hides their options.
 
+## Customers report
+
+The Customers tab renders the published Workflow Validation Insights explorer
+from an approved graph snapshot. Put the snapshot in Org Pulse storage at
+`workflow-validation-report/report.json`. The file contains a `graph` object
+with `nodes` and `edges` arrays. The backend serves it through the authenticated
+report route. Provision the snapshot in each environment that will use the tab.
+Keep live snapshots out of Git and container images since they can contain
+customer data. The tab shows an unavailable message until the file is present.
+
 ## Pagination
 
 Workflow Validation lists use a shared pager with a row range and Previous and

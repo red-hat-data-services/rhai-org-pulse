@@ -32,5 +32,6 @@ export const routes = {
   'compare': trackedView(null, () => import('./views/CompareView.vue'), true),
   'workflows': trackedView(null, () => import('./views/WorkflowsView.vue'), true),
   'workflow-history': trackedView(null, () => import('./views/WorkflowHistoryView.vue'), true),
-  'activity': trackedView(null, () => import('./views/ActivityView.vue'), true)
+  'activity': trackedView(null, () => import('./views/ActivityView.vue'), true),
+  'about': trackedView(null, () => import('./views/AboutView.vue'))
 }
