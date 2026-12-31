@@ -3570,7 +3570,10 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     const edges = [{ source: 'customer:example', target: 'pattern:serving' }]
     let serveReport
     registerInsightsReport({ get(_path, _auth, handler) { serveReport = handler } }, {
-      readFromStorage: async () => ({ graph: { nodes, edges } })
+      fetchImpl: async () => new Response(
+        `<script>const GRAPH_DATA = ${JSON.stringify({ nodes, edges })};</script>`,
+        { headers: { 'Content-Type': 'text/html' } }
+      )
     })
     await page.route(url => url.pathname === '/api/modules/workflow-validation/insights-report', route => {
       const headers = {}

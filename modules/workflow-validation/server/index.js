@@ -342,7 +342,13 @@ module.exports = function registerRoutes(router, context) {
   };
 
   registerCatalog(router, { requireAuth, safe, search: osSearch, visibleJiraIssues });
-  registerInsightsReport(router, { requireAuth, readFromStorage });
+  registerInsightsReport(router, {
+    requireAuth,
+    readFromStorage,
+    writeToStorage,
+    registerRefresh: context.registerRefresh,
+    demoMode: process.env.DEMO_MODE === 'true'
+  });
 
   /** Resolve exact fields for both the legacy and the current image mapping. */
   function imageMetadataFields(client) {

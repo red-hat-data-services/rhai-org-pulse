@@ -1,8 +1,8 @@
 const { randomBytes } = require('node:crypto');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
+const { createInsightsData } = require('./insights-data');
 
-const SNAPSHOT_KEY = 'workflow-validation-report/report.json';
 const GRAPH_PLACEHOLDER = '__WORKFLOW_VALIDATION_INSIGHTS_DATA__';
 // Published portal renderer from workflow-validation-insights (ad91aab), including its bundled D3.
 const REPORT_TEMPLATE = readFileSync(join(__dirname, 'assets/insights-report.html'), 'utf8');
@@ -26,12 +26,21 @@ function renderReport(graph, nonce) {
     .replace(GRAPH_PLACEHOLDER, () => json);
 }
 
-function registerInsightsReport(router, { requireAuth, readFromStorage }) {
+function registerInsightsReport(router, { requireAuth, registerRefresh, demoMode, ...storage }) {
+  const data = demoMode ? null : createInsightsData(storage);
+  if (data) {
+    registerRefresh?.('insights-report', {
+      cadence: '1h',
+      description: 'Refreshes the Workflow Validation Customers report from Insights.',
+      handler: data.refresh
+    });
+  }
+
   /**
    * @openapi
    * /api/modules/workflow-validation/insights-report:
    *   get:
-   *     summary: Render the local Workflow Validation Insights report with its stored graph
+   *     summary: Render the Workflow Validation Insights report with the current or last saved graph
    *     tags: [Workflow Validation]
    *     responses:
    *       200: { description: Published report HTML }
@@ -43,11 +52,8 @@ function registerInsightsReport(router, { requireAuth, readFromStorage }) {
     res.set('Cache-Control', 'private, no-store');
     res.set('X-Content-Type-Options', 'nosniff');
     res.set('Referrer-Policy', 'no-referrer');
-    let graph;
-    try {
-      graph = (await readFromStorage?.(SNAPSHOT_KEY))?.graph;
-    } catch { /* The saved data is unavailable. */ }
-    if (!Array.isArray(graph?.nodes) || !Array.isArray(graph?.edges)) {
+    const graph = await data?.getGraph();
+    if (!graph) {
       return res.status(503).type('html').send('<p>Workflow Validation Insights is temporarily unavailable.</p>');
     }
     return res.type('html').send(renderReport(graph, nonce));

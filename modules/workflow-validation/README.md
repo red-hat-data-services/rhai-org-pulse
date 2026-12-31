@@ -34,13 +34,18 @@ Explicit version selections stay active when a suite filter hides their options.
 
 ## Customers report
 
-The Customers tab renders the published Workflow Validation Insights explorer
-from an approved graph snapshot. Put the snapshot in Org Pulse storage at
-`workflow-validation-report/report.json`. The file contains a `graph` object
-with `nodes` and `edges` arrays. The backend serves it through the authenticated
-report route. Provision the snapshot in each environment that will use the tab.
-Keep live snapshots out of Git and container images since they can contain
-customer data. The tab shows an unavailable message until the file is present.
+The Customers tab renders the Workflow Validation Insights explorer. The
+backend reads the graph from the published GitLab Pages report and renders it
+with the Org Pulse theme. The backend needs HTTPS access to
+`workflow-validation-insights-91b4f9.pages.redhat.com`. A first visit can load
+the report. The platform refresh job then checks for updates hourly.
+
+The backend keeps the last successful graph in Org Pulse storage at
+`workflow-validation-report-cache/report.json` and can use the earlier
+`workflow-validation-report/report.json` snapshot as a fallback. A temporary
+source failure leaves the saved graph available. The tab shows an unavailable
+message if both the source and the saved graph are unavailable. Keep saved
+graphs out of Git and container images because they can contain customer data.
 
 ## Pagination
 
