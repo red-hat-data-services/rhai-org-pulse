@@ -82,7 +82,7 @@
               />
 
               <div class="section rhoai-deployment-section">
-                <NightlyHealthLegend :title="NIGHTLY_BUILD_STABILITY_TITLE" />
+                <NightlyHealthLegend :title="NIGHTLY_BUILD_STABILITY_TITLE" build-view />
                 <NightlyHealthTable
                   :payload="rhoaiDeploymentHealth"
                   :heatmap-components="heatmap"
@@ -90,10 +90,11 @@
                   :version-filter="nightlyVersionFilter"
                   :date-window="nightlyDateWindow"
                   :cells-open-day-panel="false"
-                  :window-max-date="todayIso"
-                  :window-min-date="NIGHTLY_MIN_DATE"
+                  :window-max-date="nightlyBuildDays[0]"
+                  :window-min-date="nightlyBuildDays[nightlyBuildDays.length - 1]"
                   show-more-info
                   show-deployment-reason
+                  build-view
                   @step-window="stepNightlyWindow"
                   @component-click="onComponentClick"
                 />
@@ -147,8 +148,11 @@ import NightlyHealthLegend from '../components/NightlyHealthLegend.vue'
 import { cleanVer, compareVersionRelease, isZStream } from '../utils/versionFilter.js'
 import {
   collectNightlyVersionReleases,
+  defaultNightlyVersionRelease,
   filterNightlyHealthByStream,
-  shiftDateWindow,
+  newestBuildWindow,
+  nightlyBuildDates,
+  stepBuildWindow,
   formatTimestamp,
   jenkinsJobBasename,
   REPORTING_STREAM_KEYS,
@@ -169,11 +173,8 @@ const {
   hasNightlyData: hasAnyNightlyData
 } = useTestDashboard()
 
-/**
- * Header of the nightly BVT matrix on the RHOAI Releases tab (RHAI-59088). Says "DSC Readiness" while the matrix
- * shows only the BVT gate's DataScienceCluster readiness, until other quality gates are added (RHAI-137040).
- */
-const NIGHTLY_BUILD_STABILITY_TITLE = 'RHOAI Nightly Build Stability - DSC Readiness'
+/** Header of the nightly build matrix on the RHOAI Releases tab (RHAI-59088, RHAI-59062). */
+const NIGHTLY_BUILD_STABILITY_TITLE = 'RHOAI Nightly Build Stability'
 
 /** First day with nightly BVT results; the date window can't go earlier (RHAI-137039). */
 const NIGHTLY_MIN_DATE = '2026-11-26'
@@ -181,7 +182,7 @@ const NIGHTLY_MIN_DATE = '2026-11-26'
 /** Products with nightly results; RHAII joins later. */
 const NIGHTLY_PRODUCTS = ['RHOAI']
 
-/** Default From/To window, in days, ending today (RHAI-59096). */
+/** Days with builds per page of the nightly table; also the calendar days that decide the version shown first. */
 const NIGHTLY_WINDOW_DAYS = 5
 
 /** Nightly BVT stream: "Nightly Build Stability" matrix on the RHOAI Releases tab. */
@@ -562,14 +563,24 @@ function newestReleaseFor(version) {
   return nightlyVersionReleases.value.find((vr) => vr.version === version)?.release ?? null
 }
 
-// No "All" (RHAI-59092): default to the newest version/release, and keep the selection valid when data changes.
+/** Dates typed by the user stay when the version changes; otherwise a version opens on its newest builds. */
+let datesPicked = false
+
+function withNewestBuilds(next) {
+  const dates = nightlyBuildDates(rhoaiDeploymentHealth.value, { version: next.version, release: next.release }, NIGHTLY_MIN_DATE)
+  const newest = !datesPicked && next.version ? newestBuildWindow(dates, NIGHTLY_WINDOW_DAYS, todayIso) : null
+  return newest ? { ...next, fromDate: newest.from, toDate: newest.to } : next
+}
+
+// No "All" (RHAI-59092): default to the newest version/release with runs in the window, and keep the selection valid
+// when data changes.
 watch(
   nightlyVersionReleases,
   (pairs) => {
-    const { version, release } = filters.value
+    const { version, release, fromDate, toDate } = filters.value
     if (pairs.some((vr) => vr.version === version && vr.release === release)) return
-    const newest = pairs[0]
-    filters.value = { ...filters.value, version: newest?.version ?? null, release: newest?.release ?? null }
+    const newest = defaultNightlyVersionRelease(rhoaiDeploymentHealth.value, fromDate, toDate)
+    filters.value = withNewestBuilds({ ...filters.value, version: newest?.version ?? null, release: newest?.release ?? null })
   },
   { immediate: true }
 )
@@ -585,10 +596,13 @@ const nightlyDateWindow = computed(() => {
   return fromDate <= toDate ? { from: fromDate, to: toDate } : { from: toDate, to: fromDate }
 })
 
-/** Newer / Older above the matrix: move the From/To window by its length (RHAI-59096). */
+/** Dates with a build of the selected version, newest first. */
+const nightlyBuildDays = computed(() => nightlyBuildDates(rhoaiDeploymentHealth.value, nightlyVersionFilter.value, NIGHTLY_MIN_DATE))
+
+/** Newer / Older above the matrix: move From/To to the next days with builds (RHAI-59096). */
 function stepNightlyWindow(direction) {
   if (!nightlyDateWindow.value) return
-  const { from, to } = shiftDateWindow(nightlyDateWindow.value, direction, todayIso, NIGHTLY_MIN_DATE)
+  const { from, to } = stepBuildWindow(nightlyDateWindow.value, direction, nightlyBuildDays.value, NIGHTLY_WINDOW_DAYS, todayIso)
   filters.value = { ...filters.value, fromDate: from, toDate: to }
 }
 
@@ -601,7 +615,10 @@ function updateFilters(newFilters) {
   // The date inputs' `min` does not stop a typed date, so clamp here too.
   const fromDate = clampToMinDate(newFilters?.fromDate ?? filters.value.fromDate)
   const toDate = clampToMinDate(newFilters?.toDate ?? filters.value.toDate)
-  filters.value = { ...filters.value, ...newFilters, fromDate, toDate, version, release, useDateRange: true }
+  if (fromDate !== filters.value.fromDate || toDate !== filters.value.toDate) datesPicked = true
+  const versionChanged = version !== filters.value.version || release !== filters.value.release
+  const next = { ...filters.value, ...newFilters, fromDate, toDate, version, release, useDateRange: true }
+  filters.value = versionChanged ? withNewestBuilds(next) : next
 }
 
 function onComponentClick(componentName) {

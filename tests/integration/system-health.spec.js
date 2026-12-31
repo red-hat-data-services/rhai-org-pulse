@@ -1326,7 +1326,7 @@ test.describe('Test Execution Dashboard @system-health', () => {
     });
 
     // RHOAI Releases: Nightly Build Stability matrix with only the nightly BVT day
-    await expect(releasesTabPanel(page).getByRole('heading', { name: 'RHOAI Nightly Build Stability - DSC Readiness', exact: true })).toBeVisible();
+    await expect(releasesTabPanel(page).getByRole('heading', { name: 'RHOAI Nightly Build Stability', exact: true })).toBeVisible();
     const deployment = releasesTabPanel(page).locator('.rhoai-deployment-section');
     await expect(deployment.locator('.nightly-matrix')).toBeVisible();
     await expect(deployment.locator('.date-header-btn')).toHaveCount(1);
@@ -1381,13 +1381,11 @@ test.describe('Test Execution Dashboard @system-health', () => {
     await expect(releases.locator('table.heatmap')).toHaveCount(0);
     await expect(releases.getByText(/Execution Across Versions|Total Tests|Component Heatmap/)).toHaveCount(0);
 
-    // One column per day of the default 5-day window, newest first
+    // Opens on the days with a 3.7 EA1 build, so From is that day. Yesterday only had a 3.6 build: no column
     const matrix = releases.locator('.rhoai-deployment-section .nightly-matrix');
-    await expect(matrix.locator('th.date-header')).toHaveCount(5);
-    await expect(matrix.locator('th.date-header').nth(0)).toContainText('No available nightly builds');
-    await expect(matrix.locator('th.date-header').nth(1)).toContainText('No available 3.7 EA1 nightly builds');
-    // That date only had a 3.6 run: it does not open a panel of other versions' runs
-    await expect(matrix.locator('th.date-header').nth(1).locator('.date-header-btn')).toHaveCount(0);
+    await expect(matrix.locator('th.date-header')).toHaveCount(1);
+    await expect(matrix.locator('th.date-header .date-header-btn')).toHaveAttribute('title', `Show all builds on ${twoDaysAgo.date}`);
+    await expect(releases.locator('.pager-count')).toHaveText('(3 days, 2 without a build)');
 
     // Cells do not open the day panel; the date header does
     await matrix.locator('td.data-cell .cell-btn').first().click();
@@ -1400,16 +1398,21 @@ test.describe('Test Execution Dashboard @system-health', () => {
     await expect(page.locator('.nightly-day-popup [data-testid="run-jira-line"]')).toBeVisible();
     await page.keyboard.press('Escape');
 
-    // Older moves the whole window back by its length
-    const toBefore = await releases.locator('#te-filter-to').inputValue();
-    await releases.getByRole('button', { name: /Older 5 days/ }).click();
-    await expect(releases.locator('#te-filter-to')).not.toHaveValue(toBefore);
+    await expect(releases.locator('#te-filter-from')).toHaveValue(twoDaysAgo.date);
 
-    // No data before Nov 26: an earlier From is clamped, and Older stops there
+    // No older build of this version
+    await expect(releases.getByRole('button', { name: /Older builds/ })).toBeDisabled();
+
+    // Dates set by hand are kept; without a build in them there is a message instead of the table
+    const today = await releases.locator('#te-filter-to').inputValue();
+    await releases.locator('#te-filter-from').fill(today);
+    await releases.locator('#te-filter-from').dispatchEvent('change');
+    await expect(releases.locator('.no-builds')).toHaveText('No available 3.7 EA1 nightly builds in these dates.');
+
+    // No data before Nov 26: an earlier From is clamped
     await releases.locator('#te-filter-from').fill('2026-11-20');
     await releases.locator('#te-filter-from').dispatchEvent('change');
     await expect(releases.locator('#te-filter-from')).toHaveValue('2026-11-26');
-    await expect(releases.getByRole('button', { name: /Older \d+ days/ })).toBeDisabled();
 
     expectNoBenignConsoleErrors(page);
   });
@@ -1453,11 +1456,12 @@ test.describe('Test Execution Dashboard @system-health', () => {
 
     const deployment = releasesTabPanel(page).locator('.rhoai-deployment-section');
     const header = deployment.locator(`.date-header-btn[title="Show all builds on ${bvtDay.date}"]`);
+    const builds = deployment.locator('.build-head-num');
     const dayPanel = page.locator('.nightly-day-popup');
 
-    // Default: newest version (3.6); the column and the day panel show 3.6 runs only (#23 newest, #21)
+    // Default: newest version (3.6); the build columns and the day panel show 3.6 runs only (#23 newest, #21)
     await expect(page.locator('.ver-picker-btn')).toHaveText('3.6');
-    await expect(header).toContainText('#23');
+    await expect(builds).toHaveText(['BVT #23', 'BVT #21']);
     await header.click();
     await expect(dayPanel.locator('.run-list-item')).toHaveCount(2);
     await expect(dayPanel.locator('.run-list-item').first()).toContainText('#23');
@@ -1466,12 +1470,12 @@ test.describe('Test Execution Dashboard @system-health', () => {
     await page.keyboard.press('Escape');
     await expect(dayPanel).toHaveCount(0);
 
-    // Pick 3.5.4: the column and the day panel switch to that version's run (#22)
+    // Pick 3.5.4: the build columns and the day panel switch to that version's run (#22)
     await page.locator('.ver-picker-btn').click();
     await page.locator('.ver-popover button.ver-item', { hasText: /^3\.5$/ }).click();
     await page.locator('.ver-popover button.ver-item', { hasText: /^3\.5\.4$/ }).click();
     await expect(page.locator('.ver-picker-btn')).toHaveText('3.5.4');
-    await expect(header).toContainText('#22');
+    await expect(builds).toHaveText(['BVT #22']);
     await header.click();
     await expect(dayPanel.locator('.run-list-item')).toHaveCount(1);
     await expect(dayPanel.getByRole('link', { name: 'Jenkins run #22' })).toBeVisible();

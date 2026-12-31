@@ -8,10 +8,13 @@ import {
   EMPTY_DAY_REASON,
   calendarDatesDesc,
   collectNightlyVersionReleases,
+  defaultNightlyVersionRelease,
   deploymentReasonTooltip,
   emptyNightlyDayMessage,
   filterNightlyDayByVersionRelease,
-  shiftDateWindow,
+  newestBuildWindow,
+  nightlyBuildDates,
+  stepBuildWindow,
   useNightlyHealthMatrix
 } from '../../client/composables/useNightlyHealthMatrix'
 
@@ -88,6 +91,17 @@ describe('nightly version and date window helpers', () => {
     expect(collectNightlyVersionReleases(null)).toEqual([])
   })
 
+  it('opens on the newest version built inside the window, else the newest overall', () => {
+    expect(defaultNightlyVersionRelease(payload, '2026-11-20', '2026-11-24')).toEqual({ version: '3.7', release: 'EA1' })
+    // Nov 23 only has a 3.6 run
+    expect(defaultNightlyVersionRelease(payload, '2026-11-23', '2026-11-23')).toEqual({ version: '3.6', release: 'GA' })
+    expect(defaultNightlyVersionRelease(payload, '2026-12-01', '2026-12-05')).toEqual({ version: '3.7', release: 'EA1' })
+    expect(defaultNightlyVersionRelease(null, '2026-12-01', '2026-12-05')).toBeNull()
+    // reversed bounds mean the same window (without the Nov 22 run it only has the 3.6 one)
+    const recent = { ...payload, days: payload.days.slice(0, 2) }
+    expect(defaultNightlyVersionRelease(recent, '2026-11-23', '2026-11-20')).toEqual({ version: '3.6', release: 'GA' })
+  })
+
   it('keeps only the matching runs of a day and re-selects the newest one', () => {
     const nov24 = payload.days[0]
     const ga = filterNightlyDayByVersionRelease(nov24, { version: '3.6', release: 'GA' })
@@ -123,20 +137,31 @@ describe('nightly version and date window helpers', () => {
     expect(emptyNightlyDayMessage(payload.days[0], filter)).toBe('')
   })
 
-  it('moves a date window by its length and stops newer at the max date', () => {
-    const window = { from: '2026-11-16', to: '2026-11-20' }
-    expect(shiftDateWindow(window, -1)).toEqual({ from: '2026-11-11', to: '2026-11-15' })
-    expect(shiftDateWindow(window, 1, '2026-11-30')).toEqual({ from: '2026-11-21', to: '2026-11-25' })
-    expect(shiftDateWindow(window, 1, '2026-11-23')).toEqual({ from: '2026-11-19', to: '2026-11-23' })
-    expect(shiftDateWindow({ from: '2026-11-30', to: '2026-12-01' }, 1)).toEqual({ from: '2026-12-02', to: '2026-12-03' })
-    expect(shiftDateWindow({ from: 'bad', to: '2026-11-20' }, 1)).toEqual({ from: 'bad', to: '2026-11-20' })
+  it('lists the days that have a build of a version, newest first', () => {
+    expect(nightlyBuildDates(payload, { version: '3.7', release: 'EA1' })).toEqual(['2026-11-24', '2026-11-22'])
+    expect(nightlyBuildDates(payload, { version: '3.6', release: 'GA' })).toEqual(['2026-11-24', '2026-11-23'])
+    expect(nightlyBuildDates(payload, { version: '9.9', release: 'GA' })).toEqual([])
+    expect(nightlyBuildDates(payload, { version: '3.7', release: 'EA1' }, '2026-11-23')).toEqual(['2026-11-24'])
+    expect(nightlyBuildDates(null, null)).toEqual([])
   })
 
-  it('stops older at the min date, keeping the window length', () => {
-    const window = { from: '2026-11-28', to: '2026-12-02' }
-    expect(shiftDateWindow(window, -1, '2026-12-02', '2026-11-26')).toEqual({ from: '2026-11-26', to: '2026-11-30' })
-    expect(shiftDateWindow({ from: '2026-12-08', to: '2026-12-12' }, -1, null, '2026-11-26'))
-      .toEqual({ from: '2026-12-03', to: '2026-12-07' })
+  it('pages by days with builds, however far apart they are', () => {
+    // 3.7 GA in December: with 5 calendar days per page each build had a page of its own
+    const dates = ['2026-12-25', '2026-12-23', '2026-12-15', '2026-12-14']
+    expect(newestBuildWindow(dates, 5, '2026-12-30')).toEqual({ from: '2026-12-14', to: '2026-12-30' })
+    expect(newestBuildWindow([], 5, '2026-12-30')).toBeNull()
+
+    const newest = newestBuildWindow(dates, 2, '2026-12-30')
+    expect(newest).toEqual({ from: '2026-12-23', to: '2026-12-30' })
+    const older = stepBuildWindow(newest, -1, dates, 2, '2026-12-30')
+    expect(older).toEqual({ from: '2026-12-14', to: '2026-12-15' })
+    expect(stepBuildWindow(older, 1, dates, 2, '2026-12-30')).toEqual(newest)
+    // nothing further on either side
+    expect(stepBuildWindow(older, -1, dates, 2, '2026-12-30')).toEqual(older)
+    expect(stepBuildWindow(newest, 1, dates, 2, '2026-12-30')).toEqual(newest)
+    // several newer pages: the nearest one
+    expect(stepBuildWindow({ from: '2026-12-10', to: '2026-12-14' }, 1, dates, 1, '2026-12-30'))
+      .toEqual({ from: '2026-12-15', to: '2026-12-15' })
   })
 
   it('picks the deployment failure reason for the RHOAI Deployment cell', () => {
@@ -291,7 +316,7 @@ describe('NightlyHealthTable in Nightly Build Stability mode', () => {
     const toolbar = wrapper.find('.pager-toolbar')
     expect(toolbar.text()).toContain('Nov 24 – Nov 21')
     const [newer, older] = toolbar.findAll('.pager-btn')
-    expect(newer.text()).toContain('Newer 4 days')
+    expect(newer.text()).toContain('Newer builds')
     expect(newer.attributes('disabled')).toBeDefined()
     await older.trigger('click')
     expect(wrapper.emitted('step-window')).toEqual([[-1]])
@@ -302,7 +327,7 @@ describe('NightlyHealthTable in Nightly Build Stability mode', () => {
     await nextTick()
     const older = wrapper.find('.pager-toolbar').findAll('.pager-btn')[1]
     expect(older.attributes('disabled')).toBeDefined()
-    expect(older.attributes('title')).toBe('No nightly data before Nov 21')
+    expect(older.attributes('title')).toBe('No builds before Nov 21')
     await older.trigger('click')
     expect(wrapper.emitted('step-window')).toBeUndefined()
   })

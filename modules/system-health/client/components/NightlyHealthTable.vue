@@ -39,20 +39,20 @@
           :disabled="!canStepWindowNewer"
           @click="emit('step-window', 1)"
         >
-          ← Newer {{ visibleDays.length }} days
+          ← Newer builds
         </button>
         <span class="pager-label">
           {{ visibleDayRangeLabel }}
-          <span class="pager-count">({{ visibleDays.length }} days)</span>
+          <span class="pager-count">({{ visibleDays.length }} {{ visibleDays.length === 1 ? 'day' : 'days' }}{{ hiddenDaysNote }})</span>
         </span>
         <button
           type="button"
           class="pager-btn"
           :disabled="!canStepWindowOlder"
-          :title="canStepWindowOlder ? undefined : `No nightly data before ${friendlyDate(windowMinDate)}`"
+          :title="canStepWindowOlder ? undefined : `No builds before ${friendlyDate(windowMinDate)}`"
           @click="emit('step-window', -1)"
         >
-          Older {{ visibleDays.length }} days →
+          Older builds →
         </button>
       </div>
     </div>
@@ -73,9 +73,98 @@
       Paging appears when more than {{ NIGHTLY_PAGE_SIZE }} UTC days are published.
     </p>
 
-    <div class="matrix-wrapper">
-      <table class="nightly-matrix">
-        <thead>
+    <div v-if="buildView" class="gate-strip-legend" aria-label="How to read the table">
+      <span class="gate-strip-legend-title">
+        One column per nightly build (newest first), grouped by day. Each component cell has one slot per quality gate of that build:
+      </span>
+      <span class="gate-strip-legend-gates">
+        <span v-for="gate in RUN_GATES" :key="gate.id"><b>{{ gate.short }}</b> {{ gate.label }}</span>
+      </span>
+      <span class="gate-strip-legend-tones">
+        <span><i class="gate-slot gate-slot--green" /> passed</span>
+        <span><i class="gate-slot gate-slot--red" /> failed (any failed test)</span>
+        <span><i class="gate-slot gate-slot--blocked" /> blocked (did not run: BVT failed)</span>
+        <span><i class="gate-slot gate-slot--grey" /> no tests</span>
+        <span><i class="gate-slot gate-slot--pending" /> running / not reported</span>
+      </span>
+      <span v-if="requiredGates" class="gate-strip-legend-verdicts">
+        <b>Nightly build verdict</b>
+        <span v-for="v in PAYLOAD_VERDICTS" :key="v.verdict" class="verdict" :class="`verdict--${v.verdict}`">{{ v.symbol }} {{ v.label }}</span>
+        <span>{{ requiredGates }} must pass for every component.</span>
+      </span>
+    </div>
+
+    <p v-if="buildView && buildColumns.length === 0" class="no-builds" role="status">{{ noBuildsMessage }}</p>
+    <div v-else class="matrix-wrapper">
+      <table class="nightly-matrix" :class="{ 'nightly-matrix--builds': buildView }">
+        <thead v-if="buildView">
+          <tr>
+            <th class="comp-header" rowspan="2">Nightly build</th>
+            <th
+              v-for="day in daysWithBuilds"
+              :key="day.date"
+              class="date-header date-band"
+              :colspan="day.runs.length"
+              :class="{ 'date-header--selected': selectedDate === day.date }"
+            >
+              <button
+                type="button"
+                class="date-header-btn"
+                :title="`Show all builds on ${day.date}`"
+                @click="onMatrixDayClick(day.date, $event)"
+              >
+                <div class="date-cell">
+                  <span class="date-label">{{ friendlyDate(day.date) }}</span>
+                  <span class="build-label">{{ dayBuildsSummary(day) }}</span>
+                  <span v-if="showMoreInfo" class="more-info-label">More info</span>
+                </div>
+              </button>
+            </th>
+          </tr>
+          <tr>
+            <th
+              v-for="col in tableColumns"
+              :key="col.key"
+              class="build-header"
+              :class="{ 'col-day-start': col.firstOfDay }"
+            >
+              <div class="build-head">
+                <span class="build-head-num">BVT {{ buildNumberLabel(col.run) }}</span>
+                <span class="build-head-time">{{ buildTime(col) }}</span>
+                <span v-if="col.image" class="build-head-image" :title="col.image.image">fbc {{ col.image.short }}</span>
+                <span
+                  v-if="col.image?.rerunOf"
+                  class="build-head-rerun"
+                  :title="`Build ${col.image.attempt} on this FBC image: same image as ${buildNumberLabel(col.image.rerunOf)}`"
+                >rerun of {{ buildNumberLabel(col.image.rerunOf) }}</span>
+              </div>
+            </th>
+          </tr>
+          <tr class="verdict-row">
+            <th class="comp-header" scope="row">Nightly build verdict</th>
+            <th
+              v-for="col in tableColumns"
+              :key="`verdict-${col.key}`"
+              class="verdict-cell"
+              :class="{ 'col-day-start': col.firstOfDay }"
+            >
+              <span
+                v-if="verdictFor(col)"
+                class="verdict"
+                :class="`verdict--${verdictFor(col).verdict}`"
+                :aria-label="verdictTitle(col)"
+                tabindex="0"
+                role="note"
+                @mouseenter="showVerdictTip(col, $event)"
+                @mouseleave="hideReasonTip"
+                @focus="showVerdictTip(col, $event)"
+                @blur="hideReasonTip"
+              >{{ verdictFor(col).symbol }} {{ verdictFor(col).label }}</span>
+              <span v-else class="build-head-time" title="No verdict: the gate results of this build are not available">–</span>
+            </th>
+          </tr>
+        </thead>
+        <thead v-else>
           <tr>
             <th class="comp-header">Component</th>
             <th
@@ -106,7 +195,11 @@
           </tr>
         </thead>
         <tbody>
-          <tr v-for="rowId in rowIds" :key="rowId">
+          <template v-for="(rowId, rowIndex) in tableRowIds" :key="rowId">
+          <tr v-if="buildView && rowGroupLabel(rowIndex)" class="row-group">
+            <th scope="rowgroup" :colspan="tableColumns.length + 1">{{ rowGroupLabel(rowIndex) }}</th>
+          </tr>
+          <tr>
             <td class="comp-name">
               <a
                 v-if="rowLinkTarget(rowId)"
@@ -120,39 +213,63 @@
               <span v-else class="comp-label" :title="rowNameTooltip(rowId)">{{ rowName(rowId) }}</span>
             </td>
             <td
-              v-for="day in visibleDays"
-              :key="`${rowId}-${day.date}`"
+              v-for="col in tableColumns"
+              :key="`${rowId}-${col.key}`"
               class="data-cell"
-              :class="{ 'data-cell--selected': cellsOpenDayPanel && selectedDate === day.date }"
+              :class="{
+                'data-cell--selected': cellsOpenDayPanel && selectedDate === col.day.date,
+                'col-day-start': buildView && col.firstOfDay
+              }"
             >
               <component
                 :is="cellsOpenDayPanel ? 'button' : 'div'"
                 v-bind="cellsOpenDayPanel ? { type: 'button' } : {}"
                 class="cell-btn"
                 :class="{ 'cell-btn--static': !cellsOpenDayPanel }"
-                @click="cellsOpenDayPanel && onMatrixDayClick(day.date, $event)"
+                @click="cellsOpenDayPanel && onMatrixDayClick(col.day.date, $event)"
               >
-                <template v-if="cellFor(day, rowId)">
+                <div
+                  v-if="cellOpensGates(col, rowId)"
+                  class="cell cell-strip cell--opens-gates"
+                  tabindex="0"
+                  role="button"
+                  :aria-label="stripAriaLabel(col, rowId)"
+                  @click="openGatesDialog(col, rowId)"
+                  @keydown.enter="openGatesDialog(col, rowId)"
+                >
+                  <div class="gate-strip">
+                    <span
+                      v-for="slot in slotsFor(col, rowId)"
+                      :key="slot.gate"
+                      class="gate-strip-col"
+                      :title="slot.text"
+                    >
+                      <i class="gate-slot" :class="`gate-slot--${slot.tone}`" />
+                      <span class="gate-slot-label">{{ slot.short }}</span>
+                    </span>
+                  </div>
+                </div>
+                <template v-else-if="colCell(col, rowId)">
                   <div
                     class="cell"
                     :class="[
-                      `cell-${nightlyCellTone(cellFor(day, rowId))}`,
-                      { 'cell--has-reason': cellReason(day, rowId) }
+                      `cell-${cellTone(col, rowId)}`,
+                      { 'cell--has-reason': cellHasTip(col, rowId) }
                     ]"
-                    v-bind="cellReason(day, rowId) ? { tabindex: 0, 'aria-describedby': reasonTipId } : {}"
-                    @mouseenter="showReasonTip(day, rowId, $event)"
+                    v-bind="cellAttrs(col, rowId)"
+                    @mouseenter="showReasonTip(col, rowId, $event)"
                     @mouseleave="hideReasonTip"
-                    @focus="showReasonTip(day, rowId, $event)"
+                    @focus="showReasonTip(col, rowId, $event)"
                     @blur="hideReasonTip"
                   >
                     <div
                       class="cell-pct"
-                      :class="`cell-pct-${nightlyCellTone(cellFor(day, rowId))}`"
+                      :class="`cell-pct-${cellTone(col, rowId)}`"
                     >
-                      {{ cellDisplayStatus(cellFor(day, rowId)) }}
+                      {{ cellDisplayStatus(colCell(col, rowId)) }}
                     </div>
                     <div
-                      v-for="caption in [cellDscCaption(rowId, cellFor(day, rowId))].filter(Boolean)"
+                      v-for="caption in [cellDscCaption(rowId, colCell(col, rowId))].filter(Boolean)"
                       :key="caption.text"
                       class="cell-substatus"
                       :class="dscSourceStatusClass(caption.status)"
@@ -160,22 +277,32 @@
                     >
                       {{ caption.text }}
                     </div>
-                    <div v-if="cellTestCounts(cellFor(day, rowId))" class="cell-counts">
-                      <span class="cp">{{ cellTestCounts(cellFor(day, rowId)).passed }}</span>
-                      <span class="cf">{{ cellTestCounts(cellFor(day, rowId)).failed }}</span>
-                      <span class="cs">{{ cellTestCounts(cellFor(day, rowId)).skipped }}</span>
+                    <div v-if="!buildView && cellTestCounts(colCell(col, rowId))" class="cell-counts">
+                      <span class="cp">{{ cellTestCounts(colCell(col, rowId)).passed }}</span>
+                      <span class="cf">{{ cellTestCounts(colCell(col, rowId)).failed }}</span>
+                      <span class="cs">{{ cellTestCounts(colCell(col, rowId)).skipped }}</span>
                     </div>
                   </div>
                 </template>
-                <span v-else-if="selectionError(day)" class="cell-na" :title="selectionError(day)">!</span>
+                <span v-else-if="col.dayMode && selectionError(col.day)" class="cell-na" :title="selectionError(col.day)">!</span>
                 <span v-else class="cell-na">–</span>
               </component>
             </td>
           </tr>
+          </template>
         </tbody>
       </table>
     </div>
 
+    <NightlyBuildGatesDialog
+      :open="Boolean(gatesDialogTarget)"
+      :component-id="gatesDialogTarget?.rowId || ''"
+      :component-label="gatesDialogTarget?.label || ''"
+      :run="gatesDialogTarget?.run || null"
+      :image="gatesDialogTarget?.image || null"
+      :days="sortedDays"
+      @close="gatesDialogTarget = null"
+    />
     <Teleport to="body">
       <div
         v-if="reasonTip"
@@ -184,8 +311,8 @@
         class="test-execution-theme nightly-day-popup nightly-reason-tip"
         :style="reasonTipStyle"
       >
-        <div class="nightly-reason-tip-label">Why the deployment failed</div>
-        <div class="nightly-reason-tip-text">{{ reasonTip.text }}</div>
+        <div class="nightly-reason-tip-label">{{ reasonTip.label }}</div>
+        <div v-for="line in reasonTip.lines" :key="line" class="nightly-reason-tip-text">{{ line }}</div>
       </div>
     </Teleport>
     <Teleport to="body">
@@ -355,8 +482,10 @@ import {
   NIGHTLY_PAGE_SIZE,
   useNightlyHealthMatrix,
   resolveSelectedRun,
+  collectComponentMetaById,
   resolveDisplayMatrixCell,
   cellDisplayStatus,
+  EMPTY_DAY_REASON,
   emptyNightlyDayMessage,
   NO_NIGHTLY_BUILDS_MESSAGE,
   nightlyCellTone,
@@ -383,6 +512,17 @@ import {
   safeHttpUrl,
   testResultsSourceDropdownLabel
 } from '../composables/useNightlyHealthMatrix'
+import NightlyBuildGatesDialog from './NightlyBuildGatesDialog.vue'
+import {
+  PAYLOAD_VERDICTS,
+  RUN_GATES,
+  componentRunSlots,
+  failedBvtStage,
+  fbcImagesForRuns,
+  gateOnlyComponents,
+  payloadVerdict,
+  requiredGatesLabel
+} from '../composables/nightlyQualityGates'
 import '../styles/test-execution-theme.css'
 
 const props = defineProps({
@@ -438,6 +578,15 @@ const props = defineProps({
    * tables whose cells are not buttons (cellsOpenDayPanel false), so the cell can take focus itself.
    */
   showDeploymentReason: {
+    type: Boolean,
+    default: false
+  },
+  /**
+   * One column per nightly build instead of one per day (RHAI-59062): the nightly build verdict on top, and in each
+   * component cell one slot per quality gate; clicking it opens that build's gates. Only for tables whose cells are
+   * not buttons (cellsOpenDayPanel false).
+   */
+  buildView: {
     type: Boolean,
     default: false
   }
@@ -567,16 +716,52 @@ const reasonTipStyle = computed(() => ({
   width: `${REASON_TIP_WIDTH}px`
 }))
 
-function cellReason(day, rowId) {
-  if (!props.showDeploymentReason || props.cellsOpenDayPanel) return undefined
-  return deploymentReasonTooltip(selectedRun(day), rowId)
+/** Run shown in a column: the build itself (build columns) or the day's selected run (day columns). */
+function colRun(col) {
+  return col.dayMode ? selectedRun(col.day) : col.run
 }
 
-/** Small card under the RHOAI Deployment cell with the run's failure reason (hover or keyboard focus). */
-function showReasonTip(day, rowId, event) {
-  const text = cellReason(day, rowId)
+function colCell(col, rowId) {
+  if (col.dayMode) return cellFor(col.day, rowId)
+  return col.run ? resolveDisplayMatrixCell(col.run, rowId, sortedDays.value) : null
+}
+
+/** Build view: a stage that never ran is grey like a blocked gate, so only what failed is red. */
+function cellTone(col, rowId) {
+  const cell = colCell(col, rowId)
+  return props.buildView && cell?.state === 'blocked' ? 'blocked' : nightlyCellTone(cell)
+}
+
+/** Build view: the failure reason belongs to the first stage that failed; a later stage only points to it. */
+function stageReason(run, rowId) {
+  const stage = failedBvtStage(run)
+  if (rowId === stage) return run.deployment?.reason?.trim() || undefined
+  return stage === 'cluster-health' && rowId === 'operator-health' ? `${rowName(stage)} failed first` : undefined
+}
+
+function cellReason(col, rowId) {
+  if (!props.showDeploymentReason || props.cellsOpenDayPanel) return undefined
+  if (props.buildView) return stageReason(col.run, rowId)
+  return deploymentReasonTooltip(colRun(col), rowId)
+}
+
+/** Card under a pipeline stage cell: why the deployment failed and, in the build view, the health check counts. */
+function showReasonTip(col, rowId, event) {
+  const reason = cellReason(col, rowId)
+  const lines = [reason, healthCheckCounts(col, rowId)].filter(Boolean)
+  showTip(event, reason && !props.buildView ? 'Why the deployment failed' : `${rowName(rowId)}: ${cellDisplayStatus(colCell(col, rowId))}`, lines)
+}
+
+/** Card under a build's verdict: what decided it. */
+function showVerdictTip(col, event) {
+  const { meaning, reasons } = verdictFor(col)
+  showTip(event, `${meaning}:`, reasons)
+}
+
+/** Small card under a cell, on hover or keyboard focus. */
+function showTip(event, label, lines) {
   const target = event?.currentTarget
-  if (!text || !target?.getBoundingClientRect) return
+  if (lines.length === 0 || !target?.getBoundingClientRect) return
   const rect = target.getBoundingClientRect()
   const margin = 8
   const gap = 6
@@ -588,12 +773,163 @@ function showReasonTip(day, rowId, event) {
   let top = rect.bottom + gap
   // Estimated height; flip above the cell near the bottom of the viewport.
   if (top + 90 > window.innerHeight - margin) top = Math.max(margin, rect.top - 90 - gap)
-  reasonTip.value = { text, top, left }
+  reasonTip.value = { label, lines, top, left }
 }
 
 function hideReasonTip() {
   reasonTip.value = null
 }
+
+/** Rows that are BVT checks, not components: they don't open the gate view. */
+const NON_COMPONENT_ROW_IDS = new Set(['cluster-health', 'operator-health'])
+
+const gatesDialogTarget = ref(null)
+
+function cellOpensGates(col, rowId) {
+  return props.buildView && !props.cellsOpenDayPanel && !NON_COMPONENT_ROW_IDS.has(rowId)
+}
+
+function cellHasTip(col, rowId) {
+  return Boolean(cellReason(col, rowId) || healthCheckCounts(col, rowId))
+}
+
+function cellAttrs(col, rowId) {
+  return cellHasTip(col, rowId) ? { tabindex: 0, 'aria-describedby': reasonTipId } : {}
+}
+
+/**
+ * Build view: health check counts of a pipeline stage that did not pass, for its hover card. A passed stage needs
+ * no explanation, and bare numbers in the cell read as deployments.
+ */
+function healthCheckCounts(col, rowId) {
+  if (!props.buildView || !NON_COMPONENT_ROW_IDS.has(rowId)) return ''
+  const cell = colCell(col, rowId)
+  if (nightlyCellTone(cell) === 'green') return ''
+  const counts = cellTestCounts(cell)
+  return counts ? `Health checks: ${counts.passed} passed · ${counts.failed} failed · ${counts.skipped} skipped` : ''
+}
+
+/** Heading above the first pipeline stage row and the first component row. */
+function rowGroupLabel(index) {
+  const isStage = (i) => NON_COMPONENT_ROW_IDS.has(tableRowIds.value[i])
+  if (index > 0 && isStage(index) === isStage(index - 1)) return ''
+  return isStage(index) ? 'BVT Pipeline stages' : 'Components'
+}
+
+/** FBC image per build of the visible days. */
+const fbcImages = computed(() => fbcImagesForRuns(visibleDays.value.flatMap((day) => day.runs || [])))
+
+/** Build view: days with a build of the selected version. The other days get no column, only a count. */
+const daysWithBuilds = computed(() => visibleDays.value.filter(dayHasRuns))
+
+const hiddenDaysNote = computed(() => {
+  const hidden = props.buildView ? visibleDays.value.length - daysWithBuilds.value.length : 0
+  return hidden > 0 ? `, ${hidden} without a build` : ''
+})
+
+const noBuildsMessage = computed(() =>
+  `${emptyNightlyDayMessage({ empty_reason: EMPTY_DAY_REASON.NO_MATCHING_RUNS }, props.versionFilter)} in these dates.`)
+
+/** Build columns: one per nightly build, newest first, grouped by day. */
+const buildColumns = computed(() => {
+  const cols = []
+  for (const day of daysWithBuilds.value) {
+    const runs = (Array.isArray(day.runs) ? day.runs : [])
+      .filter((run) => run && typeof run === 'object')
+      .sort((a, b) => String(b.started_at || '').localeCompare(String(a.started_at || '')))
+    runs.forEach((run, index) => {
+      cols.push({ key: run.run_id, day, run, image: fbcImages.value.get(run.run_id) || null, firstOfDay: index === 0 })
+    })
+  }
+  return cols
+})
+
+const tableColumns = computed(() => (props.buildView
+  ? buildColumns.value
+  : visibleDays.value.map((day) => ({ key: day.date, day, run: null, dayMode: true, firstOfDay: true }))))
+
+function dayBuildsSummary(day) {
+  const runs = Array.isArray(day.runs) ? day.runs : []
+  const images = new Set(runs.map((run) => fbcImages.value.get(run.run_id)?.image).filter(Boolean))
+  const builds = `${runs.length} build${runs.length === 1 ? '' : 's'}`
+  return images.size > 0 ? `${builds} · ${images.size} FBC image${images.size === 1 ? '' : 's'}` : builds
+}
+
+function buildNumberLabel(run) {
+  const num = runJenkinsBuildNumberDisplay(run)
+  return num ? `#${String(num).replace(/^#/, '')}` : ''
+}
+
+/** Start time of a build. Runs are filed under the day they finish, so a start on another day says which. */
+function buildTime(col) {
+  const t = Date.parse(col.run?.started_at || '')
+  if (Number.isNaN(t)) return ''
+  const iso = new Date(t).toISOString()
+  const day = iso.slice(0, 10) === col.day.date ? '' : `${friendlyDate(iso.slice(0, 10))}, `
+  return `${day}${iso.slice(11, 16)} UTC`
+}
+
+/** Row ids of components that only the gates after BVT report. */
+const GATE_ROW_PREFIX = 'gate-component:'
+
+/** Matrix rows, plus in the build view the components that only a later gate reports. */
+const tableRowIds = computed(() => {
+  if (!props.buildView) return rowIds.value
+  const extra = gateOnlyComponents(buildColumns.value.map((col) => col.run), rowIds.value.map(rowName))
+  return [...rowIds.value, ...extra.map((name) => `${GATE_ROW_PREFIX}${name}`)]
+})
+
+const componentMeta = computed(() => collectComponentMetaById(sortedDays.value))
+
+/** Gate slots of every component in every shown build. */
+const slots = computed(() => {
+  const map = new Map()
+  if (!props.buildView) return map
+  for (const col of buildColumns.value) {
+    for (const rowId of tableRowIds.value) {
+      if (NON_COMPONENT_ROW_IDS.has(rowId)) continue
+      const component = { id: rowId, label: rowName(rowId) }
+      map.set(`${rowId}|${col.key}`, componentRunSlots(col.run, component, sortedDays.value, componentMeta.value))
+    }
+  }
+  return map
+})
+
+function slotsFor(col, rowId) {
+  return slots.value.get(`${rowId}|${col.key}`) || []
+}
+
+/** Verdict per nightly build; null for a build published without gate results. */
+const verdicts = computed(() => new Map(buildColumns.value.map((col) => [col.key, payloadVerdict(col.run)])))
+
+const requiredGates = computed(() => requiredGatesLabel(buildColumns.value.map((col) => col.run)))
+
+function verdictFor(col) {
+  return verdicts.value.get(col.key)
+}
+
+function verdictTitle(col) {
+  const { label, meaning, reasons } = verdictFor(col)
+  return `${label === meaning ? label : `${label}, ${meaning.toLowerCase()}`}: ${reasons.join('. ')}`
+}
+
+function stripAriaLabel(col, rowId) {
+  const results = slotsFor(col, rowId).map((slot) => slot.text).join('; ')
+  return `${rowName(rowId)}, build ${buildNumberLabel(col.run)}: ${results}. Open the quality gates of this build.`
+}
+
+function openGatesDialog(col, rowId) {
+  if (!cellOpensGates(col, rowId)) return
+  hideReasonTip()
+  gatesDialogTarget.value = { rowId, label: rowName(rowId), run: col.run, image: col.image }
+}
+
+watch(
+  () => props.tabPanelActive,
+  (active) => {
+    if (!active) gatesDialogTarget.value = null
+  }
+)
 
 function onMatrixDayClick(date, event) {
   lastMatrixClickTarget.value = event?.currentTarget ?? null
@@ -659,6 +995,7 @@ const rowNameCache = computed(() => {
 })
 
 function rowName(rowId) {
+  if (rowId.startsWith(GATE_ROW_PREFIX)) return rowId.slice(GATE_ROW_PREFIX.length)
   return rowNameCache.value.get(rowId) || matrixRowLabel(rowId, [], props.heatmapComponents)
 }
 
@@ -1045,8 +1382,7 @@ table.nightly-matrix th {
   border: 1px solid rgba(46, 213, 115, 0.3);
 }
 
-.cell-amber,
-.cell-blocked {
+.cell-amber {
   background: rgba(255, 165, 2, 0.12);
   border: 1px solid rgba(255, 165, 2, 0.25);
 }
@@ -1056,6 +1392,8 @@ table.nightly-matrix th {
   border: 1px solid rgba(255, 71, 87, 0.25);
 }
 
+/* Blocked = it never ran because an earlier check failed */
+.cell-blocked,
 .cell-muted,
 .cell-neutral {
   background: rgba(107, 130, 153, 0.12);
@@ -1075,8 +1413,7 @@ table.nightly-matrix th {
   color: #2ed573;
 }
 
-.cell-pct-amber,
-.cell-pct-blocked {
+.cell-pct-amber {
   color: #ffa502;
 }
 
@@ -1084,6 +1421,7 @@ table.nightly-matrix th {
   color: #ff4757;
 }
 
+.cell-pct-blocked,
 .cell-pct-muted,
 .cell-pct-neutral {
   color: var(--te-text-muted);
@@ -1153,6 +1491,17 @@ html.dark .cell-substatus.dsc-status-not-ready {
 
 .cell--has-reason {
   cursor: help;
+}
+
+.cell--opens-gates {
+  cursor: pointer;
+  transition: box-shadow 0.12s ease;
+}
+
+.cell--opens-gates:hover,
+.cell--opens-gates:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--te-accent, #2563eb);
 }
 
 .cell--has-reason:focus-visible {
@@ -1412,4 +1761,169 @@ html.dark .test-execution-theme .pager-btn {
 html.dark .test-execution-theme .pager-label {
   color: #c8d4de;
 }
+
+/* RHAI-59062: one slot per quality gate in a component cell */
+.cell-strip {
+  gap: 3px;
+  padding: 6px 6px 4px;
+  background: transparent;
+  border: 1px solid var(--te-border, rgba(107, 130, 153, 0.25));
+}
+
+.gate-strip {
+  display: flex;
+  gap: 2px;
+}
+
+.gate-strip-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.gate-slot {
+  display: inline-block;
+  width: 13px;
+  height: 20px;
+  border-radius: 3px;
+  box-sizing: border-box;
+}
+
+.gate-slot--green { background: #2ed573; }
+.gate-slot--red { background: #ff4757; }
+.gate-slot--grey { background: #a3afbd; }
+.gate-slot--blocked {
+  background: repeating-linear-gradient(135deg, #6b8299 0 2px, transparent 2px 4px);
+  border: 1px solid #6b8299;
+}
+.gate-slot--pending { background: transparent; border: 1px dashed rgba(107, 130, 153, 0.55); }
+
+.gate-slot-label {
+  font-size: 8px;
+  line-height: 1;
+  color: var(--te-text-muted);
+  font-weight: 600;
+}
+
+.no-builds {
+  margin: 0;
+  padding: 24px;
+  text-align: center;
+  color: var(--te-text-muted);
+}
+
+.gate-strip-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: var(--te-text-muted);
+}
+
+.gate-strip-legend-gates,
+.gate-strip-legend-tones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  align-items: center;
+}
+
+.gate-strip-legend-tones .gate-slot {
+  width: 10px;
+  height: 12px;
+  vertical-align: middle;
+}
+
+.gate-strip-legend-verdicts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+}
+
+/* RHAI-59062: verdict of each build, and the headings of the two row groups */
+.verdict {
+  display: inline-block;
+  padding: 2px 8px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.verdict-row .verdict {
+  cursor: help;
+}
+
+.verdict--candidate { color: #15803d; background: rgba(46, 213, 115, 0.15); border-color: rgba(46, 213, 115, 0.4); }
+.verdict--in_progress { color: #b45309; background: rgba(255, 165, 2, 0.12); border-color: rgba(255, 165, 2, 0.4); }
+.verdict--rejected { color: #b91c1c; background: rgba(255, 71, 87, 0.12); border-color: rgba(255, 71, 87, 0.4); }
+html.dark .verdict--candidate { color: #2ed573; }
+html.dark .verdict--in_progress { color: #ffa502; }
+html.dark .verdict--rejected { color: #ff6b78; }
+
+.verdict-cell {
+  padding: 4px 6px;
+  font-weight: 400;
+}
+
+table.nightly-matrix--builds tr.row-group th {
+  position: static;
+  padding: 8px 10px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--te-text);
+}
+
+/* RHAI-59062: one column per nightly build */
+.date-band {
+  border-left: 2px solid var(--te-border-strong, rgba(107, 130, 153, 0.45));
+}
+
+.build-header {
+  padding: 4px 6px;
+  font-weight: 400;
+  vertical-align: top;
+}
+
+.col-day-start {
+  border-left: 2px solid var(--te-border-strong, rgba(107, 130, 153, 0.45));
+}
+
+.build-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+.build-head-num {
+  font-weight: 700;
+}
+
+.build-head-time,
+.build-head-image {
+  color: var(--te-text-muted);
+}
+
+.build-head-image {
+  font-family: var(--te-font-mono, ui-monospace, monospace);
+  font-size: 10px;
+}
+
+.build-head-rerun {
+  margin-top: 2px;
+  padding: 0 6px;
+  border-radius: 8px;
+  font-size: 10px;
+  font-weight: 600;
+  background: rgba(255, 165, 2, 0.16);
+  color: #b45309;
+}
+
 </style>

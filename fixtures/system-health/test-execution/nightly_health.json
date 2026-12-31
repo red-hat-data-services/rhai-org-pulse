@@ -101,6 +101,25 @@
         },
         {
           "run_id": "rhoai-nightly-bvt:23",
+          "quality_gates": [
+            {
+              "gate": "smoke",
+              "build_number": 1501,
+              "build_url": "https://jenkins.example.invalid/job/rhoai/job/autotrigger-smoke/1501/",
+              "result": "SUCCESS",
+              "reason": null,
+              "running": false,
+              "attempts": [{ "build_number": 1501, "build_url": "https://jenkins.example.invalid/job/rhoai/job/autotrigger-smoke/1501/", "result": "SUCCESS" }],
+              "components": [{ "id": "dashboard", "name": "Dashboard", "passed": 13, "failed": 0, "skipped": 0 }]
+            }
+          ],
+          "payload": {
+            "verdict": "candidate",
+            "required_gates": ["bvt", "smoke"],
+            "blocking": [],
+            "waiting": [],
+            "known_failures": []
+          },
           "build_number": 23,
           "jenkins_url": "https://jenkins.rh-ods.com/job/devops/job/rhoai-nightly-bvt/23/",
           "started_at": "2026-11-04T14:00:00Z",

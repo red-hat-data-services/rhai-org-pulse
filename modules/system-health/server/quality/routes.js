@@ -1,5 +1,5 @@
 const express = require('express');
-const { validateQualityReport, validateNightlyHealthPayload } = require('./validation');
+const { validateQualityReport, validateNightlyHealthPayload, stripInvalidGateResults } = require('./validation');
 const {
   readReports,
   writeReportsAtomic,
@@ -601,7 +601,8 @@ module.exports = function registerQualityRoutes(router, context) {
    *       subset of `heatmap`, `components`, `jira_config`, `meta`, and
    *       `nightly_health`; each
    *       provided key is written to storage atomically and an upload receipt
-   *       is recorded.
+   *       is recorded. A nightly run with malformed `quality_gates` or
+   *       `payload` is stored without both, and listed in `warnings`.
    *     tags: [System Health - Test Execution]
    *     security:
    *       - bearerAuth: []
@@ -619,9 +620,9 @@ module.exports = function registerQualityRoutes(router, context) {
    *               nightly_health: { type: object, description: "Nightly build readiness snapshot (schema_version, days, runs)" }
    *     responses:
    *       200:
-   *         description: Upload result with the list of stored files
+   *         description: Upload result with the list of stored files, and `warnings` when gate results were left out
    *       400:
-   *         description: No recognized payload keys provided
+   *         description: No recognized payload keys provided, or malformed data
    *       403:
    *         description: Missing required scope (system-health:write)
    */
@@ -647,10 +648,17 @@ module.exports = function registerQualityRoutes(router, context) {
       }
     }
 
+    const warnings = [];
     if (body.nightly_health !== undefined) {
       const nightlyError = validateNightlyHealthPayload(body.nightly_health);
       if (nightlyError) {
         return res.status(400).json({ error: nightlyError });
+      }
+      const cleaned = stripInvalidGateResults(body.nightly_health);
+      body.nightly_health = cleaned.payload;
+      warnings.push(...cleaned.warnings);
+      if (warnings.length > 0) {
+        console.warn('[system-health/quality] Malformed nightly gate results:', JSON.stringify(warnings));
       }
     }
 
@@ -667,7 +675,12 @@ module.exports = function registerQualityRoutes(router, context) {
         files: stored
       });
 
-      return res.json({ status: 'ok', stored, uploadedAt: new Date().toISOString() });
+      return res.json({
+        status: 'ok',
+        stored,
+        uploadedAt: new Date().toISOString(),
+        ...(warnings.length > 0 && { warnings })
+      });
     } catch (error) {
       console.error('[system-health/quality] Error writing test execution data:', error.message);
       return res.status(500).json({ error: 'Failed to store data' });
