@@ -214,12 +214,12 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(page.getByLabel('Tested RHOAI version')).toHaveValue('3.7.0-ea.1')
     await expect(page.getByLabel('Run history window')).toHaveValue('30')
 
-    await tab('Trends').click()
+    await page.goto('/#/workflow-validation/workflows')
     await expect(page.getByLabel('Test Suite')).toHaveValue('aramco')
     await expect(page.getByLabel('RHOAI Version')).toHaveValue('3.7.0-ea.1')
     await expect(page.getByLabel('Date Range')).toHaveValue('30')
 
-    await tab('Compare').click()
+    await page.goto('/#/workflow-validation/compare')
     await expect(page.getByLabel('Test Suite')).toHaveValue('aramco')
     await expect(page.getByLabel('RHOAI Version')).toHaveValue('3.7.0-ea.1')
 
@@ -270,7 +270,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
 
     await page.goto('/#/workflow-validation/recent-runs')
     await selectRecentSuites(page, ['Aramco'])
-    await page.locator('aside nav').getByRole('button', { name: 'Compare', exact: true }).click()
+    await page.goto('/#/workflow-validation/compare')
     const suite = page.getByRole('combobox', { name: 'Test Suite', exact: true })
     await expect(suite).toHaveValue('aramco')
     await expect.poll(() => requests).toEqual(['aramco'])
@@ -317,7 +317,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(page.getByRole('button', { name: 'RHOAI versions', exact: true })).toContainText('All versions')
     await nav.getByRole('button', { name: 'Jira', exact: true }).click()
     await expect(page.getByLabel('RHOAI Version')).toHaveValue('scheduled-release')
-    await nav.getByRole('button', { name: 'Trends', exact: true }).click()
+    await page.goto('/#/workflow-validation/workflows')
     await expect(page.getByLabel('RHOAI Version')).toHaveValue('scheduled-release')
     expect(lookups).toBe(2)
   })
@@ -3511,7 +3511,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     expect(lookups).toEqual([keys])
   })
 
-  test('is visible in navigation and all primary views render', async ({ page }) => {
+  test('shows enabled tabs and keeps hidden Workflow Validation routes working', async ({ page }) => {
     await page.goto('/')
     const moduleButton = page.locator('aside nav button').filter({ hasText: 'Workflow Validation' }).first()
     await expect(moduleButton).toBeVisible()
@@ -3520,6 +3520,10 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await expect(page.locator('aside nav').getByRole('button', { name: 'Recent Runs', exact: true })).toHaveCount(0)
     await page.locator('aside nav').getByRole('button', { name: 'Runs', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'Recent Runs', exact: true })).toBeVisible()
+    await expect(page.locator('aside nav').getByRole('button', { name: 'Trends', exact: true })).toHaveCount(0)
+    await expect(page.locator('aside nav').getByRole('button', { name: 'Compare', exact: true })).toHaveCount(0)
+    await expect(page.locator('aside nav').getByRole('button', { name: 'Jira', exact: true })).toBeVisible()
+    await expect(page.locator('aside nav').getByRole('button', { name: 'Customers', exact: true })).toBeVisible()
     await page.goto('/#/workflow-validation')
     await expect(page.getByRole('heading', { name: 'Recent Runs', exact: true })).toBeVisible()
     await expect(page.locator('aside nav').getByText('Test Runs', { exact: true })).toHaveCount(0)
@@ -3540,7 +3544,7 @@ test.describe('Workflow Validation module @workflow-validation', () => {
     await page.locator('aside nav').getByRole('button', { name: 'Workflow Catalog', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'Workflow Catalog', exact: true })).toBeVisible()
 
-    await page.locator('aside nav').getByRole('button', { name: 'Trends', exact: true }).click()
+    await page.goto('/#/workflow-validation/workflows')
     await expect(page.getByRole('heading', { name: 'Pass Rate and Test Volume' })).toBeVisible()
     await expect(page.getByRole('heading', { name: 'Jira Issue Occurrences Over Time' })).toBeVisible()
     await expect(page.getByRole('heading', { name: 'Jira Issue Frequency by RHOAI Version' })).toBeVisible()
