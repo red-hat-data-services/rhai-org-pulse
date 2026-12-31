@@ -254,11 +254,9 @@
                     class="cell"
                     :class="[
                       `cell-${cellTone(col, rowId)}`,
-                      { 'cell--has-reason': cellHasTip(col, rowId), 'cell--opens-gates': cellOpensGates(col, rowId) }
+                      { 'cell--has-reason': cellHasTip(col, rowId) }
                     ]"
                     v-bind="cellAttrs(col, rowId)"
-                    @click="openGatesDialog(col, rowId)"
-                    @keydown.enter="openGatesDialog(col, rowId)"
                     @mouseenter="showReasonTip(col, rowId, $event)"
                     @mouseleave="hideReasonTip"
                     @focus="showReasonTip(col, rowId, $event)"
