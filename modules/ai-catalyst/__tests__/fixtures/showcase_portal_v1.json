@@ -1,0 +1,284 @@
+{
+  "showcase_entries": [
+    {
+      "slug": "kagenti",
+      "title": "Kagenti",
+      "status": "active",
+      "sort_order": 10,
+      "short_summary": "Multi-agent orchestration on OpenShift.",
+      "customer_problem": "Customers want sub-agents in separate pods.",
+      "solution_summary": "AI Catalyst packaged an agent orchestration POC.",
+      "capability_tags": [
+        "agents",
+        "kubernetes"
+      ],
+      "customer_need_tags": [
+        "multi-agent"
+      ],
+      "strategy_pillar_key": "agentic-ai",
+      "lineage": "both",
+      "demonstrated_as": "",
+      "openshift_story": "Runs across OpenShift workloads.",
+      "open_source_story": "The engine remains usable outside OpenShift.",
+      "ubi_story": "Ships as a UBI-based image.",
+      "demo_video_url": "https://example.com/demo",
+      "poster_image_url": "",
+      "github_url": "https://github.com/aicatalyst-team/kagenti",
+      "quay_url": "https://quay.io/repository/aicatalyst/kagenti",
+      "blog_url": "",
+      "org_pulse_url": "",
+      "other_resource_urls": "",
+      "mermaid_source": "",
+      "search_keywords": [
+        "sub-agents",
+        "pods"
+      ],
+      "known_good_with": [],
+      "sales_notes": "Good fit for distributed-agent customer asks."
+    },
+    {
+      "slug": "openclaw-mcp",
+      "title": "OpenClaw MCP",
+      "status": "active",
+      "sort_order": 20,
+      "short_summary": "Tool-calling bridge for OpenShift workloads.",
+      "customer_problem": "Agents need governed tool access.",
+      "solution_summary": "A packaged MCP bridge POC.",
+      "capability_tags": [
+        "agents",
+        "kubernetes"
+      ],
+      "customer_need_tags": [
+        "multi-agent"
+      ],
+      "strategy_pillar_key": "model-inference",
+      "lineage": "both",
+      "demonstrated_as": "",
+      "openshift_story": "Runs across OpenShift workloads.",
+      "open_source_story": "The engine remains usable outside OpenShift.",
+      "ubi_story": "Ships as a UBI-based image.",
+      "demo_video_url": "https://example.com/demo",
+      "poster_image_url": "",
+      "github_url": "https://github.com/aicatalyst-team/openclaw-mcp",
+      "quay_url": "https://quay.io/repository/aicatalyst/kagenti",
+      "blog_url": "",
+      "org_pulse_url": "",
+      "other_resource_urls": "",
+      "mermaid_source": "",
+      "search_keywords": [
+        "sub-agents",
+        "pods"
+      ],
+      "known_good_with": [],
+      "sales_notes": "Good fit for distributed-agent customer asks."
+    },
+    {
+      "slug": "vector-store-service",
+      "title": "Vector Store Service",
+      "status": "active",
+      "sort_order": 30,
+      "short_summary": "Managed vector storage next to models.",
+      "customer_problem": "Teams rebuild retrieval plumbing per project.",
+      "solution_summary": "A shared vector store POC.",
+      "capability_tags": [
+        "agents",
+        "kubernetes"
+      ],
+      "customer_need_tags": [
+        "multi-agent"
+      ],
+      "strategy_pillar_key": "model-inference",
+      "lineage": "both",
+      "demonstrated_as": "",
+      "openshift_story": "Runs across OpenShift workloads.",
+      "open_source_story": "The engine remains usable outside OpenShift.",
+      "ubi_story": "Ships as a UBI-based image.",
+      "demo_video_url": "https://example.com/demo",
+      "poster_image_url": "",
+      "github_url": "https://github.com/aicatalyst-team/vector-store-service",
+      "quay_url": "https://quay.io/repository/aicatalyst/kagenti",
+      "blog_url": "https://docs.google.com/presentation/d/e/1ABC-def.example/edit",
+      "org_pulse_url": "",
+      "other_resource_urls": "",
+      "mermaid_source": "",
+      "search_keywords": [
+        "sub-agents",
+        "pods"
+      ],
+      "known_good_with": [],
+      "sales_notes": "Good fit for distributed-agent customer asks."
+    },
+    {
+      "slug": "draft-idea",
+      "title": "Draft Idea",
+      "status": "draft",
+      "sort_order": 40,
+      "short_summary": "Not yet demonstrated.",
+      "customer_problem": "Exploration only.",
+      "solution_summary": "Draft card.",
+      "capability_tags": [
+        "agents",
+        "kubernetes"
+      ],
+      "customer_need_tags": [
+        "multi-agent"
+      ],
+      "strategy_pillar_key": "agentic-ai",
+      "lineage": "both",
+      "demonstrated_as": "",
+      "openshift_story": "Runs across OpenShift workloads.",
+      "open_source_story": "The engine remains usable outside OpenShift.",
+      "ubi_story": "Ships as a UBI-based image.",
+      "demo_video_url": "https://example.com/demo",
+      "poster_image_url": "",
+      "github_url": "",
+      "quay_url": "https://quay.io/repository/aicatalyst/kagenti",
+      "blog_url": "",
+      "org_pulse_url": "",
+      "other_resource_urls": "",
+      "mermaid_source": "",
+      "search_keywords": [
+        "sub-agents",
+        "pods"
+      ],
+      "known_good_with": [],
+      "sales_notes": "Good fit for distributed-agent customer asks."
+    },
+    {
+      "slug": "older-portal-tool",
+      "title": "Older Portal Tool",
+      "status": "active",
+      "sort_order": 50,
+      "short_summary": "Carried over from an earlier board.",
+      "customer_problem": "Legacy fit checks.",
+      "solution_summary": "Legacy POC.",
+      "capability_tags": [
+        "agents",
+        "kubernetes"
+      ],
+      "customer_need_tags": [
+        "multi-agent"
+      ],
+      "strategy_pillar_key": "management-observability-security",
+      "lineage": "both",
+      "demonstrated_as": "",
+      "openshift_story": "Runs across OpenShift workloads.",
+      "open_source_story": "The engine remains usable outside OpenShift.",
+      "ubi_story": "Ships as a UBI-based image.",
+      "demo_video_url": "https://example.com/demo",
+      "poster_image_url": "",
+      "github_url": "",
+      "quay_url": "https://quay.io/repository/aicatalyst/kagenti",
+      "blog_url": "",
+      "org_pulse_url": "",
+      "other_resource_urls": "",
+      "mermaid_source": "",
+      "search_keywords": [
+        "sub-agents",
+        "pods"
+      ],
+      "known_good_with": [],
+      "sales_notes": "Good fit for distributed-agent customer asks."
+    }
+  ],
+  "strategy_pillars": [
+    {
+      "pillar_key": "model-inference",
+      "title": "model-inference",
+      "summary": "model-inference",
+      "sort_order": 1,
+      "mermaid_source": "",
+      "visual_url": ""
+    },
+    {
+      "pillar_key": "model-customization",
+      "title": "model-customization",
+      "summary": "model-customization",
+      "sort_order": 2,
+      "mermaid_source": "",
+      "visual_url": ""
+    },
+    {
+      "pillar_key": "agentic-ai",
+      "title": "agentic-ai",
+      "summary": "agentic-ai",
+      "sort_order": 3,
+      "mermaid_source": "",
+      "visual_url": ""
+    },
+    {
+      "pillar_key": "management-observability-security",
+      "title": "management-observability-security",
+      "summary": "management-observability-security",
+      "sort_order": 4,
+      "mermaid_source": "",
+      "visual_url": ""
+    },
+    {
+      "pillar_key": "data-science-engineering",
+      "title": "data-science-engineering",
+      "summary": "data-science-engineering",
+      "sort_order": 5,
+      "mermaid_source": "",
+      "visual_url": ""
+    }
+  ],
+  "site_config": {
+    "site_title": "AI Catalyst Showcase",
+    "hero_title": "Finished AI Catalyst POCs",
+    "hero_summary": "Match customer needs to proven work.",
+    "catalog_intro": "Browse by need or capability.",
+    "stale_banner_text": "Showing the last successful sheet snapshot.",
+    "featured_slug": "older-portal-tool"
+  },
+  "generated_at": "2026-12-24T00:00:00+00:00",
+  "portal_v1": {
+    "projects": [
+      {
+        "slug": "openclaw-mcp",
+        "published_at": "2026-12-20T09:30:00+00:00"
+      },
+      {
+        "slug": "kagenti",
+        "published_at": "2026-12-01T10:00:00+00:00",
+        "diagram": {
+          "description": "Client calls the agent service on OpenShift",
+          "nodes": [
+            {
+              "id": "client",
+              "label": "Client"
+            },
+            {
+              "id": "agent",
+              "label": "Agent service"
+            },
+            {
+              "id": "store",
+              "label": "Vector store"
+            }
+          ],
+          "edges": [
+            {
+              "from": "client",
+              "to": "agent",
+              "label": "HTTPS"
+            },
+            {
+              "from": "agent",
+              "to": "store",
+              "label": "Embeddings"
+            }
+          ]
+        }
+      },
+      {
+        "slug": "vector-store-service",
+        "published_at": null
+      },
+      {
+        "slug": "older-portal-tool",
+        "published_at": null
+      }
+    ]
+  }
+}

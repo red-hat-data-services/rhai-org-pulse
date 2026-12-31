@@ -1,4 +1,5 @@
 import { defineAsyncComponent } from 'vue'
+import './styles/ai-catalyst.css'
 
 export const routes = {
   'board': defineAsyncComponent(() => import('./views/Board.vue')),

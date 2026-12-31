@@ -3713,11 +3713,30 @@ from the POC Explorer feed during sync.
 
 ## AI Catalyst Showcase Data — `data/ai-catalyst/showcase/showcase-data.json`
 
-Synced from the POC Explorer feed via the ai-catalyst module (showcase feature). Contains all showcase entries and strategy pillar definitions.
+Synced from the POC Explorer feed via the ai-catalyst module (showcase feature). Contains all showcase entries and strategy pillar definitions. The showcase feed request is `GET /feed/showcase.json?portal=1`; the operator limit for the showcase response is 2 MiB (2,097,152) of decoded bytes, counted before parsing and also on error bodies — a larger response fails the sync and the last good catalog is preserved. Board feeds have no such cap.
 
 ```json
 {
   "fetchedAt": "2026-06-22T10:00:00Z",
+  "featuredSlug": "vllm-serving",
+  "portalV1": {
+    "projects": [
+      {
+        "slug": "vllm-serving",
+        "published_at": "2026-06-01T10:00:00Z",
+        "diagram": {
+          "description": "Client sends an inference request to vLLM on OpenShift",
+          "nodes": [
+            { "id": "client", "label": "Client" },
+            { "id": "vllm", "label": "vLLM" }
+          ],
+          "edges": [
+            { "from": "client", "to": "vllm", "label": "HTTPS" }
+          ]
+        }
+      }
+    ]
+  },
   "pillars": [
     {
       "pillarKey": "model-inference",
@@ -3735,6 +3754,18 @@ Synced from the POC Explorer feed via the ai-catalyst module (showcase feature).
       "title": "vLLM Model Serving",
       "status": "active",
       "sortOrder": 1,
+      "featured": true,
+      "publishedAt": "2026-06-01T10:00:00Z",
+      "diagram": {
+        "description": "Client sends an inference request to vLLM on OpenShift",
+        "nodes": [
+          { "id": "client", "label": "Client" },
+          { "id": "vllm", "label": "vLLM" }
+        ],
+        "edges": [
+          { "from": "client", "to": "vllm", "label": "HTTPS" }
+        ]
+      },
       "shortSummary": "High-performance LLM inference serving.",
       "customerProblem": "Problem statement text.",
       "solutionSummary": "Solution description text.",
@@ -3752,7 +3783,6 @@ Synced from the POC Explorer feed via the ai-catalyst module (showcase feature).
       "blogUrl": "",
       "orgPulseUrl": "",
       "otherResourceUrls": "",
-      "mermaidSource": "flowchart LR\n  A --> B",
       "searchKeywords": ["vllm", "inference"],
       "knownGoodWith": ["RHEL AI"],
       "salesNotes": "Sales positioning notes."
@@ -3764,6 +3794,8 @@ Synced from the POC Explorer feed via the ai-catalyst module (showcase feature).
 | Field | Type | Description |
 |-------|------|-------------|
 | `fetchedAt` | ISO string | Timestamp of last successful sync |
+| `featuredSlug` | string | Optional slug from feed `site_config.featured_slug`; the matching entry carries `featured: true` in API responses, independent of ordering |
+| `portalV1.projects[]` | object[] | Optional producer portal sequence, persisted only when valid (see below); `slug` and `published_at` (null or UTC date-time), plus an optional `diagram`. Unknown project keys are ignored |
 | `pillars[].pillarKey` | string | Unique identifier (e.g., `model-inference`, `agentic-ai`) |
 | `pillars[].title` | string | Full display name |
 | `pillars[].shortTitle` | string | Compact label for filters, chart legends, and badges; optional |
@@ -3771,9 +3803,12 @@ Synced from the POC Explorer feed via the ai-catalyst module (showcase feature).
 | `pillars[].sortOrder` | number | Display order |
 | `pillars[].color` | string | Optional six-digit hex color used by charts and category indicators |
 | `pillars[].visualUrl` | string | Optional banner image URL |
-| `entries[].slug` | string | URL-safe unique identifier |
-| `entries[].status` | string | `active`, `draft`, or `archived` |
-| `entries[].sortOrder` | number | Display order |
+| `entries[].slug` | string | URL-safe unique identifier; duplicate slugs fail the sync before anything is published |
+| `entries[].status` | string | `active`, `draft`, or `archived`; draft detection trims and lowercases |
+| `entries[].sortOrder` | number | Legacy display order used when the portal sequence is unusable |
+| `entries[].featured` | boolean | Derived: true only for the `featuredSlug` entry |
+| `entries[].publishedAt` | string/null | Derived from the portal project's `published_at`, canonicalized to `Z`; null when unknown or when the sequence fell back |
+| `entries[].diagram` | object | Optional plain-text architecture graph (see below) |
 | `entries[].strategyPillarKey` | string | References `pillars[].pillarKey` |
 | `entries[].lineage` | string | `pure-open-source`, `openshift-oriented`, or `both` |
 | `entries[].capabilityTags` | string[] | Technical capability tags |
@@ -3783,7 +3818,43 @@ Synced from the POC Explorer feed via the ai-catalyst module (showcase feature).
 | `entries[].githubUrl` | string | Pipe-separated GitHub repo URLs |
 | `entries[].quayUrl` | string | Pipe-separated Quay repo URLs |
 | `entries[].otherResourceUrls` | string | Pipe-separated misc resource URLs |
-| `entries[].mermaidSource` | string | Mermaid diagram source (rendered on detail page) |
+
+Feed `mermaid_source` is ignored entirely; the stored format carries no Mermaid source, and old snapshots that still have `mermaidSource` have it dropped at read time.
+
+Portal rules:
+
+- `portalV1.projects` must exactly cover every non-draft entry once: exact string
+  slugs, `published_at` null or a real ISO UTC date-time with seconds and
+  optional 1-6 fractional digits, `Z` or `+00:00` (nonzero offsets are
+  rejected; calendar and clock components are range-checked, so rolled-over
+  values such as Feb 30 or 24:00 are rejected). A missing, malformed, partial,
+  foreign, duplicated or draft-containing sequence falls back wholesale to the
+  stable ascending legacy `sortOrder` (999 default) — it never fails the sync
+  and never reorders for the featured badge. The fallback also applies when
+  stored rows do not carry unique valid slugs, and it keeps every stored row.
+- Entry text always comes from the matching `showcase_entries` row, joined by
+  slug; the portal sequence only supplies order, `published_at` and `diagram`.
+- `diagram` is reconstructed as plain text only: `description`, `nodes` with
+  `id`/`label`, `edges` with `from`/`to`/`label`. Node ids are unique, edge
+  endpoints must reference existing nodes, 1..40 nodes, at most 60 edges
+  (the `edges` array is required — null, object or missing is a broken graph),
+  at most 120 Unicode code points per field counted on the raw value before
+  trimming, nonblank except an empty edge label. A diagram outside these
+  limits is omitted in full for that one entry; the rest of the sync is
+  unaffected.
+- Every `showcase_entries[].slug` must be a nonempty string after trimming
+  surrounding whitespace. Earlier versions converted scalar slugs to strings.
+  A legacy feed that sends `42` must now send `"42"` or the entire sync fails.
+- Graph-less entries link to the Showcase project page at the fixed
+  production origin `https://showcase.redhataicatalyst.com/p/<slug>` even
+  when the feed URL is overridden. Detail lookup matches the stored slug
+  exactly. The client links only nonempty strings made up of ASCII letters,
+  digits, hyphens and underscores. It preserves case, so `demo_v2` and
+  `Demo_v2` link to different pages. Any remaining whitespace or URL syntax
+  suppresses the link.
+- The public list excludes drafts and entry detail returns 404 for drafts.
+  The legacy Showcase can still show drafts; Org Pulse has no separate draft
+  permission.
 
 Pillar keys are stable identifiers used by both board candidates (`category`)
 and showcase entries (`strategyPillarKey`). New pillars are added to the

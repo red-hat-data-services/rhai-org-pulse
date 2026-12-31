@@ -116,19 +116,20 @@ const summaryText = computed(() => {
 </script>
 
 <template>
-  <div class="space-y-4">
+  <div data-ai-catalyst-view class="space-y-4">
     <!-- Header -->
-    <div class="flex items-center justify-between gap-4">
-      <div>
-        <h1 class="text-lg font-semibold text-gray-900 dark:text-gray-100">Monthly Board</h1>
+    <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+      <div class="min-w-0">
+        <h1 class="text-lg font-semibold text-gray-900 dark:text-gray-100">Scout results</h1>
         <p class="text-sm text-gray-500 dark:text-gray-400">AI/ML open-source candidates from the POC Explorer pipeline</p>
       </div>
 
       <select
         v-if="boards?.length"
         v-model="selectedMonth"
+        aria-label="Board month"
         @change="saveBoardMonth(nav, $event.target.value)"
-        class="text-sm bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-md px-3 py-1.5 text-gray-700 dark:text-gray-300"
+        class="text-sm bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-md px-3 py-1.5 text-gray-700 dark:text-gray-300 shrink-0 max-w-full"
       >
         <option v-for="b in boards" :key="b.month" :value="b.month">
           {{ b.month }} ({{ b.candidateCount }})
@@ -151,17 +152,14 @@ const summaryText = computed(() => {
       <span v-if="monthLabel">{{ monthLabel }}</span>
     </div>
 
-    <!-- Loading -->
     <div v-if="loading" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
       <div v-for="i in 6" :key="i" class="bg-gray-100 dark:bg-gray-800 rounded-lg h-40 animate-pulse"></div>
     </div>
 
-    <!-- Error -->
     <div v-else-if="error" class="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4">
       <p class="text-sm text-red-700 dark:text-red-400">{{ error }}</p>
     </div>
 
-    <!-- Empty state -->
     <p v-else-if="!selectedMonth && nav.params.value?.month !== undefined" class="text-sm text-gray-500 dark:text-gray-400">
       Board for {{ nav.params.value.month }} is unavailable.
     </p>

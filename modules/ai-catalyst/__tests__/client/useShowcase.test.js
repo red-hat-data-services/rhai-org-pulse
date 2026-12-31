@@ -12,7 +12,13 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
-describe('useShowcase', () => {
+function deferred() {
+  let resolve;
+  const promise = new Promise(r => { resolve = r; });
+  return { promise, resolve };
+}
+
+describe('useShowcase list', () => {
   it('returns reactive state', () => {
     apiRequest.mockResolvedValue({ entries: [], pillars: [], fetchedAt: null, totalEntries: 0 });
     const { entries, pillars, meta, error } = useShowcase();
@@ -23,7 +29,7 @@ describe('useShowcase', () => {
     expect(error.value).toBeNull();
   });
 
-  it('fetches entries on first call', async () => {
+  it('loads the catalog on demand', async () => {
     const mockData = {
       entries: [{ slug: 'test', title: 'Test' }],
       pillars: [{ pillarKey: 'agentic-ai', title: 'Agentic AI' }],
@@ -42,29 +48,38 @@ describe('useShowcase', () => {
     expect(meta.value.totalEntries).toBe(1);
   });
 
-  it('sets error on fetch failure', async () => {
-    apiRequest.mockRejectedValue(new Error('Network error'));
+  it('sets error on fetch failure and clears it on retry', async () => {
+    apiRequest.mockRejectedValueOnce(new Error('Network error'));
+    apiRequest.mockResolvedValueOnce({ entries: [{ slug: 'ok' }], pillars: [] });
 
-    const { error, loadEntries } = useShowcase();
-
+    const { error, entries, loadEntries } = useShowcase();
     await loadEntries();
 
     expect(error.value).toBe('Network error');
+
+    await loadEntries();
+
+    expect(error.value).toBeNull();
+    expect(entries.value).toEqual([{ slug: 'ok' }]);
   });
 
-  it('loadEntryDetail fetches and caches by slug', async () => {
-    apiRequest.mockResolvedValue({ entries: [], pillars: [] });
-    const { loadEntryDetail } = useShowcase();
+  it('ignores a stale list response that resolves after a newer one', async () => {
+    const first = deferred();
+    const second = deferred();
+    apiRequest.mockImplementationOnce(() => first.promise);
+    apiRequest.mockImplementationOnce(() => second.promise);
 
-    const mockDetail = { entry: { slug: 'test' }, pillar: null };
-    apiRequest.mockResolvedValue(mockDetail);
+    const { entries, loading, loadEntries } = useShowcase();
+    const stale = loadEntries();
+    const fresh = loadEntries();
 
-    const result1 = await loadEntryDetail('test');
-    const result2 = await loadEntryDetail('test');
+    second.resolve({ entries: [{ slug: 'fresh' }], pillars: [] });
+    await fresh;
+    expect(entries.value).toEqual([{ slug: 'fresh' }]);
+    expect(loading.value).toBe(false);
 
-    expect(result1).toEqual(mockDetail);
-    expect(result2).toEqual(mockDetail);
-    expect(apiRequest).toHaveBeenCalledWith('/modules/ai-catalyst/showcase/entries/test');
-    expect(apiRequest).toHaveBeenCalledTimes(2);
+    first.resolve({ entries: [{ slug: 'stale' }], pillars: [] });
+    await stale;
+    expect(entries.value).toEqual([{ slug: 'fresh' }]);
   });
 });

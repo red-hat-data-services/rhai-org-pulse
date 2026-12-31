@@ -56,7 +56,7 @@ describe('ReportView', () => {
   it('renders header and loading state without a scatter chart skeleton', () => {
     apiRequest.mockReturnValue(new Promise(() => {}))
     const wrapper = mountReport()
-    expect(wrapper.text()).toContain('Monthly Report')
+    expect(wrapper.text()).toContain('Report overview')
     expect(wrapper.find('.animate-pulse').exists()).toBe(true)
     expect(wrapper.find('.h-96').exists()).toBe(false)
     expect(wrapper.findAll('.animate-pulse')).toHaveLength(3)
@@ -218,7 +218,6 @@ describe('LanguageBarChart', () => {
     const wrapper = mount(LanguageBarChart, {
       props: { candidates: manyCandidates }
     })
-    // Check that the component computes "Other" group
     const chartData = wrapper.vm.chartData
     expect(chartData.labels).toContain('Other')
     expect(chartData.labels).toHaveLength(7) // Top 6 + Other

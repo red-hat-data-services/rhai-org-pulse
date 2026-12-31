@@ -1,5 +1,35 @@
 {
   "fetchedAt": "2026-09-16T10:00:00Z",
+  "featuredSlug": "trustyai",
+  "portalV1": {
+    "projects": [
+      {
+        "slug": "kagenti",
+        "published_at": "2026-11-02T09:00:00.500Z",
+        "diagram": {
+          "description": "Orchestrator agents run in separate pods with their own tools",
+          "nodes": [
+            { "id": "orchestrator", "label": "Orchestrator Agent" },
+            { "id": "research", "label": "Research Agent" },
+            { "id": "code", "label": "Code Agent" },
+            { "id": "review", "label": "Review Agent" },
+            { "id": "web-search", "label": "Web Search Tool" },
+            { "id": "code-exec", "label": "Code Exec Tool" }
+          ],
+          "edges": [
+            { "from": "orchestrator", "to": "research", "label": "delegates" },
+            { "from": "orchestrator", "to": "code", "label": "delegates" },
+            { "from": "orchestrator", "to": "review", "label": "delegates" },
+            { "from": "research", "to": "web-search", "label": "" },
+            { "from": "code", "to": "code-exec", "label": "" }
+          ]
+        }
+      },
+      { "slug": "vllm-serving", "published_at": "2026-10-15T12:30:00Z" },
+      { "slug": "trustyai", "published_at": null },
+      { "slug": "instructlab", "published_at": null }
+    ]
+  },
   "pillars": [
     {
       "pillarKey": "model-inference",
@@ -70,7 +100,6 @@
       "blogUrl": "",
       "orgPulseUrl": "",
       "otherResourceUrls": "",
-      "mermaidSource": "flowchart LR\n  Client[Client Request] --> LB[Load Balancer]\n  LB --> vLLM[vLLM Engine]\n  vLLM --> PA[PagedAttention]\n  PA --> GPU[GPU Memory]\n  vLLM --> Sched[Continuous Batching]\n  Sched --> GPU",
       "searchKeywords": ["vllm", "inference", "serving", "gpu", "paged-attention"],
       "knownGoodWith": ["RHEL AI", "OpenShift AI"],
       "salesNotes": "Key differentiator for customers comparing LLM inference solutions. Strong performance benchmarks available."
@@ -97,7 +126,6 @@
       "blogUrl": "",
       "orgPulseUrl": "",
       "otherResourceUrls": "",
-      "mermaidSource": "",
       "searchKeywords": ["instructlab", "fine-tuning", "alignment", "synthetic-data", "taxonomy"],
       "knownGoodWith": ["Granite Models", "RHEL AI"],
       "salesNotes": "Addresses the 'last mile' of model customization. Customers can contribute domain knowledge without ML backgrounds."
@@ -124,7 +152,6 @@
       "blogUrl": "",
       "orgPulseUrl": "",
       "otherResourceUrls": "",
-      "mermaidSource": "flowchart TD\n  Orch[Orchestrator Agent] --> A1[Research Agent]\n  Orch --> A2[Code Agent]\n  Orch --> A3[Review Agent]\n  A1 --> Tools1[Web Search Tool]\n  A2 --> Tools2[Code Exec Tool]\n  A3 --> Tools3[Analysis Tool]",
       "searchKeywords": ["kagenti", "agents", "multi-agent", "pods", "kubernetes"],
       "knownGoodWith": ["vLLM", "OpenShift AI"],
       "salesNotes": "Great fit for distributed-agent customer asks. Demonstrates Kubernetes-native AI orchestration."
@@ -151,7 +178,6 @@
       "blogUrl": "",
       "orgPulseUrl": "",
       "otherResourceUrls": "",
-      "mermaidSource": "",
       "searchKeywords": ["trustyai", "explainability", "fairness", "bias", "governance", "drift"],
       "knownGoodWith": ["OpenShift AI", "ModelMesh"],
       "salesNotes": "Essential for regulated industry customers (finance, healthcare). Addresses EU AI Act compliance requirements."

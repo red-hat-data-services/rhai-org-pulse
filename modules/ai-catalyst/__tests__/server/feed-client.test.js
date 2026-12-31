@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import http from 'node:http';
 
-import { createFeedClient, FeedError, proxyDispatcherFromEnv, redactUrl, redactText } from '../../server/feed-client.js';
+import { createFeedClient, FeedError, proxyDispatcherFromEnv, redactUrl, redactText, MAX_SHOWCASE_BYTES } from '../../server/feed-client.js';
 
 function jsonResponse(status, body) {
   return {
@@ -43,9 +43,9 @@ describe('createFeedClient', () => {
     });
   });
 
-  it('fetches showcase data from /feed/showcase.json', async () => {
+  it('fetches showcase data from /feed/showcase.json?portal=1', async () => {
     const fetchFn = vi.fn(async (url) => {
-      expect(url).toBe('https://feed.example.test/feed/showcase.json');
+      expect(url).toBe('https://feed.example.test/feed/showcase.json?portal=1');
       return jsonResponse(200, { showcase_entries: [], strategy_pillars: [], site_config: {}, generated_at: 'x' });
     });
     const client = createFeedClient({ baseUrl: 'https://feed.example.test', token: 't', fetchFn });
@@ -269,6 +269,44 @@ describe('createFeedClient', () => {
     const client = createFeedClient({ baseUrl: 'https://feed.example.test', token: 't', fetchFn });
 
     await expect(client.getShowcase()).resolves.toEqual({ showcase_entries: [], strategy_pillars: [] });
+  });
+
+  it('rejects showcase responses over the 2 MiB decoded limit before parsing', async () => {
+    const oversized = JSON.stringify({
+      showcase_entries: [], strategy_pillars: [], filler: 'x'.repeat(MAX_SHOWCASE_BYTES),
+    });
+    // Real Response: the body streams, so the overflow is cancelled mid-read.
+    const fetchFn = vi.fn(async () => new Response(oversized));
+    const client = createFeedClient({ baseUrl: 'https://feed.example.test', token: 't', fetchFn });
+
+    const err = await client.getShowcase().catch(e => e);
+    expect(err).toBeInstanceOf(FeedError);
+    expect(err.message).toContain(`${MAX_SHOWCASE_BYTES}-byte limit`);
+
+    // Stub-shaped responses (text() only) hit the same cap.
+    const stubClient = createFeedClient({
+      baseUrl: 'https://feed.example.test', token: 't',
+      fetchFn: vi.fn(async () => ({ ok: true, status: 200, text: async () => oversized })),
+    });
+    await expect(stubClient.getShowcase()).rejects.toThrow(`${MAX_SHOWCASE_BYTES}-byte limit`);
+  });
+
+  it('rejects oversized showcase error bodies under the same limit', async () => {
+    const hugeError = 'x'.repeat(MAX_SHOWCASE_BYTES + 1);
+    const fetchFn = vi.fn(async () => new Response(hugeError, { status: 500 }));
+    const client = createFeedClient({ baseUrl: 'https://feed.example.test', token: 't', fetchFn });
+
+    const err = await client.getShowcase().catch(e => e);
+    expect(err).toBeInstanceOf(FeedError);
+    expect(err.message).toContain(`${MAX_SHOWCASE_BYTES}-byte limit`);
+  });
+
+  it('keeps board responses outside the showcase-only cap', async () => {
+    const bigBoard = JSON.stringify({ count: 0, rows: [], filler: 'y'.repeat(MAX_SHOWCASE_BYTES) });
+    const fetchFn = vi.fn(async () => jsonResponse(200, JSON.parse(bigBoard)));
+    const client = createFeedClient({ baseUrl: 'https://feed.example.test', token: 't', fetchFn });
+
+    await expect(client.getBoard('board-2026-09')).resolves.toMatchObject({ count: 0, rows: [] });
   });
 
   it('rejects non-JSON responses', async () => {
