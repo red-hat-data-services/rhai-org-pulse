@@ -9,48 +9,33 @@
       <div class="summary-outcomes grid gap-4">
         <div class="min-w-0">
           <h4 class="text-sm font-semibold text-gray-900 dark:text-gray-100">Workflow outcomes</h4>
-          <dl data-testid="summary-workflows" class="mt-0.5 flex flex-wrap items-baseline gap-x-1.5 text-xs text-gray-600 dark:text-gray-300">
-            <dt>Recorded workflows</dt>
-            <dd class="font-semibold tabular-nums">{{ formatCount(summary.workflows) }}<span v-if="summary.workflows == null" class="sr-only"> Count unavailable</span></dd>
-          </dl>
-          <p class="mt-0.5 text-xs text-gray-600 dark:text-gray-300">Counts each execution, including retries.</p>
-          <div v-if="workflowState === 'ready'" class="outcome-content mt-2 grid items-center gap-3">
-            <dl class="space-y-1 text-sm" aria-label="Recorded workflow outcomes">
-              <div v-for="outcome in visibleWorkflowOutcomes" :key="outcome.key" class="flex flex-wrap items-baseline justify-between gap-x-3">
-                <dt class="flex items-center gap-2 text-gray-800 dark:text-gray-100">
-                  <span class="size-2 shrink-0 rounded-sm" :style="{ backgroundColor: outcome.color }" aria-hidden="true" />
-                  {{ outcome.label }}
-                </dt>
-                <dd class="tabular-nums text-gray-700 dark:text-gray-200">
-                  <span class="font-semibold">{{ formatCount(outcome.count) }}</span>
-                  <span class="ml-1.5 text-xs text-gray-600 dark:text-gray-300">{{ formatPercent(outcome.count, summary.workflows) }}</span>
-                </dd>
-              </div>
+          <div class="outcome-content mt-2 grid items-center gap-3">
+            <dl class="wv-metric-cards" aria-label="Recorded workflow outcomes">
+              <SummaryMetricCard data-testid="summary-workflows" label="Recorded workflows" :value="metricValue(summary.workflows)"
+                :tone="summary.workflows == null ? '' : 'var(--wv-unknown)'" />
+              <template v-if="workflowState === 'ready'">
+                <SummaryMetricCard v-for="outcome in visibleWorkflowOutcomes" :key="outcome.key" :label="outcome.label"
+                  :value="metricValue(outcome.count)" :tone="outcome.color"
+                  :percent="formatPercent(outcome.count, summary.workflows)" />
+              </template>
             </dl>
-            <OutcomeDonut :outcomes="visibleWorkflowOutcomes" unit="workflow executions" :label="workflowChartLabel"
+            <OutcomeDonut v-if="workflowState === 'ready'" class="summary-donut" :outcomes="visibleWorkflowOutcomes" unit="workflow executions" :label="workflowChartLabel"
               :pass-rate="formatPercent(summary.workflowOutcomes.passed, summary.workflows)" />
           </div>
-          <p v-else class="mt-2 text-sm text-gray-600 dark:text-gray-300">{{ workflowNotices[workflowState] }}</p>
+          <p class="mt-2 text-xs text-gray-600 dark:text-gray-300">
+            {{ workflowState === 'ready' ? 'Counts each execution, including retries.' : workflowNotices[workflowState] }}
+          </p>
         </div>
 
         <div class="summary-tasks min-w-0 border-t border-gray-200 pt-3 dark:border-gray-700">
           <h4 class="text-sm font-semibold text-gray-900 dark:text-gray-100">Task outcomes</h4>
           <div class="outcome-content mt-2 grid items-center gap-3">
-            <dl aria-label="Task outcomes" class="summary-task-cards grid gap-2">
-              <div v-for="metric in taskMetrics" :key="metric.key" :data-testid="`summary-${metric.key}`"
-                class="min-w-0 rounded-lg px-2.5 py-2 text-center"
-                :class="summary[metric.key] > 0 ? 'text-[color:var(--wv-solid-foreground)]' : neutralCardClass"
-                :style="summary[metric.key] > 0 ? { backgroundColor: metric.color } : undefined">
-                <dt class="text-xs font-semibold">
-                  {{ metric.label }}
-                  <span v-if="metric.key !== 'tasks' && taskState === 'ready'" class="ml-0.5 inline-block font-normal tabular-nums">{{ formatPercent(summary[metric.key], summary.tasks) }}</span>
-                </dt>
-                <dd class="mt-0.5 text-xl font-bold leading-tight tabular-nums [overflow-wrap:anywhere]">
-                  {{ formatCount(summary[metric.key]) }}<span v-if="summary[metric.key] == null" class="sr-only"> Count unavailable</span>
-                </dd>
-              </div>
+            <dl aria-label="Task outcomes" class="wv-metric-cards">
+              <SummaryMetricCard v-for="metric in taskMetrics" :key="metric.key" :data-testid="`summary-${metric.key}`"
+                :label="metric.label" :value="metricValue(summary[metric.key])" :tone="summary[metric.key] == null ? '' : metric.color"
+                :percent="metric.key !== 'tasks' && taskState === 'ready' ? formatPercent(summary[metric.key], summary.tasks) : ''" />
             </dl>
-            <OutcomeDonut v-if="taskState === 'ready'" :outcomes="taskOutcomes" unit="tasks" :pass-rate="formatPercent(summary.passed, summary.tasks)" />
+            <OutcomeDonut v-if="taskState === 'ready'" class="summary-donut" :outcomes="taskOutcomes" unit="tasks" :pass-rate="formatPercent(summary.passed, summary.tasks)" />
             <p v-else class="text-center text-xs text-gray-600 dark:text-gray-300">{{ taskNotices[taskState] }}</p>
           </div>
         </div>
@@ -67,10 +52,11 @@
             <dt>No recorded results</dt>
             <dd class="text-right tabular-nums">
               <span class="font-semibold">{{ formatCount(summary.workflowCoverage?.missing) }}</span>
-              <span v-if="summary.workflowCoverage?.missing != null && summary.workflowCoverage.unavailableRuns > 0" class="ml-1.5 text-xs"> confirmed</span>
+              <span v-if="summary.workflowCoverage?.missing == null" class="sr-only"> Count unavailable</span>
+              <span v-else-if="summary.workflowCoverage.unavailableRuns > 0" class="ml-1.5 text-xs"> confirmed</span>
             </dd>
-            <dd v-if="coverageNotice" class="col-span-2 text-xs text-gray-600 dark:text-gray-300">{{ coverageNotice }}</dd>
           </dl>
+          <p v-if="coverageNotice" data-testid="suite-coverage-notice" class="text-xs text-gray-600 dark:text-gray-300">{{ coverageNotice }}</p>
         </div>
       </section>
 
@@ -135,6 +121,7 @@ import { computed, ref, useId } from 'vue'
 import { Info as InfoIcon } from 'lucide-vue-next'
 import OutcomeDonut from './OutcomeDonut.vue'
 import RunBugCount from './RunBugCount.vue'
+import SummaryMetricCard from './SummaryMetricCard.vue'
 
 const props = defineProps({ summary: { type: Object, required: true }, showBugPreviews: { type: Boolean, default: true } })
 defineEmits(['preview'])
@@ -146,7 +133,8 @@ const bugMetrics = computed(() => [
 ])
 
 const formatter = new Intl.NumberFormat('en-US')
-const formatCount = value => value == null ? '—' : formatter.format(value)
+const metricValue = value => value == null ? null : formatter.format(value)
+const formatCount = value => metricValue(value) ?? '—'
 const neutralCardClass = 'bg-gray-50 text-gray-900 dark:bg-gray-900/45 dark:text-gray-100'
 const outcomes = [
   { key: 'passed', label: 'Passed', color: 'var(--wv-pass)' },
@@ -206,11 +194,11 @@ function formatPercent(count, total) {
 <style scoped>
 .version-summary {
   container-type: inline-size;
+  --summary-donut-size: 7rem;
 }
-@container (min-width: 14rem) {
-  .summary-task-cards {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+.summary-donut {
+  inline-size: var(--summary-donut-size);
+  block-size: var(--summary-donut-size);
 }
 @container (min-width: 24rem) {
   .summary-context {
@@ -219,12 +207,12 @@ function formatPercent(count, total) {
 }
 @container (min-width: 29rem) {
   .outcome-content {
-    grid-template-columns: minmax(0, 1fr) 7rem;
+    grid-template-columns: minmax(0, 1fr) var(--summary-donut-size);
   }
 }
 @container (min-width: 46rem) {
   .summary-outcomes {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 1.16fr) minmax(0, 1fr);
   }
   .summary-tasks {
     border-top-width: 0;
@@ -233,9 +221,12 @@ function formatPercent(count, total) {
     padding-inline-start: 1rem;
   }
 }
-@container (min-width: 64rem) {
-  .summary-task-cards {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+@container (min-width: 46rem) and (max-width: 72.5rem) {
+  .summary-outcomes {
+    --summary-donut-size: 5.75rem;
+  }
+  .outcome-content {
+    column-gap: 0.5rem;
   }
 }
 </style>

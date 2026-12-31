@@ -356,4 +356,4 @@ function createBugTickets({ getJiraClient }) {
   return bugTickets;
 }
 
-module.exports = { INTERNAL_TEAM_ID, createBugTickets, bugSearchUrl, boundedJiraSearch, jiraGroupLinks, isInternalJiraIssue, jiraSearchUrl, jiraKeyClause, jiraIssueFields, withinDeadline, bugPreviews };
+module.exports = { INTERNAL_LABEL, INTERNAL_TEAM_ID, createBugTickets, bugSearchUrl, boundedJiraSearch, jiraGroupLinks, isInternalJiraIssue, jiraSearchUrl, jiraKeyClause, jiraIssueFields, withinDeadline, bugPreviews };

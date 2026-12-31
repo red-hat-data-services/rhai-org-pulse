@@ -20,7 +20,7 @@
         </div>
 
         <!-- Summary -->
-        <div class="flex flex-wrap justify-center gap-4 mb-6 [&>*]:min-w-40">
+        <div class="wv-metric-cards mb-6 justify-center">
           <MetricCard :value="summary.runs" label="Total Executions" />
           <MetricCard :value="historyOutcomes.pass" label="Passed" tone="green" />
           <MetricCard :value="historyOutcomes.fail" label="Failed" tone="red" />

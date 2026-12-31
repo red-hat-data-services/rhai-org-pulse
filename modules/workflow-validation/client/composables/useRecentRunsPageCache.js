@@ -1,6 +1,7 @@
 import { RECENT_RUNS_PAGE_SIZE } from './useWorkflowValidation'
 
-const ADJACENT_PAGE_COUNT = 3
+import { PAGE_PREFETCH_DEPTH as ADJACENT_PAGE_COUNT } from '../../lib/page-window'
+import { usePagePrefetch } from './usePagePrefetch'
 
 function validPage(data) {
   return Array.isArray(data?.rows) && data.rows.length <= RECENT_RUNS_PAGE_SIZE
@@ -12,7 +13,7 @@ function validPage(data) {
 export function useRecentRunsPageCache(getRecentRuns) {
   let byCursor
   let visible
-  let pending
+  const background = usePagePrefetch()
   const incompatibleCursors = new Set()
 
   function get(cursor) {
@@ -79,53 +80,49 @@ export function useRecentRunsPageCache(getRecentRuns) {
   }
 
   function prefetch(query) {
-    if (pending || !byCursor || !visible?.snapshot) return
+    if (background.busy() || !byCursor || !visible?.snapshot) return
     const target = [nearby(visible, 'nextCursor').missing, nearby(visible, 'previousCursor').missing]
       .find(edge => edge && !incompatibleCursors.has(edge.cursor))
     if (!target) return
-    const controller = new AbortController()
-    const job = { controller, cursor: target.cursor, promise: null }
-    pending = job
     function rejectEdge() {
-      incompatibleCursors.add(job.cursor)
+      incompatibleCursors.add(target.cursor)
       return true
     }
-    job.promise = read({ ...query, cursor: job.cursor }, { signal: controller.signal })
-      .then(({ page }) => {
-        if (controller.signal.aborted) return false
+    return background.start(target.cursor, async signal => {
+      try {
+        if (signal.aborted) return false
+        const { page } = await read({ ...query, cursor: target.cursor }, { signal })
+        if (signal.aborted) return false
         const forward = target.direction === 'nextCursor'
         const joinsAnchor = forward ? target.anchor.end + 1 === page.start : page.end + 1 === target.anchor.start
         if (page.snapshot !== target.anchor.snapshot || !joinsAnchor) return rejectEdge()
-        byCursor.set(job.cursor, page)
+        byCursor.set(target.cursor, page)
         if (forward) link(target.anchor, page)
         else link(page, target.anchor)
         show(visible)
-        return Boolean(get(job.cursor))
-      }, error => !controller.signal.aborted && error.data?.code === 'STALE_CURSOR' ? rejectEdge() : false)
-      .finally(() => { if (pending === job) pending = null })
-    return job.promise
-  }
-
-  function stopPrefetch() {
-    pending?.controller.abort()
-    pending = null
+        return Boolean(get(target.cursor))
+      } catch (error) {
+        return !signal.aborted && error.data?.code === 'STALE_CURSOR' ? rejectEdge() : false
+      }
+    })
   }
 
   async function load(query, { refresh, paginate, signal }) {
-    if (paginate && pending?.cursor === query.cursor) {
-      await pending.promise
+    const pending = paginate && background.current(query.cursor)
+    if (pending) {
+      await pending
       if (signal.aborted) return
       const prefetched = get(query.cursor)
       if (prefetched) return prefetched
     }
-    stopPrefetch()
+    background.stop()
     const { page, adjacentPages } = await read(query, { refresh, signal, includeAdjacent: true })
     if (!signal.aborted) saveWindow(page, query.cursor, adjacentPages)
     return page
   }
 
   function reset() {
-    stopPrefetch()
+    background.stop()
     incompatibleCursors.clear()
     byCursor = null
     visible = null

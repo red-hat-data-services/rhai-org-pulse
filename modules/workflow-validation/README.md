@@ -58,6 +58,12 @@ charts use the full filtered results.
 
 ## Jira issue details
 
+The Jira tab combines the Jira reporter search with issues linked to matching
+runs. Each Jira key appears once in the table and summary. Jira matches the
+selected releases against Affects Version. Run records use the version they
+executed. The Component, Status, and Priority filters apply to both the table
+and summary. The **Open in Jira** link opens a search for the matching keys.
+
 Linked Jira tickets show the current workflow status and assignee from Jira.
 **Unassigned** means Jira confirmed the ticket has no assignee. **Unavailable**
 means the dashboard could not verify that field. Filing outcomes such as

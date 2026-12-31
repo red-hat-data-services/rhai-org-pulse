@@ -4,7 +4,7 @@
       <label :class="labelClass">View By
         <select v-model="filters.jiraScope" aria-label="View By" :class="inputClass" @change="changeScope">
           <option value="all">All Issues</option>
-          <option value="suite">Test Suite</option>
+          <option value="suite" :disabled="!suiteOptionsLoaded">Test Suite</option>
           <option value="release">RHOAI Release</option>
           <option value="date">Date Range</option>
         </select>
@@ -13,7 +13,7 @@
       <template v-if="filters.jiraScope === 'suite'">
         <label :class="labelClass">Test Suite
           <select v-model="filters.testSuite" aria-label="Test Suite" :class="inputClass" @change="changeSuite">
-            <option v-for="suite in options.testSuites" :key="suite.value" :value="suite.value">{{ formatSuiteName(suite.value) }}</option>
+            <option v-for="suite in testSuites" :key="suite.value" :value="suite.value">{{ formatSuiteName(suite.value) }}</option>
           </select>
         </label>
         <label :class="labelClass" class="col-span-2">Show Issues From
@@ -29,13 +29,8 @@
         </label>
       </template>
 
-      <label v-if="filters.jiraScope === 'all' || filters.jiraScope === 'release'" :class="labelClass">RHOAI Version
-        <select v-model="filters.version" aria-label="RHOAI Version" :class="inputClass" @change="changeVersion">
-          <option value="">All versions</option>
-          <option v-for="version in releaseVersionChoices([filters.version])" :key="version" :value="version">{{ releaseVersionLabel(version) }}</option>
-          <option v-for="version in options.versions" :key="version.value" :value="version.value">{{ version.value }}</option>
-        </select>
-      </label>
+      <RecentVersionSelect v-if="showsVersions" v-model="filters.versions" :options="versionOptions"
+        :disabled="!ready" class="min-w-0 sm:w-52" @update:model-value="changeVersion" />
 
       <template v-if="filters.jiraScope === 'date' || (filters.jiraScope === 'suite' && filters.jiraSuiteMode === 'date')">
         <label :class="labelClass">Date Range
@@ -71,6 +66,18 @@
         </div>
       </details>
     </fieldset>
+    <fieldset aria-label="Issue filters" :disabled="!ready" class="mt-3 grid min-w-0 grid-cols-2 gap-3 border-t border-gray-100 pt-3 dark:border-gray-700 sm:grid-cols-3">
+      <label v-for="{ key, label, all, empty } in tableFilters" :key="key" :class="labelClass">
+        {{ label }}
+        <select v-model="filters[key]" :class="inputClass" :disabled="!tableOptions?.[key]?.length && !filters[key]" @change="emitChange">
+          <option value="">{{ all }}</option>
+          <option v-if="filters[key] && !tableOptions?.[key]?.some(option => option.value === filters[key])" :value="filters[key]">
+            {{ filters[key] === 'none' ? empty : filters[key].replace(/^name:/, '') }}
+          </option>
+          <option v-for="option in tableOptions?.[key]" :key="option.value" :value="option.value">{{ option.label }}</option>
+        </select>
+      </label>
+    </fieldset>
     <p v-if="loading" role="status" class="mt-3 text-sm text-gray-500 dark:text-gray-400">Loading Jira filters…</p>
     <div v-else-if="loadError" role="alert" class="mt-3 text-sm text-amber-800 dark:text-amber-300">
       Could not load Jira filters.
@@ -80,27 +87,37 @@
 </template>
 
 <script setup>
-import { inject, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Search as SearchIcon } from 'lucide-vue-next'
 import { defaultDateRange, formatDate, formatSuiteName, useWorkflowValidation } from '../composables/useWorkflowValidation'
-import { jiraDateFilter, singleFilterValue, suiteOption, useSharedWorkflowFilters, versionOption } from '../composables/useSharedWorkflowFilters'
-import { initialReleaseVersion, releaseVersionChoices, releaseVersionLabel } from '../composables/useReleaseDefault'
-import { compareVersions } from '../../lib/versions'
+import { jiraDateFilter, singleFilterValue, suiteOption, useSharedWorkflowFilters } from '../composables/useSharedWorkflowFilters'
+import { initialReleaseVersion } from '../composables/useReleaseDefault'
+import { filterInputClass as inputClass, filterLabelClass as labelClass } from '../utils/filter-styles'
+import { runSuiteScope } from '../utils/run-suites'
+import RecentVersionSelect from './RecentVersionSelect.vue'
 
 const sharedFilters = useSharedWorkflowFilters(inject('moduleNav', null))
+defineProps({ tableOptions: { type: Object, default: null } })
+const tableFilters = [
+  { key: 'jiraComponent', label: 'Component', all: 'All components', empty: 'No component' },
+  { key: 'jiraStatus', label: 'Status', all: 'All statuses' },
+  { key: 'jiraPriority', label: 'Priority', all: 'All priorities', empty: 'No priority' }
+]
 const filters = defineModel('filters', { type: Object, required: true })
 const search = ref(filters.value.q)
 const emit = defineEmits(['change'])
 const ready = defineModel('ready', { type: Boolean, default: false })
 const loading = defineModel('loading', { type: Boolean, default: true })
-const { getFilters, getTestSuites } = useWorkflowValidation()
-const options = ref({ versions: [], testSuites: [] })
+const versionOptions = defineModel('versionOptions', { type: Array, default: () => [] })
+const showsVersions = computed(() => ['all', 'release'].includes(filters.value.jiraScope))
+const { getFilters, getTestSuites, getRecentRuns } = useWorkflowValidation()
+const testSuites = ref([])
+const suiteOptionsLoaded = ref(false)
+let versionOptionsLoaded = false
 const suiteRuns = ref([])
 const initialized = ref(false)
 const loadError = ref(false)
 let selectionRequest = 0
-const inputClass = 'min-w-0 max-w-full text-sm font-normal rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-gray-100 px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-red-500/40'
-const labelClass = 'flex min-w-0 max-w-full flex-col gap-1 text-xs font-semibold text-gray-500 dark:text-gray-400'
 
 function emitChange() {
   if (ready.value) emit('change')
@@ -118,13 +135,25 @@ async function loadSelection() {
   const { jiraScope, jiraSuiteMode, testSuite, invocationId } = filters.value
   ready.value = false
   loading.value = true
-  loadError.value = false
+  loadError.value = !suiteOptionsLoaded.value
 
   try {
-    const runs = jiraScope === 'suite' && jiraSuiteMode === 'run' && testSuite
-      ? (await getTestSuites({ suite: testSuite })).rows || []
-      : []
+    const [selection, recorded] = await Promise.all([
+      jiraScope === 'suite' && jiraSuiteMode === 'run' && testSuite ? getTestSuites({ suite: testSuite }) : null,
+      showsVersions.value && !versionOptionsLoaded ? getRecentRuns({
+        pageSize: 1, includeSummary: false, includeBugTickets: false,
+        suites: runSuiteScope(sharedFilters.suites ?? [], sharedFilters.externalOnly !== false)
+      }).catch(() => {
+        if (request === selectionRequest) loadError.value = true
+        return null
+      }) : null
+    ])
     if (request !== selectionRequest) return
+    if (recorded) {
+      versionOptions.value = recorded.options.versions
+      versionOptionsLoaded = true
+    }
+    const runs = selection?.rows || []
     suiteRuns.value = runs
     filters.value.invocationId = runs.find(run => run.invocationId === invocationId)?.invocationId || runs[0]?.invocationId || ''
     ready.value = true
@@ -158,17 +187,16 @@ function changeSuiteMode() {
 }
 
 function changeScope() {
-  filters.value.version = ''
+  filters.value.versions = []
   filters.value.testSuite = ''
   filters.value.jiraSuiteMode = 'run'
   filters.value.invocationId = ''
   filters.value.dateFrom = ''
   filters.value.dateTo = ''
   if (filters.value.jiraScope === 'suite') {
-    filters.value.testSuite = suiteOption(singleFilterValue(sharedFilters.suites), options.value.testSuites) || options.value.testSuites[0]?.value || ''
+    filters.value.testSuite = suiteOption(singleFilterValue(sharedFilters.suites), testSuites.value) || testSuites.value[0]?.value || ''
   } else if (filters.value.jiraScope === 'release') {
-    const version = singleFilterValue(sharedFilters.versions) ?? initialReleaseVersion()
-    filters.value.version = versionOption(version, options.value.versions)
+    filters.value.versions = sharedFilters.versions ?? [initialReleaseVersion()].filter(Boolean)
   } else if (filters.value.jiraScope === 'date') {
     restoreDates()
   }
@@ -185,7 +213,7 @@ function restoreDates() {
 }
 
 function changeVersion() {
-  sharedFilters.versions = filters.value.version ? [filters.value.version] : []
+  sharedFilters.versions = [...filters.value.versions]
   emitChange()
 }
 
@@ -213,23 +241,20 @@ async function initialize() {
   try {
     const response = await getFilters({ requireOptions: true })
     if (request !== selectionRequest) return
-    const versions = new Set(response.versions.map(({ value }) => value === '3.6' ? '3.6.0' : value))
-    options.value = {
-      testSuites: response.testSuites,
-      versions: [...versions].sort((a, b) => compareVersions(b, a)).map(value => ({ value }))
-    }
-    filters.value.version = versionOption(filters.value.version, options.value.versions)
+    testSuites.value = response.testSuites
+    suiteOptionsLoaded.value = true
   } catch {
-    if (request === selectionRequest) {
+    if (request !== selectionRequest) return
+    if (filters.value.jiraScope === 'suite') {
       loadError.value = true
       loading.value = false
+      return
     }
-    return
   }
   initialized.value = true
   if (filters.value.jiraScope === 'suite') {
-    filters.value.version = ''
-    filters.value.testSuite = suiteOption(filters.value.testSuite, options.value.testSuites) || options.value.testSuites[0]?.value || ''
+    filters.value.versions = []
+    filters.value.testSuite = suiteOption(filters.value.testSuite, testSuites.value) || testSuites.value[0]?.value || ''
     if (filters.value.jiraSuiteMode === 'date') {
       filters.value.invocationId = ''
       if (!filters.value.dateFrom && !filters.value.dateTo && filters.value.datePreset !== 'custom') {
@@ -240,7 +265,7 @@ async function initialize() {
       filters.value.dateTo = ''
     }
   } else if (filters.value.jiraScope === 'date') {
-    filters.value.version = ''
+    filters.value.versions = []
     filters.value.testSuite = ''
     filters.value.invocationId = ''
     if (!filters.value.dateFrom && !filters.value.dateTo && filters.value.datePreset !== 'custom') {
@@ -256,7 +281,7 @@ async function initialize() {
 }
 
 function retry() {
-  if (initialized.value) loadSelection()
+  if (suiteOptionsLoaded.value) loadSelection()
   else initialize()
 }
 

@@ -1,4 +1,4 @@
-const { INTERNAL_TEAM_ID, jiraIssueFields, jiraSearchUrl, jiraKeyClause, boundedJiraSearch, withinDeadline } = require('./bug-tickets');
+const { INTERNAL_LABEL, INTERNAL_TEAM_ID, jiraIssueFields, jiraSearchUrl, jiraKeyClause, boundedJiraSearch, withinDeadline } = require('./bug-tickets');
 const { jiraBreakdown } = require('./jira-breakdown');
 const { selectedVersionFamily } = require('./opensearch');
 const { issueUrl } = require('./open-priority-bugs');
@@ -19,7 +19,7 @@ const INTERNAL_ONLY = `(${TEAM} IN (${INTERNAL_TEAM}) OR component IN (${VALIDAT
 const OPEN = 'statusCategory != Done';
 const OPEN_BUGS = [OPEN, 'issuetype = Bug'];
 const CACHE_MS = 60_000;
-const SEARCH_FIELDS = ['summary', 'components', 'issuetype', 'status', 'priority', 'assignee', 'created', 'versions'];
+const SEARCH_FIELDS = ['summary', 'components', 'issuetype', 'status', 'priority', 'assignee', 'created', 'versions', 'labels'];
 const versionRules = import('../lib/versions.js');
 
 async function searchIssues(client, scope, expired) {
@@ -76,22 +76,21 @@ function affectedReleaseKey(name, parseVersion) {
 }
 
 function selectRelease(issues, version, parseVersion) {
-  if (!version) return { issues, filters: [] };
-  const family = selectedVersionFamily(version);
-  const release = family || releaseKey(version, parseVersion);
+  const selectedVersions = [version].flat().filter(Boolean);
+  if (!selectedVersions.length) return { issues, filters: [] };
+  const families = new Set(selectedVersions.map(selectedVersionFamily).filter(Boolean));
+  const releases = new Set(selectedVersions.map(value => releaseKey(value, parseVersion)).filter(Boolean));
   const ids = new Set();
   const selected = new Map();
-  if (release) {
-    for (const [key, fields] of issues) {
-      const versions = Array.isArray(fields.versions) ? fields.versions : [];
-      for (const jiraVersion of versions) {
-        const id = String(jiraVersion?.id ?? '');
-        const affected = affectedReleaseKey(jiraVersion?.name, parseVersion);
-        const matches = family ? affected?.startsWith(`${family}.`) : affected === release;
-        if (!/^\d+$/.test(id) || !matches) continue;
-        ids.add(id);
-        selected.set(key, fields);
-      }
+  for (const [key, fields] of issues) {
+    const versions = Array.isArray(fields.versions) ? fields.versions : [];
+    for (const jiraVersion of versions) {
+      const id = String(jiraVersion?.id ?? '');
+      const affected = affectedReleaseKey(jiraVersion?.name, parseVersion);
+      const family = affected?.split('.').slice(0, 2).join('.');
+      if (!/^\d+$/.test(id) || (!releases.has(affected) && !families.has(family))) continue;
+      ids.add(id);
+      selected.set(key, fields);
     }
   }
   return {
@@ -132,11 +131,19 @@ async function summarize(client, includeInternal, version, snapshot, testKeys) {
       return link(`${field} = ${JSON.stringify(label)}`);
     }
   });
+  return { breakdown, priority: summarizePriority([...issues.keys()], decisions, client.JIRA_HOST, {
+    total: link(...OPEN_BUGS, 'priority IN ("Blocker", "Critical")'),
+    blocker: link(...OPEN_BUGS, 'priority = "Blocker"'),
+    critical: link(...OPEN_BUGS, 'priority = "Critical"')
+  }) };
+}
+
+function summarizePriority(keys, decisions, host, links, sourceIncomplete = false) {
   const highPriority = [];
-  let blocker = 0;
-  let critical = 0;
-  let incomplete = false;
-  for (const [key, { details }] of decisions) {
+  const groups = { total: [], blocker: [], critical: [] };
+  let incomplete = sourceIncomplete;
+  for (const key of keys) {
+    const details = decisions.get(key)?.details || {};
     const { status, type, priority, statusName, assignee, created } = details;
     if ((type && type.toLowerCase() !== 'bug') || status === 'done') continue;
     if (priority !== undefined && !['Blocker', 'Critical'].includes(priority)) continue;
@@ -144,40 +151,32 @@ async function summarize(client, includeInternal, version, snapshot, testKeys) {
       incomplete = true;
       continue;
     }
-    if (priority === 'Blocker') blocker += 1;
-    else critical += 1;
+    groups.total.push(key);
+    groups[priority.toLowerCase()].push(key);
     const timestamp = Date.parse(created);
     highPriority.push({
-      key, priority, statusName, summary: issues.get(key).summary,
+      key, priority, statusName, summary: details.summary,
       assignee: assignee === null ? 'Unassigned' : assignee || 'Unavailable',
       createdAt: Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : null,
-      url: issueUrl(client.JIRA_HOST, key)
+      url: issueUrl(host, key)
     });
   }
   const unavailable = incomplete && !highPriority.length;
   return {
-    breakdown,
-    priority: {
-      total: unavailable ? null : highPriority.length, blocker: unavailable ? null : blocker,
-      critical: unavailable ? null : critical, incomplete, issues: highPriority,
-      links: {
-        total: link(...OPEN_BUGS, 'priority IN ("Blocker", "Critical")'),
-        blocker: link(...OPEN_BUGS, 'priority = "Blocker"'),
-        critical: link(...OPEN_BUGS, 'priority = "Critical"')
-      }
-    }
+    total: unavailable ? null : highPriority.length, blocker: unavailable ? null : groups.blocker.length,
+    critical: unavailable ? null : groups.critical.length, incomplete, issues: highPriority,
+    links: typeof links === 'function' ? links(groups) : links
   };
 }
 
 function createJiraSummary(getClient) {
   const scopesByClient = new WeakMap();
-  return async function readJiraSummary(includeInternal, refresh, version, testKeys) {
-    const client = getClient();
+  function readSnapshot(client, includeInternal, refresh) {
     if (!scopesByClient.has(client)) scopesByClient.set(client, new Map());
     const scopes = scopesByClient.get(client);
     const entry = scopes.get(includeInternal);
     if (entry && (!entry.expiresAt || (!refresh && entry.expiresAt > Date.now()))) {
-      return summarize(client, includeInternal, version, await entry.promise, testKeys);
+      return entry.promise;
     }
     const current = {};
     current.promise = loadIssues(client, includeInternal).then(result => {
@@ -188,8 +187,27 @@ function createJiraSummary(getClient) {
       throw error;
     });
     scopes.set(includeInternal, current);
-    return summarize(client, includeInternal, version, await current.promise, testKeys);
+    return current.promise;
+  }
+
+  async function readJiraSummary(includeInternal, refresh, version, testKeys) {
+    const client = getClient();
+    return summarize(client, includeInternal, version, await readSnapshot(client, includeInternal, refresh), testKeys);
+  }
+
+  readJiraSummary.issues = async (includeInternal, version, refresh = false) => {
+    const snapshot = await readSnapshot(getClient(), includeInternal, refresh);
+    const { parseVersion } = await versionRules;
+    const { issues } = selectRelease(snapshot.issues, version, parseVersion);
+    const records = new Map();
+    for (const [key, fields] of issues) {
+      const internalLabel = fields.labels?.includes(INTERNAL_LABEL);
+      if (!includeInternal && internalLabel) continue;
+      records.set(key, { eligible: !internalLabel && !snapshot.internal.has(key), details: jiraIssueFields(fields) });
+    }
+    return records;
   };
+  return readJiraSummary;
 }
 
-module.exports = { createJiraSummary };
+module.exports = { createJiraSummary, summarizePriority };

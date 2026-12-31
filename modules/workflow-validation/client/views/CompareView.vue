@@ -53,7 +53,7 @@
       <p v-else-if="!loading && runs.length < 2" class="text-center py-10 text-sm text-gray-400 dark:text-gray-500">At least two recorded instances of this test run are required for comparison.</p>
 
       <template v-else-if="result">
-        <div class="grid grid-cols-2 md:grid-cols-5 gap-4 mb-6">
+        <div class="wv-metric-cards mb-6">
           <MetricCard :value="scopedSummary.higher" label="Tests Fixed" tone="green" />
           <MetricCard :value="scopedSummary.lower" label="Tests Regressed" tone="red" />
           <MetricCard :value="scopedSummary.same" label="Unchanged Tests" />

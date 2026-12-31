@@ -3,12 +3,12 @@
     <p v-if="breakdown.incomplete" class="mb-3 text-sm text-amber-800 dark:text-amber-300">
       Some Jira details are unavailable. The charts show verified results.
     </p>
-    <div class="mb-4 grid items-start gap-3 lg:grid-cols-3">
+    <div class="mb-4 grid gap-3 lg:grid-cols-3">
       <section v-for="chart in charts" :key="chart.group" :aria-labelledby="`${legendId}-${chart.group}-heading`"
-        class="min-w-0 rounded-xl border border-gray-100 bg-white p-3 shadow-sm dark:border-gray-700/60 dark:bg-gray-800">
+        class="flex min-w-0 flex-col rounded-xl border border-gray-100 bg-white p-3 shadow-sm dark:border-gray-700/60 dark:bg-gray-800">
         <h3 :id="`${legendId}-${chart.group}-heading`" class="font-semibold text-gray-900 dark:text-gray-100">{{ chart.label }}</h3>
         <template v-if="chart.slices.length">
-          <div class="relative mx-auto h-28 max-w-64">
+          <div class="relative mx-auto h-28 w-full max-w-64 shrink-0">
             <Pie :data="chart.data" :options="chart.options" aria-hidden="true" />
           </div>
           <ul :id="`${legendId}-${chart.group}`" class="mt-2 text-sm">
@@ -28,7 +28,7 @@
           </ul>
           <button v-if="chart.slices.length > legendLimit" type="button"
             :aria-expanded="Boolean(expanded[chart.group])" :aria-controls="`${legendId}-${chart.group}`"
-            class="mt-2 rounded text-sm font-medium text-primary-700 underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 dark:text-primary-300"
+            class="mt-auto self-start rounded pt-2 text-sm font-medium text-primary-700 underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500 dark:text-primary-300"
             @click="expanded[chart.group] = !expanded[chart.group]">
             {{ expanded[chart.group] ? `Show fewer ${chart.group}` : `Show all ${chart.slices.length} ${chart.group}` }}
           </button>

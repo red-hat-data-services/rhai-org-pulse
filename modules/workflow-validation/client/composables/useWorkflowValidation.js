@@ -272,7 +272,10 @@ export function useWorkflowValidation() {
   const getCharts = (extra = {}) => withFilters('charts', ['version', 'dateFrom', 'dateTo', 'testSuite', 'invocationId'], extra)
   const getRuns = (cursor = '', size = 25, sorting = {}, options) => withFilters('runs', ['version', 'verdict', 'workflow', 'q', 'testSuite', 'invocationId', 'dateFrom', 'dateTo'], { cursor, size, ...sorting }, options)
   const getRun = (executionId, ...options) => request('run-detail', `runs/${encodeURIComponent(executionId)}`, ...options)
-  const getBugs = (params, options) => request('bugs', `bugs${buildQuery(params, {})}`, options)
+  const getBugs = (params, options) => {
+    const path = `bugs${buildQuery(params, {})}`
+    return params.includeAdjacent ? apiRequest(`${BASE}/${path}`, options) : request('bugs', path, options)
+  }
   const getJiraSummary = (params, options) => request('jira-summary', `bugs/jira-summary${buildQuery(params, {})}`, options)
   const getWorkflowHistory = (workflow, ...options) => withFilters('workflow-history', ['version', 'dateFrom', 'dateTo'], { workflow }, ...options)
   const getCompareRuns = (testSuite = '', { version = '', ...options } = {}) =>

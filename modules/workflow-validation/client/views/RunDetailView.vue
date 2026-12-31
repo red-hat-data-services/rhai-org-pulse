@@ -32,7 +32,7 @@
         </div>
 
         <!-- KPI strip -->
-        <div class="flex flex-wrap justify-center gap-4 mb-6 [&>*]:w-[calc(50%-0.5rem)] md:[&>*]:w-[calc(33.333%-0.75rem)] lg:[&>*]:w-[calc(16.666%-0.875rem)]">
+        <div class="wv-metric-cards mb-6 justify-center">
           <MetricCard :value="run.rhoai_version" label="Version" />
           <MetricCard :value="formatRatio(run.tasks_passed, run.tasks_total)" label="Tasks Passed"
             :tone="run.tasks_failed == null ? 'neutral' : run.tasks_failed ? 'red' : 'green'" />

@@ -1,13 +1,14 @@
 <template>
-  <div ref="root" class="relative text-sm text-gray-700 dark:text-gray-200" @keydown.esc.stop="closeAndFocus">
-    <label :id="labelId" class="block">{{ label }}</label>
+  <div ref="root" :class="filterLabelClass" class="relative" @keydown.esc.stop="closeAndFocus">
+    <label :id="labelId">{{ label }}</label>
     <button ref="trigger" type="button" :disabled="disabled" :aria-expanded="open" :aria-labelledby="labelId" :aria-describedby="selectionId" :aria-controls="optionsId"
-      class="mt-1 flex w-full items-center justify-between gap-2 rounded-lg border border-gray-300 bg-white px-3 py-2 text-left text-sm disabled:cursor-not-allowed disabled:opacity-60 dark:border-gray-600 dark:bg-gray-900"
+      :class="filterInputClass" class="flex w-full items-center justify-between gap-2 text-left disabled:cursor-not-allowed disabled:opacity-60"
       @click="open = !open" @keydown.down.prevent="openOptions">
-      <span :id="selectionId" class="min-w-0 truncate" :title="summary">{{ summary }}</span><span aria-hidden="true">▾</span>
+      <span :id="selectionId" class="min-w-0 truncate" :title="summary">{{ summary }}</span>
+      <ChevronDown :size="16" class="shrink-0" aria-hidden="true" />
     </button>
     <div v-if="open" :id="optionsId" role="group" :aria-labelledby="labelId"
-      class="absolute left-0 right-0 z-30 mt-1 max-h-72 overflow-y-auto rounded-lg border border-gray-300 bg-white p-2 shadow-lg dark:border-gray-600 dark:bg-gray-900">
+      class="absolute left-0 right-0 top-full z-30 mt-1 max-h-72 overflow-y-auto rounded-lg border border-gray-200 bg-white p-2 text-sm font-normal text-gray-800 shadow-lg dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100">
       <label class="flex cursor-pointer items-center gap-2 rounded px-2 py-2 hover:bg-gray-100 dark:hover:bg-gray-700">
         <input type="checkbox" :checked="allChecked" @change="selectAll">{{ allLabel }}
       </label>
@@ -19,6 +20,8 @@
 </template>
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
+import { ChevronDown } from 'lucide-vue-next'
+import { filterInputClass, filterLabelClass } from '../utils/filter-styles'
 const props = defineProps({
   modelValue: { type: Array, default: () => [] },
   retainedValues: { type: Array, default: () => [] },
